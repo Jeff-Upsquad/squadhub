@@ -137,7 +137,8 @@ export default function TodayList() {
   const timerSegmentStart = usePMStore((s) => s.timerSegmentStart);
 
   // Check if a task is actively being timed right now (timer running or active work-block run).
-  // Actively timed tasks ALWAYS stay in "In progress" at the top of the dashboard.
+  // Actively timed tasks stay in "In progress" — unless they're showing in the
+  // Top Priority card, which owns the task (see topPriorityIds below).
   const isActivelyTimed = useCallback(
     (id: string) =>
       timers.some((rt) => rt.taskId === id) || (activeWB?.task?.id === id && !activeWB.run?.ended_at),
@@ -244,14 +245,31 @@ export default function TodayList() {
   // Home applies. A held-back task reappears in the card the moment it is due.
   const topPriorityTasks = useTopPriorityTasks(topPriorityCandidates, inProgressIds);
 
+  // A task showing in the Top Priority card is owned by that card: it is
+  // removed from every other Home section (In progress, Focus list, Evening,
+  // Night) so one task never appears twice on My Home. A Top Priority task
+  // that is still time-gated (future work day, Evening / Night not yet due)
+  // isn't in the card yet, so it stays in its normal section until it becomes
+  // due. Fading ids are kept in the set so a task completed from the Top
+  // Priority card can't pop into the Focus list for its slide-out.
+  const topPriorityIds = useMemo(() => {
+    const ids = new Set(topPriorityTasks.map((t) => t.id));
+    for (const t of topPriorityCandidates) {
+      if (fadingTaskIds.has(t.id)) ids.add(t.id);
+    }
+    return ids;
+  }, [topPriorityTasks, topPriorityCandidates, fadingTaskIds]);
+
   // In-progress tasks that have NOT been assigned a bucket — these stay in the
   // "In progress" card. Those with a bucket ('evening', 'night', 'focus') flow
-  // into their respective section below. Any task actively running a timer always stays in In progress.
+  // into their respective section below. A task actively running a timer stays
+  // in In progress unless it's showing in the Top Priority card, which owns it.
   // Tasks the user explicitly hid via "Remove from focus list" stay out for
   // the rest of today (unless a timer is running on them right now).
   const unbucketedInProgress = useMemo(
-    () => inProgressTasks.filter((t) => isActivelyTimed(t.id) || (!effectiveFocusBucket(t, focusBuckets, recurringFocusBuckets, true) && !dismissedInProgressIds.includes(t.id))),
-    [inProgressTasks, focusBuckets, recurringFocusBuckets, dismissedInProgressIds, timers, activeWB],
+    () => inProgressTasks.filter((t) => !topPriorityIds.has(t.id)
+      && (isActivelyTimed(t.id) || (!effectiveFocusBucket(t, focusBuckets, recurringFocusBuckets, true) && !dismissedInProgressIds.includes(t.id)))),
+    [inProgressTasks, topPriorityIds, focusBuckets, recurringFocusBuckets, dismissedInProgressIds, timers, activeWB],
   );
 
   // Union of regular starred tasks + any in-progress tasks that have an explicit bucket.
@@ -274,11 +292,12 @@ export default function TodayList() {
   // triage buckets that render as their own sections below it. Any in-progress
   // task without a bucket stays in the "In progress" section above.
   const focusTasks = useMemo(() => allFocusCandidates.filter((t) => {
+    if (topPriorityIds.has(t.id)) return false;
     if (isActivelyTimed(t.id)) return false;
     const b = effectiveFocusBucket(t, focusBuckets, recurringFocusBuckets, inProgressIds.has(t.id));
     if (!inProgressIds.has(t.id)) return true;
     return !!b;
-  }), [allFocusCandidates, inProgressIds, focusBuckets, recurringFocusBuckets, timers, activeWB]);
+  }), [allFocusCandidates, topPriorityIds, inProgressIds, focusBuckets, recurringFocusBuckets, timers, activeWB]);
 
   // Persist automatic returns and explicit bucket placements as real stars so
   // the task panel offers the same removal control as manually focused tasks.
@@ -541,7 +560,12 @@ export default function TodayList() {
           {!isLoading && !isError && focusTasks.length === 0 && (
             <div className="hm-empty">
               <div className="rule" />
-              {tasks.length > 0 ? (
+              {topPriorityTasks.length > 0 ? (
+                <>
+                  <div className="h">Nothing else in your focus list.</div>
+                  <div className="p">Your Top Priority tasks are in the card above.</div>
+                </>
+              ) : tasks.length > 0 ? (
                 <>
                   <div className="h">All caught up here.</div>
                   <div className="p">Your starred tasks are in progress above.</div>
