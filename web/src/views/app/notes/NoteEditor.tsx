@@ -16,6 +16,7 @@ import { useNotesStore } from '../../../stores/notesStore';
 import type { NotePatch } from './types';
 import { isUrl } from './clip';
 import { useNoteUpload } from './useNoteUpload';
+import { BlockId } from './extensions/BlockId';
 import { Callout } from './extensions/Callout';
 import { PageLink } from './extensions/PageLink';
 import { Bookmark } from './extensions/Bookmark';
@@ -69,6 +70,7 @@ export default function NoteEditor({ noteId, initialContent, editable, workspace
         Image.configure({ HTMLAttributes: { class: 'sh-note-image' } }),
         TaskList,
         TaskItem.configure({ nested: true }),
+        BlockId,
         Callout,
         PageLink,
         Bookmark,
