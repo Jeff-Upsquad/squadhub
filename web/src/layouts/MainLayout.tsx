@@ -48,6 +48,8 @@ import MeetingsView from '../views/app/meetings/MeetingsView';
 import GlobalMeetingPanel from '../views/app/meetings/GlobalMeetingPanel';
 import ExternalTabPane from '../components/ExternalTabPane';
 import NotesShell from '../views/app/notes/NotesShell';
+import { readNoteLink } from '../views/app/notes/noteLink';
+import { useNotesStore } from '../stores/notesStore';
 import { useHasMiniApp } from '../hooks/useMiniApps';
 import { useDms } from '../hooks/useDms';
 import TimeManagementPage from '../views/app/time-management/TimeManagementPage';
@@ -965,6 +967,18 @@ export default function MainLayout() {
     setHomeView('goals');
     setAppliedGoalsViewRequest(goalsViewRequest);
   }, [goalsViewRequest]);
+
+  useEffect(() => {
+    if (!hasNotes) return;
+    const url = new URL(window.location.href);
+    const noteId = readNoteLink(url.search, 'open_note');
+    if (!noteId) return;
+    useNotesStore.getState().setActiveNote(noteId);
+    setActiveSection('docs');
+    setMobileDrawerOpen(false);
+    url.searchParams.delete('open_note');
+    window.history.replaceState(window.history.state, '', url);
+  }, [hasNotes]);
 
   // Deep link handler — desktop companion / browser notification clicks, plus
   // in-app links (e.g. a converted task's "Open original" link), which arrive

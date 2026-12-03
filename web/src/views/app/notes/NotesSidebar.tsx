@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useWorkspaceStore } from '../../../stores/workspaceStore';
 import { useNotesStore } from '../../../stores/notesStore';
 import {
@@ -187,13 +187,28 @@ function TrashPanel({ workspaceId, onClose }: { workspaceId: string | undefined;
   );
 }
 
-export default function NotesSidebar() {
+export default function NotesSidebar({ standalone = false }: { standalone?: boolean }) {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace?.id);
   const { data: items, isLoading } = useNotesTree(workspaceId);
+  const activeNoteId = useNotesStore((s) => s.activeNoteId);
   const create = useCreateNote(workspaceId);
   const setActiveNote = useNotesStore((s) => s.setActiveNote);
   const pushRecent = useNotesStore((s) => s.pushRecent);
+  const setExpanded = useNotesStore((s) => s.setExpanded);
   const [trashOpen, setTrashOpen] = useState(false);
+
+  // Opening a page reveals its sub-pages (and its ancestors) in the list.
+  useEffect(() => {
+    if (!activeNoteId) return;
+    const byId = new Map((items || []).map((item) => [item.id, item]));
+    const chain: string[] = [];
+    let current = byId.get(activeNoteId);
+    while (current) {
+      chain.push(current.id);
+      current = current.parent_id ? byId.get(current.parent_id) : undefined;
+    }
+    for (const id of chain) setExpanded(id, true);
+  }, [activeNoteId, items, setExpanded]);
 
   const { roots, childrenOf } = useMemo(() => {
     const list = items || [];
@@ -224,15 +239,37 @@ export default function NotesSidebar() {
 
   return (
     <aside className="sh-notes-sidebar flex h-full w-full shrink-0 flex-col bg-[var(--sidebar)]">
-      <div className="flex items-center justify-between px-3 py-3">
-        <h2 className="text-[13px] font-semibold tracking-tight text-[var(--sh-ink)]">SquadNotes</h2>
-        <button className="sh-note-row__act" title="New page" onClick={newPage}>
+      <div className="flex items-center justify-between gap-2 px-3 py-3">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 className="truncate text-[13px] font-semibold tracking-tight text-[var(--sh-ink)]">{standalone ? 'All pages' : 'SquadNotes'}</h2>
+          {standalone && <span className="sh-notes-pagelist__count">{items?.length ?? 0}</span>}
+        </div>
+        <button className="sh-note-row__act" aria-label="New page" title="New page" onClick={newPage} disabled={create.isPending}>
           <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
         </button>
       </div>
 
+      {!standalone && (
+        <div className="mx-3 mb-2 flex flex-wrap text-xs text-[var(--sh-ink-3)]">
+          <a
+            href={activeNoteId ? `/squadnotes?note=${encodeURIComponent(activeNoteId)}` : '/squadnotes'}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded px-2 py-1.5 hover:bg-[var(--sh-hair-3)]"
+          >Open SquadNotes ↗</a>
+          {activeNoteId && (
+            <a
+              href={`squadnotes://note/${encodeURIComponent(activeNoteId)}`}
+              className="rounded px-2 py-1.5 hover:bg-[var(--sh-hair-3)]"
+            >Open in Mac app</a>
+          )}
+        </div>
+      )}
+
       <div className="flex-1 overflow-y-auto px-1.5 pb-4">
-        <div className="px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-[var(--sh-ink-4)]">Pages</div>
+        {!standalone && (
+          <div className="px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-[var(--sh-ink-4)]">Pages</div>
+        )}
         {isLoading && <p className="px-3 py-2 text-[12px] text-[var(--sh-ink-4)]">Loading…</p>}
         {!isLoading && roots.length === 0 && (
           <button onClick={newPage} className="mx-2 mt-1 rounded-md px-2 py-2 text-left text-[12.5px] text-[var(--sh-ink-3)] hover:bg-[var(--sh-hair-3)]">

@@ -7,6 +7,9 @@ import { useNote, useNotesTree, useNoteAutosave } from '../../../hooks/useNotes'
 import { useNoteUpload } from './useNoteUpload';
 import type { Note, NoteTreeItem, NoteTextSize, NotePatch } from './types';
 import NoteEditor from './NoteEditor';
+import ShareModal from './ShareModal';
+import { noteColor } from './noteColor';
+import { useAuthStore } from '../../../stores/authStore';
 
 function useBreadcrumbs(noteId: string): NoteTreeItem[] {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace?.id);
@@ -25,6 +28,91 @@ function useBreadcrumbs(noteId: string): NoteTreeItem[] {
 }
 
 function PageMenu({
+  bannerOn,
+  editable,
+  canShare,
+  size,
+  fullWidth,
+  focus,
+  onCopyLink,
+  onShare,
+  onToggleBanner,
+  onSize,
+  onFullWidth,
+  onToggleFocus,
+  onClose,
+}: {
+  bannerOn: boolean;
+  editable: boolean;
+  canShare: boolean;
+  size: NoteTextSize;
+  fullWidth: boolean;
+  focus: boolean;
+  onCopyLink: () => void;
+  onShare: () => void;
+  onToggleBanner: () => void;
+  onSize: (s: NoteTextSize) => void;
+  onFullWidth: (v: boolean) => void;
+  onToggleFocus: () => void;
+  onClose: () => void;
+}) {
+  const run = (action: () => void) => { onClose(); action(); };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <>
+      <div className="sn-pagemenu__scrim" onClick={onClose} />
+      <div className="sn-pagemenu" role="menu" aria-label="Page menu">
+        <button type="button" role="menuitem" onClick={() => run(onCopyLink)}>Copy link</button>
+        {canShare && <button type="button" role="menuitem" onClick={() => run(onShare)}>Share…</button>}
+        {editable && (
+          <>
+            <div className="sn-pagemenu__sep" />
+            <button type="button" role="menuitem" onClick={() => run(onToggleBanner)}>
+              {bannerOn ? 'Remove banner' : 'Add banner'}
+            </button>
+            <div className="sn-pagemenu__sep" />
+            <div className="sn-pagemenu__label">Text size</div>
+            <div className="sn-pagemenu__seg" role="group" aria-label="Text size">
+              {([['small', 'S'], ['normal', 'N'], ['large', 'L']] as const).map(([value, short]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={size === value}
+                  title={value === 'small' ? 'Small text' : value === 'large' ? 'Large text' : 'Normal text'}
+                  onClick={() => onSize(value)}
+                >{short}</button>
+              ))}
+            </div>
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={fullWidth}
+              className="sn-pagemenu__row"
+              onClick={() => onFullWidth(!fullWidth)}
+            >
+              <span>Full width</span>
+              <span className="sn-pagemenu__switch" data-on={fullWidth} aria-hidden="true" />
+            </button>
+          </>
+        )}
+        <div className="sn-pagemenu__sep" />
+        <button type="button" role="menuitem" onClick={() => run(onToggleFocus)}>
+          {focus ? 'Exit full screen' : 'Full screen'}
+        </button>
+      </div>
+    </>
+  );
+}
+
+// Compact text-size menu for the in-hub notes module (the standalone desk
+// uses the full page menu above).
+function StyleMenu({
   size,
   fullWidth,
   onSize,
@@ -71,7 +159,12 @@ function PageMenu({
   );
 }
 
-function PageInner({ note }: { note: Note }) {
+function PageInner({ note, desk = false, focus = false, onToggleFocus = () => {} }: {
+  note: Note;
+  desk?: boolean;
+  focus?: boolean;
+  onToggleFocus?: () => void;
+}) {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace?.id);
   const setActiveNote = useNotesStore((s) => s.setActiveNote);
   const qc = useQueryClient();
@@ -80,8 +173,11 @@ function PageInner({ note }: { note: Note }) {
   const crumbs = useBreadcrumbs(note.id);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [linkStatus, setLinkStatus] = useState('');
+  const [shareOpen, setShareOpen] = useState(false);
   const [title, setTitle] = useState(note.title);
 
+  const userId = useAuthStore((state) => state.user?.id);
   const editable = note.access !== 'read';
 
   useEffect(() => setTitle(note.title), [note.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -119,8 +215,151 @@ function PageInner({ note }: { note: Note }) {
     if (res) apply({ cover_url: res.file_url });
   };
 
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(new URL(`/squadnotes?note=${note.id}`, window.location.origin).href);
+      setLinkStatus('Link copied');
+    } catch {
+      setLinkStatus('Couldn’t copy link');
+    }
+  };
+
   const size = note.text_size;
   const fullWidth = note.full_width;
+  const color = noteColor(note.id);
+  const bannerOn = note.banner !== false;
+  const titleField = (
+    <input
+      className="sn-note__title"
+      aria-label="Page title"
+      value={title}
+      placeholder="Untitled"
+      readOnly={!editable}
+      onChange={(e) => onTitle(e.target.value)}
+    />
+  );
+
+  if (desk) {
+    const parent = crumbs.length > 1 ? crumbs[crumbs.length - 2] : null;
+    return (
+      <div className={`sn-note sh-notes-page ts-${size} ${fullWidth ? 'pw-full' : 'pw-default'}${focus ? ' is-focus' : ''}`}>
+        <div className="sn-note__bar">
+          <div className="sn-note__bar-left">
+            <button
+              type="button"
+              className="sn-note__back"
+              aria-label={focus ? 'Exit full screen' : 'Back to all notes'}
+              onClick={() => (focus ? onToggleFocus() : setActiveNote(null))}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+            </button>
+            <div className="sn-note__crumbs">
+              <svg viewBox="0 0 24 24" aria-hidden="true" className="sn-note__crumb-icon">
+                <path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-10Z" />
+              </svg>
+              <button type="button" onClick={() => setActiveNote(parent?.id ?? null)}>
+                {parent ? parent.title || 'Untitled' : 'All notes'}
+                {!parent && (
+                  <svg className="sn-note__crumb-chev" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                )}
+              </button>
+              <span className="sn-note__crumb-sep">/</span>
+              <span className="sn-note__crumb-current">{title || 'Untitled'}</span>
+            </div>
+          </div>
+          <div className="sn-note__bar-actions">
+            <button
+              type="button"
+              className="sn-iconbtn"
+              title="Page menu"
+              aria-label="Page menu"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((value) => !value)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" className="sn-iconbtn__dots">
+                <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
+              </svg>
+            </button>
+            {menuOpen && (
+              <PageMenu
+                bannerOn={bannerOn}
+                editable={editable}
+                canShare={note.owner_id === userId}
+                size={size}
+                fullWidth={fullWidth}
+                focus={focus}
+                onCopyLink={copyLink}
+                onShare={() => setShareOpen(true)}
+                onToggleBanner={() => apply({ banner: !bannerOn })}
+                onSize={(next) => apply({ text_size: next })}
+                onFullWidth={(next) => apply({ full_width: next })}
+                onToggleFocus={onToggleFocus}
+                onClose={() => setMenuOpen(false)}
+              />
+            )}
+          </div>
+        </div>
+
+        {bannerOn ? (
+          <div className="sn-note__hero" style={{ ['--hero' as string]: color }}>
+            {note.cover_url ? (
+              <img src={note.cover_url} alt="" className="sn-note__cover" />
+            ) : (
+              <span className="sn-note__art" aria-hidden="true" />
+            )}
+            <div className="sn-note__shade" aria-hidden="true" />
+            {editable && (
+              <div className="sn-note__cover-actions">
+                {note.cover_url ? (
+                  <>
+                    <button type="button" onClick={() => coverInputRef.current?.click()}>Change cover</button>
+                    <button type="button" onClick={() => apply({ cover_url: null })}>Remove</button>
+                  </>
+                ) : (
+                  <button type="button" onClick={() => coverInputRef.current?.click()}>Add cover</button>
+                )}
+              </div>
+            )}
+            <div className="sn-note__hero-inner">
+              <span className="sn-note__dot" style={{ background: color }} aria-hidden="true" />
+              {titleField}
+            </div>
+          </div>
+        ) : (
+          <div className="sn-note__head">
+            <div className="sn-note__head-inner">
+              <span className="sn-note__dot" style={{ background: color }} aria-hidden="true" />
+              {titleField}
+            </div>
+          </div>
+        )}
+
+        {linkStatus && <span className="sn-note__status" role="status">{linkStatus}</span>}
+        {!editable && <div className="sn-note__readonly">Read-only · shared with you</div>}
+
+        <div className="sn-note__body">
+          <NoteEditor
+            noteId={note.id}
+            initialContent={note.content}
+            editable={editable}
+            workspaceId={workspaceId}
+            // Keep the cached note in sync with editor saves so navigating away
+            // and back within the session reflects edits (the autosave PATCH alone
+            // doesn't update the query cache, which has staleTime: Infinity).
+            save={(patch) => { patchNoteCache(patch as Partial<Note>); save(patch); }}
+          />
+        </div>
+
+        {shareOpen && (
+          <ShareModal noteId={note.id} noteTitle={title} workspaceId={note.workspace_id} onClose={() => setShareOpen(false)} />
+        )}
+        <input ref={coverInputRef} type="file" accept="image/*" hidden onChange={onCoverPicked} />
+      </div>
+    );
+  }
 
   return (
     <div className={`sh-notes-page ts-${size} ${fullWidth ? 'pw-full' : 'pw-default'}`}>
@@ -140,6 +379,9 @@ function PageInner({ note }: { note: Note }) {
         {/* breadcrumbs + page menu */}
         <div className="sh-notes-topbar">
           <div className="sh-notes-crumbs">
+            <svg className="sh-notes-topbar__folder" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-10Z" />
+            </svg>
             {crumbs.map((c, i) => (
               <span key={c.id} className="sh-notes-crumb">
                 {i > 0 && <span className="sh-notes-crumb__sep">/</span>}
@@ -150,19 +392,26 @@ function PageInner({ note }: { note: Note }) {
               </span>
             ))}
           </div>
-          <div className="relative">
-            <button className="sh-notes-aa" title="Page style" onClick={() => setMenuOpen((v) => !v)}>Aa</button>
-            {menuOpen && (
-              <PageMenu
-                size={size}
-                fullWidth={fullWidth}
-                onSize={(s) => apply({ text_size: s })}
-                onFullWidth={(v) => apply({ full_width: v })}
-                onClose={() => setMenuOpen(false)}
-              />
+          <div className="sh-note-page-actions">
+            <button type="button" title="Copy link to this page" onClick={copyLink}>Copy link</button>
+            {note.owner_id === userId && (
+              <button type="button" onClick={() => setShareOpen(true)}>Share</button>
             )}
+            <div className="relative">
+              {editable && <button className="sh-notes-aa" title="Page style" onClick={() => setMenuOpen((v) => !v)}>Aa</button>}
+              {editable && menuOpen && (
+                <StyleMenu
+                  size={size}
+                  fullWidth={fullWidth}
+                  onSize={(s) => apply({ text_size: s })}
+                  onFullWidth={(v) => apply({ full_width: v })}
+                  onClose={() => setMenuOpen(false)}
+                />
+              )}
+            </div>
           </div>
         </div>
+        <span className="sh-note-link-status" role="status">{linkStatus}</span>
 
         {/* icon + add-cover affordances */}
         <div className="sh-notes-head-tools">
@@ -173,13 +422,17 @@ function PageInner({ note }: { note: Note }) {
         </div>
 
         {/* title */}
-        <input
-          className="sh-notes-title"
-          value={title}
-          placeholder="Untitled"
-          readOnly={!editable}
-          onChange={(e) => onTitle(e.target.value)}
-        />
+        <div className="sh-notes-title-row">
+          <span className="sh-notes-title-dot" style={{ background: color }} aria-hidden="true" />
+          <input
+            className="sh-notes-title"
+            aria-label="Page title"
+            value={title}
+            placeholder="Untitled"
+            readOnly={!editable}
+            onChange={(e) => onTitle(e.target.value)}
+          />
+        </div>
 
         {!editable && <div className="sh-notes-readonly">Read-only · shared with you</div>}
 
@@ -189,19 +442,24 @@ function PageInner({ note }: { note: Note }) {
           initialContent={note.content}
           editable={editable}
           workspaceId={workspaceId}
-          // Keep the cached note in sync with editor saves so navigating away
-          // and back within the session reflects edits (the autosave PATCH alone
-          // doesn't update the query cache, which has staleTime: Infinity).
           save={(patch) => { patchNoteCache(patch as Partial<Note>); save(patch); }}
         />
       </div>
 
+      {shareOpen && (
+        <ShareModal noteId={note.id} noteTitle={title} workspaceId={note.workspace_id} onClose={() => setShareOpen(false)} />
+      )}
       <input ref={coverInputRef} type="file" accept="image/*" hidden onChange={onCoverPicked} />
     </div>
   );
 }
 
-export default function NotePage({ noteId }: { noteId: string }) {
+export default function NotePage({ noteId, desk = false, focus = false, onToggleFocus }: {
+  noteId: string;
+  desk?: boolean;
+  focus?: boolean;
+  onToggleFocus?: () => void;
+}) {
   const { data: note, isLoading, isError } = useNote(noteId);
 
   if (isLoading) {
@@ -210,5 +468,5 @@ export default function NotePage({ noteId }: { noteId: string }) {
   if (isError || !note) {
     return <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--sh-ink-4)]">This page is unavailable.</div>;
   }
-  return <PageInner note={note} />;
+  return <PageInner note={note} desk={desk} focus={focus} onToggleFocus={onToggleFocus} />;
 }

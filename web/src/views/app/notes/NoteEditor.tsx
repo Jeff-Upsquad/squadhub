@@ -3,6 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import type { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
+import { TableKit } from '@tiptap/extension-table';
+import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight';
+import { common, createLowlight } from 'lowlight';
 import Link from '@tiptap/extension-link';
 import Placeholder from '@tiptap/extension-placeholder';
 import Highlight from '@tiptap/extension-highlight';
@@ -16,6 +19,10 @@ import { useNotesStore } from '../../../stores/notesStore';
 import type { NotePatch } from './types';
 import { isUrl } from './clip';
 import { useNoteUpload } from './useNoteUpload';
+import EditorOutline from './components/EditorOutline';
+import TableToolbar from './components/TableToolbar';
+import { BarChart } from './extensions/BarChart';
+import { ToggleSection } from './extensions/ToggleSection';
 import { BlockId } from './extensions/BlockId';
 import { Callout } from './extensions/Callout';
 import { PageLink } from './extensions/PageLink';
@@ -26,6 +33,8 @@ import { SlashCommand } from './extensions/SlashCommand';
 import type { SlashAction, SlashRun } from './components/slashItems';
 import BubbleToolbar from './components/BubbleToolbar';
 import UrlPasteChooser, { type UrlPasteKind } from './components/UrlPasteChooser';
+
+const lowlight = createLowlight(common);
 
 interface Props {
   noteId: string;
@@ -60,7 +69,11 @@ export default function NoteEditor({ noteId, initialContent, editable, workspace
       immediatelyRender: false,
       editable,
       extensions: [
-        StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: false }),
+        StarterKit.configure({ heading: { levels: [1, 2, 3] }, link: false, codeBlock: false }),
+        CodeBlockLowlight.configure({ lowlight, enableTabIndentation: true }),
+        TableKit.configure({ table: { resizable: true, renderWrapper: true } }),
+        ToggleSection,
+        BarChart,
         Link.configure({ openOnClick: true, autolink: false, HTMLAttributes: { class: 'sh-note-link' } }),
         Placeholder.configure({
           includeChildren: true,
@@ -193,6 +206,8 @@ export default function NoteEditor({ noteId, initialContent, editable, workspace
 
   return (
     <>
+      {editor && <EditorOutline editor={editor} />}
+      {editor && editable && <TableToolbar editor={editor} />}
       <EditorContent editor={editor} />
       {editor && editable && <BubbleToolbar editor={editor} />}
       <input ref={fileInputRef} type="file" hidden onChange={onFilePicked} />

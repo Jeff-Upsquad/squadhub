@@ -9,7 +9,7 @@ export const BlockId = Extension.create({
     return [{
       types: ['paragraph', 'heading', 'blockquote', 'codeBlock', 'horizontalRule',
         'bulletList', 'orderedList', 'taskList', 'image', 'callout', 'pageLink',
-        'bookmark', 'embed', 'fileAttachment'],
+        'bookmark', 'embed', 'fileAttachment', 'toggleSection', 'table', 'barChart'],
       attributes: { blockId: { default: null, rendered: false } },
     }];
   },

@@ -47,6 +47,15 @@ export default function ShareModal({
     }
   }, [data]);
 
+  // Dismiss on Escape, matching the other note dialogs.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   // Role/department options.
   useEffect(() => {
     api.get('/notes/grantee-options').then((r) => setOptions(r.data.data)).catch(() => {});
@@ -83,7 +92,13 @@ export default function ShareModal({
 
   return (
     <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/30 pt-24" onClick={onClose}>
-      <div className="w-[480px] max-w-[92vw] rounded-xl border border-[var(--sh-hair)] bg-[var(--surface)] shadow-xl" onClick={(e) => e.stopPropagation()}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Share ${noteTitle || 'Untitled'}`}
+        className="w-[480px] max-w-[92vw] rounded-xl border border-[var(--sh-hair)] bg-[var(--surface)] shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between border-b border-[var(--sh-hair)] px-4 py-3">
           <h3 className="truncate text-[14px] font-semibold text-[var(--sh-ink)]">Share “{noteTitle || 'Untitled'}”</h3>
           <button className="text-[var(--sh-ink-4)] hover:text-[var(--sh-ink)]" onClick={onClose}>✕</button>

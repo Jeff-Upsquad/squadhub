@@ -3,8 +3,22 @@ import { useNotesStore } from '../../../stores/notesStore';
 import NotePage from './NotePage';
 import './notes.css';
 
-export default function NotesShell() {
+export default function NotesShell({ desk = false, focus = false, onToggleFocus }: {
+  desk?: boolean;
+  focus?: boolean;
+  onToggleFocus?: () => void;
+}) {
   const activeNoteId = useNotesStore((s) => s.activeNoteId);
+
+  if (desk) {
+    return (
+      <div className="sn-shell" data-note-open={activeNoteId ? 'true' : undefined}>
+        {activeNoteId && (
+          <NotePage key={activeNoteId} noteId={activeNoteId} desk focus={focus} onToggleFocus={onToggleFocus} />
+        )}
+      </div>
+    );
+  }
 
   // Sidebar is rendered by MainLayout's outer module sidebar (same container as
   // Home/Resources) so width/height stay identical across sections.

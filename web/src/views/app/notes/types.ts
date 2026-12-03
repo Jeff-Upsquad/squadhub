@@ -17,6 +17,8 @@ export interface NoteTreeItem {
   owner_id: string;
   visibility: NoteVisibility;
   updated_at: string;
+  // Derived from the page body by GET /notes for list previews.
+  snippet?: string;
 }
 
 // A full page.
@@ -25,6 +27,8 @@ export interface Note extends NoteTreeItem {
   cover_url: string | null;
   text_size: NoteTextSize;
   full_width: boolean;
+  // Optional generated hero banner. Missing on legacy rows means "shown".
+  banner?: boolean;
   content: unknown; // Tiptap JSON doc
   created_by: string | null;
   last_edited_by: string | null;
@@ -82,5 +86,6 @@ export interface NotePatch {
   cover_url?: string | null;
   text_size?: NoteTextSize;
   full_width?: boolean;
+  banner?: boolean;
   position?: number;
 }
