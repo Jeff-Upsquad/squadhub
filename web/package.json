@@ -14,13 +14,16 @@
   "dependencies": {
     "@livekit/components-react": "^2.9.24",
     "@livekit/components-styles": "^1.2.0",
+    "@squad-bots/core": "file:../../squad-bots/packages/core",
     "@squadhub/shared": "*",
     "@tailwindcss/postcss": "^4.2.2",
     "@tanstack/react-query": "^5.66.9",
+    "@tiptap/extension-code-block-lowlight": "3.22.4",
     "@tiptap/extension-highlight": "3.22.4",
     "@tiptap/extension-image": "3.22.4",
     "@tiptap/extension-link": "3.22.4",
     "@tiptap/extension-placeholder": "3.22.4",
+    "@tiptap/extension-table": "3.22.4",
     "@tiptap/extension-task-item": "3.22.4",
     "@tiptap/extension-task-list": "3.22.4",
     "@tiptap/pm": "3.22.4",
@@ -30,13 +33,13 @@
     "@xyflow/react": "^12.11.0",
     "axios": "^1.7.9",
     "livekit-client": "^2.22.3",
+    "lowlight": "3.3.0",
     "next": "^15.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-player": "^3.4.0",
     "socket.io-client": "^4.8.1",
-    "zustand": "^5.0.3",
-    "@squad-bots/core": "file:../../squad-bots/packages/core"
+    "zustand": "^5.0.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

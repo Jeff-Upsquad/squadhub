@@ -28,6 +28,29 @@ type NoteAccess = 'none' | 'read' | 'edit';
 
 // Light fields used for the sidebar tree (no content/cover).
 const TREE_FIELDS = 'id, parent_id, root_id, title, icon, position, owner_id, visibility, updated_at';
+// The list view also wants a one-line preview, derived from the doc and then
+// stripped before the payload goes out (content itself is heavy).
+const LIST_FIELDS = `${TREE_FIELDS}, content`;
+
+function noteSnippet(content: unknown): string {
+  let text = '';
+  const walk = (node: any) => {
+    if (!node || typeof node !== 'object' || text.length > 240) return;
+    if (node.type === 'text' && typeof node.text === 'string') {
+      text += `${node.text} `;
+      return;
+    }
+    const children = Array.isArray(node.content) ? node.content : [];
+    for (const child of children) walk(child);
+  };
+  walk(content);
+  return text.replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+
+function toTreeItem(note: any) {
+  const { content, ...rest } = note;
+  return { ...rest, snippet: noteSnippet(content) };
+}
 
 // ---- helpers ---------------------------------------------------------------
 
@@ -212,7 +235,7 @@ router.get('/', async (req: Request, res: Response) => {
     if (await isWorkspaceAdmin(req.userId!)) {
       const { data, error } = await supabaseAdmin
         .from('squad_notes')
-        .select(TREE_FIELDS)
+        .select(LIST_FIELDS)
         .eq('workspace_id', ws)
         .is('deleted_at', null)
         .order('position', { ascending: true });
@@ -220,7 +243,7 @@ router.get('/', async (req: Request, res: Response) => {
         res.status(500).json({ success: false, error: error.message });
         return;
       }
-      res.json({ success: true, data: data || [] });
+      res.json({ success: true, data: (data || []).map(toTreeItem) });
       return;
     }
 
@@ -229,7 +252,7 @@ router.get('/', async (req: Request, res: Response) => {
     // Owned.
     const { data: owned } = await supabaseAdmin
       .from('squad_notes')
-      .select(TREE_FIELDS)
+      .select(LIST_FIELDS)
       .eq('workspace_id', ws)
       .eq('owner_id', req.userId!)
       .is('deleted_at', null);
@@ -256,13 +279,13 @@ router.get('/', async (req: Request, res: Response) => {
     if (rootIds.length) {
       const { data: shared } = await supabaseAdmin
         .from('squad_notes')
-        .select(TREE_FIELDS)
+        .select(LIST_FIELDS)
         .in('root_id', rootIds)
         .is('deleted_at', null);
       for (const n of shared || []) byId.set(n.id, n);
     }
 
-    const list = Array.from(byId.values()).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    const list = Array.from(byId.values()).map(toTreeItem).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     res.json({ success: true, data: list });
   } catch (err) {
     console.error('GET /notes error:', err);
@@ -373,6 +396,7 @@ const updateSchema = z.object({
   cover_url: z.string().max(2000).nullable().optional(),
   text_size: z.enum(['small', 'normal', 'large']).optional(),
   full_width: z.boolean().optional(),
+  banner: z.boolean().optional(),
   position: z.number().int().optional(),
 });
 
@@ -391,7 +415,7 @@ router.patch('/:id', async (req: Request, res: Response) => {
     }
 
     const patch: Record<string, any> = { last_edited_by: req.userId! };
-    for (const k of ['title', 'content', 'icon', 'cover_url', 'text_size', 'full_width', 'position'] as const) {
+    for (const k of ['title', 'content', 'icon', 'cover_url', 'text_size', 'full_width', 'banner', 'position'] as const) {
       if (body[k] !== undefined) patch[k] = body[k];
     }
 
