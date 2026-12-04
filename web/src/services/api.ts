@@ -149,4 +149,13 @@ api.interceptors.response.use(
   },
 );
 
+// Only the unified desktop host dispatches these events. The web app remains
+// the owner of the rotating refresh credential and its in-flight refresh lock.
+if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+  window.addEventListener('squadhub:desktop-refresh', () => {
+    if (useAuthStore.getState().isAuthenticated) void refreshAccessToken().catch(() => {});
+  });
+  window.addEventListener('squadhub:desktop-sign-out', () => useAuthStore.getState().logout());
+}
+
 export default api;

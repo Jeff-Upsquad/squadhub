@@ -29,6 +29,25 @@ fn pending_urls() -> &'static Mutex<HashMap<String, String>> {
 }
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+static UNIFIED_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+pub fn use_workspace_for_clicks(app: &tauri::AppHandle) {
+    let _ = UNIFIED_APP.set(app.clone());
+}
+
+fn open_notification(url: String) {
+    if let (Some(app), Ok(destination)) = (UNIFIED_APP.get(), tauri::Url::parse(&url)) {
+        if crate::workspace::is_workspace(&destination) {
+            let handle = app.clone();
+            if app.run_on_main_thread(move || {
+                let _ = crate::workspace::show(&handle, Some(destination));
+            }).is_ok() {
+                return;
+            }
+        }
+    }
+    let _ = open::that(&url);
+}
 
 // ---- ObjC delegate callbacks ----
 
@@ -53,9 +72,7 @@ extern "C" fn did_receive_response(
             if let Ok(mut urls) = pending_urls().lock() {
                 if let Some(url) = urls.remove(&id_str) {
                     log(&format!("[delegate] opening URL: {url}"));
-                    std::thread::spawn(move || {
-                        let _ = open::that(&url);
-                    });
+                    std::thread::spawn(move || open_notification(url));
                 }
             }
         }

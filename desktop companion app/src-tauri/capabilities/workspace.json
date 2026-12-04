@@ -1,0 +1,8 @@
+{
+  "identifier": "workspace",
+  "description": "Allows the hosted SquadHub workspace to publish its session to the bundled companion",
+  "local": false,
+  "remote": { "urls": ["https://squadhub.in/*"] },
+  "webviews": ["workspace"],
+  "permissions": ["allow-publish-workspace-session"]
+}

@@ -5,10 +5,11 @@ import { Window } from '@tauri-apps/api/window';
 import { useAuthStore } from './stores/authStore';
 import { connectSocket, disconnectSocket } from './services/socket';
 import Login from './Login';
+import { unified } from './services/workspace';
 import Settings from './Settings';
 
 export default function App() {
-  const { isAuthenticated, hydrated, hydrate } = useAuthStore();
+  const { isAuthenticated, userId, accessToken, hydrated, hydrate } = useAuthStore();
 
   useEffect(() => {
     hydrate();
@@ -19,6 +20,7 @@ export default function App() {
   // in-progress capture. A manual "Check for updates" also lives in Settings
   // (see useUpdater); there's no periodic background check.
   useEffect(() => {
+    if (unified) return;
     (async () => {
       try {
         const update = await check();
@@ -44,7 +46,7 @@ export default function App() {
     return () => {
       disconnectSocket();
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, userId, unified ? accessToken : null]);
 
   if (!hydrated) {
     return (

@@ -31,6 +31,7 @@ import {
   type LabelPickerGroup,
 } from './services/api';
 import { login } from './services/auth';
+import { openWorkspaceSignIn, unified } from './services/workspace';
 import { getRecentLists, pushRecentList, type RecentList } from './services/recents';
 import { formatDuration, parseDuration } from './timeDuration';
 import { PanelIcon } from './PanelIcon';
@@ -1525,10 +1526,15 @@ export default function QuickAdd() {
             <div className="qa-signin-title">Sign in to SquadHub</div>
           </div>
           <p className="qa-signin-sub">
-            Use your SquadHub account — the same one as the menu-bar app — to add tasks from here.
+            {unified ? 'Sign in in the workspace to add tasks here.' : 'Use your SquadHub account to add tasks from here.'}
           </p>
           {loginError && <div className="qa-err">{loginError}</div>}
-          <form className="qa-signin-form" onSubmit={(e) => void handleQuickSignIn(e)}>
+          {unified ? (
+            <button type="button" className="qa-add-btn" onClick={() => {
+              hideAnimated();
+              void openWorkspaceSignIn();
+            }}>Open SquadHub</button>
+          ) : <form className="qa-signin-form" onSubmit={(e) => void handleQuickSignIn(e)}>
             <input
               className="qa-signin-input"
               type="email"
@@ -1549,7 +1555,7 @@ export default function QuickAdd() {
             <button type="submit" className="qa-add-btn" disabled={loginLoading || !loginEmail.trim() || !loginPassword}>
               {loginLoading ? 'Signing in…' : 'Sign In'}
             </button>
-          </form>
+          </form>}
           <div className="qa-hint">Task title, labels and completion unlock after sign-in.</div>
         </div>
       </div>
