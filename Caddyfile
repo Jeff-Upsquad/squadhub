@@ -26,6 +26,16 @@ squadhub.in {
 		try_files {path} /index.html
 		file_server
 	}
+	# SquadNotes APKs are staged beneath the existing downloads mount.
+	handle_path /downloads/squadnotes/* {
+		root * /srv/cashbook-downloads/squadnotes
+		@notes_manifest path /version.json
+		header @notes_manifest Cache-Control "no-store"
+		@notes_apk path *.apk
+		header @notes_apk Content-Type application/vnd.android.package-archive
+		header @notes_apk Content-Disposition attachment
+		file_server
+	}
 	handle {
 		reverse_proxy web:3000
 	}
