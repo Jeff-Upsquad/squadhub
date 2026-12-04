@@ -2,6 +2,7 @@ import { emit } from '@tauri-apps/api/event';
 import { io, type Socket } from 'socket.io-client';
 import { useAuthStore } from '../stores/authStore';
 import { refreshTokens } from './auth';
+import { refreshWorkspaceAccessToken, unified } from './workspace';
 import { showNotification } from './notifications';
 
 const SERVER_URL = 'https://api.squadhub.in';
@@ -11,7 +12,7 @@ let reconnectAttempts = 0;
 const MAX_RECONNECT_DELAY = 30_000;
 
 export function connectSocket(): Socket {
-  const { accessToken } = useAuthStore.getState();
+  const { accessToken, userId } = useAuthStore.getState();
   if (!accessToken) throw new Error('No access token');
 
   if (socket?.connected) return socket;
@@ -38,11 +39,25 @@ export function connectSocket(): Socket {
     window.dispatchEvent(new CustomEvent('socket-status', { detail: 'disconnected' }));
   });
 
-  socket.on('connect_error', async (err) => {
+  const connection = socket;
+  connection.on('connect_error', async (err) => {
     console.warn('[socket] connect error:', err.message);
     reconnectAttempts++;
 
     if (err.message === 'Invalid token' || err.message === 'Authentication required') {
+      if (unified) {
+        try {
+          const rejected = (connection.auth as { token: string }).token;
+          const token = await refreshWorkspaceAccessToken(rejected, userId);
+          if (token && socket === connection) {
+            connection.auth = { token };
+            connection.connect();
+          }
+        } catch {
+          // A transient refresh error leaves the workspace session in place.
+        }
+        return;
+      }
       const { refreshToken, updateTokens, logout } = useAuthStore.getState();
       if (!refreshToken) {
         logout();

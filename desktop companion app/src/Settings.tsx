@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { load } from '@tauri-apps/plugin-store';
 import { useAuthStore } from './stores/authStore';
 import { disconnectSocket } from './services/socket';
+import { unified } from './services/workspace';
 import { useUpdater } from './hooks/useUpdater';
 
 const DEFAULT_SHORTCUT = 'CommandOrControl+Shift+T';
@@ -56,7 +57,8 @@ function prettyShortcut(accel: string): string {
 
 export default function Settings() {
   const { displayName, userEmail, logout } = useAuthStore();
-  const updater = useUpdater();
+  const updater = useUpdater(!unified);
+  const [confirmRestart, setConfirmRestart] = useState(false);
   const [autoLaunch, setAutoLaunch] = useState(false);
   const [socketStatus, setSocketStatus] = useState<'connected' | 'disconnected'>('disconnected');
   const [shortcut, setShortcut] = useState(DEFAULT_SHORTCUT);
@@ -203,7 +205,7 @@ export default function Settings() {
                   ? 'Checking…'
                   : updater.status === 'uptodate'
                     ? 'Up to date'
-                    : 'Check'}
+                    : 'Check for updates'}
               </button>
             )}
           </div>
@@ -216,9 +218,27 @@ export default function Settings() {
               <span className="update-ver">v{updater.newVersion}</span>
             </div>
             {updater.notes && <p className="update-notes">{updater.notes}</p>}
-            <button className="btn btn-primary" onClick={() => updater.install()}>
-              Install &amp; restart
-            </button>
+            {unified && confirmRestart ? (
+              <>
+                <p className="update-notes" role="status">
+                  Save your work and pause any running timers before restarting SquadHub.
+                </p>
+                <button className="btn btn-primary" onClick={() => {
+                  setConfirmRestart(false);
+                  void updater.install();
+                }}>
+                  Restart and install
+                </button>
+                <button className="cmp-mini-btn" onClick={() => setConfirmRestart(false)}>Cancel</button>
+              </>
+            ) : (
+              <button className="btn btn-primary" onClick={() => {
+                if (unified) setConfirmRestart(true);
+                else void updater.install();
+              }}>
+                Install &amp; restart
+              </button>
+            )}
           </div>
         )}
 

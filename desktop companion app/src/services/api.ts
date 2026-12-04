@@ -1,6 +1,7 @@
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { useAuthStore } from '../stores/authStore';
 import { refreshTokens } from './auth';
+import { refreshWorkspaceAccessToken, unified } from './workspace';
 
 const API_URL = 'https://api.squadhub.in';
 
@@ -14,7 +15,7 @@ export async function apiFetch(
   init: RequestInit = {},
   allowRetry = true,
 ): Promise<Response> {
-  const accessToken = useAuthStore.getState().accessToken;
+  const { accessToken, userId } = useAuthStore.getState();
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
     headers: {
@@ -28,6 +29,10 @@ export async function apiFetch(
   });
 
   if (res.status === 401 && allowRetry) {
+    if (unified) {
+      const token = await refreshWorkspaceAccessToken(accessToken, userId);
+      return token && useAuthStore.getState().userId === userId ? apiFetch(path, init, false) : res;
+    }
     const { refreshToken, updateTokens, logout } = useAuthStore.getState();
     if (refreshToken) {
       const refreshed = await refreshTokens(refreshToken);

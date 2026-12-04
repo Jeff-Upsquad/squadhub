@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { open } from '@tauri-apps/plugin-shell';
+import { openWorkspace } from './services/workspace';
 import type { Notification, NotificationsReadPayload } from '@squadhub/shared';
 import { apiFetch } from './services/api';
 
@@ -54,7 +54,7 @@ export default function ReminderCard({ reminder: n, dismiss }: { reminder: Notif
       <button disabled={busy} onClick={() => void act('complete')}>Complete</button>
       <select aria-label="Snooze duration" value={minutes} onChange={e => setMinutes(Number(e.target.value))}>{[5,10,15,30,60,1440].map(m => <option key={m} value={m}>{m === 1440 ? '1 day' : `${m} min`}</option>)}</select>
       <button disabled={busy} onClick={() => void act('snooze')}>Snooze</button>
-      <button onClick={() => { void open(`https://squadhub.in/app?open_inbox=${encodeURIComponent(n.id)}`); dismiss(n.id); }}>Open task</button>
+      <button onClick={() => { void openWorkspace(`/app?open_inbox=${encodeURIComponent(n.id)}`); dismiss(n.id); }}>Open task</button>
     </div>
     {error && <p role="alert" style={{ color: '#ff8080' }}>{error}</p>}
   </section>;

@@ -2,7 +2,7 @@ import ReminderCard, { useCompanionReminders } from './ReminderCard';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow, LogicalSize, LogicalPosition, currentMonitor } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
-import { open } from '@tauri-apps/plugin-shell';
+import { openWorkspace } from './services/workspace';
 import { useCompanionTaskTimers } from './useCompanionTaskTimers';
 import { useAuthStore } from './stores/authStore';
 import {
@@ -614,7 +614,7 @@ export default function Notch() {
                       );
                     })}
                   </ul>
-                  <button type="button" className="notch-timer-more" onClick={() => { void open(`${WEB_URL}/app`); dismiss(); }}>
+                  <button type="button" className="notch-timer-more" onClick={() => { void openWorkspace(); dismiss(); }}>
                     Start another task in SquadHub ↗
                   </button>
                 </>
@@ -655,7 +655,7 @@ export default function Notch() {
                       onClick={() => { setSelectedTaskId(timer.taskId); setTaskPickerOpen(false); }}>
                       {timer.taskTitle}<small>{timer.status}</small>
                     </button>)}
-                    <button type="button" onClick={() => { void open(`${WEB_URL}/app`); dismiss(); }}>Choose another task in SquadHub ↗</button>
+                    <button type="button" onClick={() => { void openWorkspace(); dismiss(); }}>Choose another task in SquadHub ↗</button>
                   </div>}
                 </>
               ) : (
@@ -664,7 +664,7 @@ export default function Notch() {
                   <div className="notch-sub">{taskTimers.available
                     ? 'Start one from a task in SquadHub, or use “Start timer” when adding a task.'
                     : 'Open SquadHub in your browser to see and control your task timers here.'}</div>
-                  <button type="button" className="notch-ghost-btn" onClick={() => { void open(`${WEB_URL}/app`); dismiss(); }}>Open SquadHub ↗</button>
+                  <button type="button" className="notch-ghost-btn" onClick={() => { void openWorkspace(); dismiss(); }}>Open SquadHub ↗</button>
                 </div>
               )}
             </div>

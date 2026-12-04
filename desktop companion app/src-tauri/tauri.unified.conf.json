@@ -1,0 +1,18 @@
+{
+  "productName": "SquadHub",
+  "identifier": "in.squadhub.unified",
+  "version": "0.1.33",
+  "build": {
+    "beforeBuildCommand": "VITE_SQUADHUB_UNIFIED=1 npm run build",
+    "beforeDevCommand": "VITE_SQUADHUB_UNIFIED=1 npm run dev"
+  },
+  "bundle": {
+    "createUpdaterArtifacts": true,
+    "icon": ["../../desktop-app/macos/SquadHub.icns", "icons/icon.png"],
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "infoPlist": "../../desktop-app/src-tauri/Info.plist"
+    }
+  },
+  "plugins": { "updater": { "endpoints": ["https://squadhub.in/downloads/unified-mac/latest.json"] } }
+}

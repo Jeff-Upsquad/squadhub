@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { openWorkspaceSignIn, unified } from './services/workspace';
 import { login } from './services/auth';
 import { useAuthStore } from './stores/authStore';
 
@@ -34,6 +35,20 @@ export default function Login() {
       setLoading(false);
     }
   };
+
+  if (unified) {
+    return (
+      <div className="app">
+        <div className="card">
+          <h1>SquadHub</h1>
+          <p>Sign in in the workspace to use Quick Add, timers, and notifications.</p>
+          <button className="btn btn-primary" onClick={() => void openWorkspaceSignIn()}>
+            Open SquadHub
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="app">

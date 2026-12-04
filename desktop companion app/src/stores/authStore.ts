@@ -1,3 +1,4 @@
+import { loadWorkspaceSession, signOutWorkspace, unified } from '../services/workspace';
 import { create } from 'zustand';
 import { emit } from '@tauri-apps/api/event';
 import { load, type Store } from '@tauri-apps/plugin-store';
@@ -47,6 +48,16 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   hydrate: async () => {
     try {
+      if (unified) {
+        const session = await loadWorkspaceSession();
+        set({
+          accessToken: session?.accessToken ?? null, refreshToken: null,
+          userEmail: session?.userEmail ?? null, displayName: session?.displayName ?? null,
+          userId: session?.userId ?? null, userType: session?.userType ?? null,
+          isAuthenticated: !!session, hydrated: true,
+        });
+        return;
+      }
       const s = await getStore();
       const accessToken = await s.get<string>('accessToken');
       const refreshToken = await s.get<string>('refreshToken');
@@ -105,6 +116,10 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   logout: async () => {
+    if (unified) {
+      await signOutWorkspace();
+      return;
+    }
     const s = await getStore();
     await s.clear();
     set({

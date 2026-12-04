@@ -7,6 +7,7 @@ use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_store::StoreExt;
 
 mod notif;
+mod workspace;
 
 const DEFAULT_QUICK_ADD_SHORTCUT: &str = "CommandOrControl+Shift+T";
 
@@ -207,7 +208,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            Some(vec![]),
+            Some(vec!["--background"]),
         ))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -215,12 +216,18 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_http::init())
+        .manage(workspace::SharedSession::default())
         .invoke_handler(tauri::generate_handler![
             notif::send_notification,
             set_quick_add_shortcut,
             notch_show,
             quick_add_show,
-            set_timer_title
+            set_timer_title,
+            workspace::publish_workspace_session,
+            workspace::workspace_session,
+            workspace::open_workspace,
+            workspace::refresh_workspace_session,
+            workspace::sign_out_workspace,
         ])
         .setup(|app| {
             // Run as a menu-bar/tray companion (no Dock icon, no app-switcher
@@ -230,7 +237,23 @@ pub fn run() {
             // panel silently fails to appear. Accessory has no managed Space, so
             // the CanJoinAllSpaces | FullScreenAuxiliary panel surfaces correctly.
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            if !workspace::enabled(app.handle()) {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+            if workspace::enabled(app.handle()) {
+                if let Some(settings) = app.get_webview_window("main") {
+                    settings.hide()?;
+                    let hidden = settings.clone();
+                    settings.on_window_event(move |event| {
+                        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                            api.prevent_close();
+                            let _ = hidden.hide();
+                        }
+                    });
+                }
+                workspace::create(app.handle())?;
+                notif::use_workspace_for_clicks(app.handle());
+            }
 
             // Set up UNUserNotificationCenter delegate for click handling
             notif::setup();
@@ -239,7 +262,13 @@ pub fn run() {
             let quick_add_i = MenuItem::with_id(app, "quick_add", "Quick add task", true, None::<&str>)?;
             let settings_i = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit SquadHub", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_timer_i, &quick_add_i, &settings_i, &quit_i])?;
+            let open_workspace_i =
+                MenuItem::with_id(app, "open_workspace", "Open SquadHub", true, None::<&str>)?;
+            let menu = if workspace::enabled(app.handle()) {
+                Menu::with_items(app, &[&open_workspace_i, &open_timer_i, &quick_add_i, &settings_i, &quit_i])?
+            } else {
+                Menu::with_items(app, &[&open_timer_i, &quick_add_i, &settings_i, &quit_i])?
+            };
 
             let _tray = TrayIconBuilder::with_id("sh-tray")
                 // Menu-bar glyph: a monochrome template image so macOS tints it
@@ -266,6 +295,7 @@ pub fn run() {
                     }
                 })
                 .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open_workspace" => { let _ = workspace::show(app, None); }
                     "open_timer" => {
                         let _ = app
                             .get_webview_window("notch")
@@ -387,6 +417,14 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running SquadHub desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building SquadHub desktop")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                if workspace::enabled(app) {
+                    let _ = workspace::show(app, None);
+                }
+            }
+        });
 }

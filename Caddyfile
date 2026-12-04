@@ -36,6 +36,18 @@ squadhub.in {
 		header @notes_apk Content-Disposition attachment
 		file_server
 	}
+	# The unified Mac app has its own signed update feed.
+	handle_path /downloads/unified-mac/* {
+		root * /srv/cashbook-downloads/unified-mac
+		@unified_manifest path /latest.json
+		header @unified_manifest Cache-Control "no-store"
+		@unified_empty {
+			path /latest.json
+			not file
+		}
+		respond @unified_empty 204
+		file_server
+	}
 	handle {
 		reverse_proxy web:3000
 	}
