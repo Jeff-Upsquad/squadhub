@@ -11,6 +11,7 @@ export interface NoteTreeItem {
   id: string;
   parent_id: string | null;
   root_id: string | null;
+  folder_id?: string | null;
   title: string;
   icon: string | null;
   position: number;
@@ -88,4 +89,12 @@ export interface NotePatch {
   full_width?: boolean;
   banner?: boolean;
   position?: number;
+}
+
+export interface NotesFolder {
+  id: string;
+  name: string;
+  kind: 'folder' | 'collection';
+  parent_id: string | null;
+  parent_note_id: string | null;
 }

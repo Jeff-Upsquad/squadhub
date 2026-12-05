@@ -1,17 +1,16 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
 import type { NoteTreeItem } from '@/views/app/notes/types';
-import { initials, noteColor } from '@/views/app/notes/noteColor';
+import { initials } from '@/views/app/notes/noteColor';
 import { useAuthStore } from '@/stores/authStore';
-import { useNotesStore } from '@/stores/notesStore';
+import NotesFolderTree from './NotesFolderTree';
 import NotesThemePicker from './NotesThemePicker';
 
 export type NotesMode = 'all' | 'recent' | 'shared' | 'folder';
 
 type IconName =
-  | 'notes' | 'clock' | 'share' | 'trash' | 'folder' | 'chevron'
-  | 'reload' | 'collapse' | 'search' | 'external' | 'logout' | 'plus';
+  | 'notes' | 'clock' | 'share' | 'trash' | 'chevron'
+  | 'reload' | 'collapse' | 'external';
 
 function Icon({ name }: { name: IconName }) {
   const common = {
@@ -46,22 +45,14 @@ function Icon({ name }: { name: IconName }) {
           <path d="M5 7h14M10 4.5h4M6.5 7l.8 12A1.5 1.5 0 0 0 8.8 20.5h6.4a1.5 1.5 0 0 0 1.5-1.5l.8-12M10 11v6M14 11v6" />
         </svg>
       );
-    case 'folder':
-      return <svg {...common}><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-10Z" /></svg>;
     case 'chevron':
       return <svg {...common}><path d="m9 5 7 7-7 7" /></svg>;
     case 'reload':
       return <svg {...common}><path d="M20 11a8 8 0 1 0-2.4 6.6" /><path d="M20 4.5V11h-6.5" /></svg>;
     case 'collapse':
       return <svg {...common}><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><path d="M9.5 4.5v15M14 9.5 11.5 12l2.5 2.5" /></svg>;
-    case 'search':
-      return <svg {...common}><circle cx="10.5" cy="10.5" r="6" /><path d="m15.5 15.5 4.5 4.5" /></svg>;
     case 'external':
       return <svg {...common}><path d="M14 4h6v6M20 4l-8.5 8.5" /><path d="M18 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4.5" /></svg>;
-    case 'logout':
-      return <svg {...common}><path d="M14 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4" /><path d="m10 8-4 4 4 4M6 12h10" /></svg>;
-    case 'plus':
-      return <svg {...common}><path d="M12 5v14M5 12h14" /></svg>;
   }
 }
 
@@ -77,76 +68,36 @@ export default function NotesNav({
   pages,
   mode,
   folderId,
-  activeNoteId,
   collapsed,
   onToggleCollapsed,
   onMode,
   onFolder,
-  onOpenNote,
-  onNewPage,
   onTrash,
   onReload,
   hubHref,
   onSignOut,
 }: {
-  workspaceId?: string;
+  workspaceId: string;
   workspaceName?: string;
   workspaces?: { id: string; name: string }[];
   onSelectWorkspace?: (id: string) => void;
   pages: NoteTreeItem[];
   mode: NotesMode;
   folderId: string | null;
-  activeNoteId: string | null;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   onMode: (mode: Exclude<NotesMode, 'folder'>) => void;
   onFolder: (id: string) => void;
-  onOpenNote: (id: string) => void;
-  onNewPage: () => void;
   onTrash: () => void;
   onReload: () => void;
   hubHref: string;
   onSignOut: () => void;
 }) {
   const user = useAuthStore((state) => state.user);
-  const expanded = useNotesStore((state) => state.expandedIds);
-  const toggleExpanded = useNotesStore((state) => state.toggleExpanded);
-  const setExpanded = useNotesStore((state) => state.setExpanded);
-
-  useEffect(() => {
-    if (!activeNoteId) return;
-    const note = pages.find((page) => page.id === activeNoteId);
-    if (note?.parent_id) setExpanded(note.parent_id, true);
-  }, [activeNoteId, pages, setExpanded]);
-
-  const { roots, childrenOf, sharedCount } = useMemo(() => {
-    const children = new Map<string, NoteTreeItem[]>();
-    const tops: NoteTreeItem[] = [];
-    for (const page of pages) {
-      if (page.parent_id) {
-        const list = children.get(page.parent_id) || [];
-        list.push(page);
-        children.set(page.parent_id, list);
-      } else {
-        tops.push(page);
-      }
-    }
-    const sort = (list: NoteTreeItem[]) => list.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-    sort(tops);
-    for (const list of children.values()) sort(list);
-    return {
-      roots: tops,
-      childrenOf: (id: string) => children.get(id) || [],
-      sharedCount: pages.filter((page) => page.visibility === 'shared').length,
-    };
-  }, [pages]);
-
-  const toggleFolder = (id: string) => {
-    toggleExpanded(id);
-  };
+  const sharedCount = pages.filter((page) => page.visibility === 'shared').length;
 
   return (
-    <aside className="sn-rail" data-collapsed={collapsed} aria-label="SquadNotes navigation">
+    <aside className="sn-rail" data-collapsed={collapsed} aria-label="Sidebar">
       <div className="sn-rail__head">
         <div className="sn-rail__identity">
           <span className="sn-rail__avatar" aria-hidden="true">{initials(workspaceName)}</span>
@@ -179,8 +130,8 @@ export default function NotesNav({
           <button
             type="button"
             className="sn-iconbtn sn-rail__collapse"
-            title={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-            aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+            title={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            aria-label={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
             aria-expanded={!collapsed}
             onClick={onToggleCollapsed}
           >
@@ -230,56 +181,9 @@ export default function NotesNav({
 
       {!collapsed && (
         <>
-          <p className="sn-rail__label sn-rail__label--row">
-            Folders
-            <button type="button" className="sn-rail__label-add" title="New page" aria-label="New page" onClick={onNewPage}>
-              <Icon name="plus" />
-            </button>
-          </p>
-          <div className="sn-folders">
-            {roots.length === 0 && <p className="sn-rail__hint">No pages yet</p>}
-            {roots.map((root) => {
-              const kids = childrenOf(root.id);
-              const open = expanded.has(root.id);
-              return (
-                <div key={root.id} className="sn-folder">
-                  <div className={`sn-folder__row${mode === 'folder' && folderId === root.id ? ' is-active' : ''}`}>
-                    {kids.length > 0 ? (
-                      <button
-                        type="button"
-                        className="sn-folder__chev"
-                        data-open={open}
-                        aria-label={open ? `Collapse ${root.title || 'folder'}` : `Expand ${root.title || 'folder'}`}
-                        aria-expanded={open}
-                        onClick={() => toggleFolder(root.id)}
-                      >
-                        <Icon name="chevron" />
-                      </button>
-                    ) : (
-                      <span className="sn-folder__chev-spacer" aria-hidden="true" />
-                    )}
-                    <button type="button" className="sn-folder__main" onClick={() => onFolder(root.id)} title={root.title || 'Untitled'}>
-                      <Icon name="folder" />
-                      <span className="sn-folder__title">{root.title || 'Untitled'}</span>
-                      {kids.length > 0 && <span className="sn-folder__count">{kids.length}</span>}
-                    </button>
-                  </div>
-                  {open && kids.map((kid) => (
-                    <button
-                      key={kid.id}
-                      type="button"
-                      className={`sn-folder__child${activeNoteId === kid.id ? ' is-active' : ''}`}
-                      onClick={() => onOpenNote(kid.id)}
-                      title={kid.title || 'Untitled'}
-                    >
-                      <span className="sn-folder__dot" style={{ background: noteColor(kid.id) }} aria-hidden="true" />
-                      <span className="sn-folder__title">{kid.title || 'Untitled'}</span>
-                    </button>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
+          <p className="sn-rail__label">Folders and collections</p>
+          <NotesFolderTree workspaceId={workspaceId} pages={pages}
+            selectedId={mode === 'folder' ? folderId : null} onSelect={onFolder} />
         </>
       )}
 

@@ -4,6 +4,7 @@ import api from '../services/api';
 import type {
   Note,
   NoteTreeItem,
+  NotesFolder,
   NotePatch,
   NoteSharesResponse,
   NoteTrashItem,
@@ -19,7 +20,7 @@ export function useNotesTree(workspaceId: string | undefined) {
   return useQuery<NoteTreeItem[]>({
     queryKey: ['notes', 'tree', workspaceId],
     queryFn: async () => {
-      const res = await api.get('/notes');
+      const res = await api.get('/notes', { params: { workspace_id: workspaceId } });
       return res.data.data;
     },
     enabled: !!workspaceId,
@@ -46,7 +47,7 @@ export function useNotesTrash(workspaceId: string | undefined) {
   return useQuery<NoteTrashItem[]>({
     queryKey: ['notes', 'trash', workspaceId],
     queryFn: async () => {
-      const res = await api.get('/notes/trash');
+      const res = await api.get('/notes/trash', { params: { workspace_id: workspaceId } });
       return res.data.data;
     },
     enabled: !!workspaceId,
@@ -69,8 +70,8 @@ export function useNoteShares(noteId: string | null) {
 export function useCreateNote(workspaceId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { parent_id?: string | null; title?: string; icon?: string }) => {
-      const res = await api.post('/notes', body);
+    mutationFn: async (body: { parent_id?: string | null; folder_id?: string; title?: string; icon?: string }) => {
+      const res = await api.post('/notes', body, { params: { workspace_id: workspaceId } });
       return res.data.data as Note;
     },
     onSuccess: () => {
@@ -166,6 +167,38 @@ export async function fetchUnfurl(url: string): Promise<UnfurlResult | null> {
   } catch {
     return null;
   }
+}
+
+export function useNotesFolders(workspaceId: string) {
+  return useQuery<NotesFolder[]>({
+    queryKey: ['notes', 'folders', workspaceId],
+    queryFn: async () => (await api.get('/notes/folders', { params: { workspace_id: workspaceId } })).data.data,
+  });
+}
+
+export function useCreateNotesFolder(workspaceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: {
+      name: string;
+      kind: NotesFolder['kind'];
+      parent_id?: string;
+      parent_note_id?: string;
+    }) => (await api.post('/notes/folders', body, { params: { workspace_id: workspaceId } })).data.data as NotesFolder,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['notes', 'folders', workspaceId] }),
+  });
+}
+
+export function useMoveNotesFolder(workspaceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { id: string; legacy: boolean; collection_id: string | null }) =>
+      api.post('/notes/folders/move', body, { params: { workspace_id: workspaceId } }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ['notes', 'folders', workspaceId] }),
+      qc.invalidateQueries({ queryKey: ['notes', 'tree', workspaceId] }),
+    ]),
+  });
 }
 
 // ---- autosave --------------------------------------------------------------

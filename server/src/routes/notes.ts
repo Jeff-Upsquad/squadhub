@@ -27,7 +27,7 @@ router.use(requireMiniAppOrAdmin('squad-notes'));
 type NoteAccess = 'none' | 'read' | 'edit';
 
 // Light fields used for the sidebar tree (no content/cover).
-const TREE_FIELDS = 'id, parent_id, root_id, title, icon, position, owner_id, visibility, updated_at';
+const TREE_FIELDS = 'id, parent_id, root_id, title, icon, position, owner_id, visibility, updated_at, folder_id';
 // The list view also wants a one-line preview, derived from the doc and then
 // stripped before the payload goes out (content itself is heavy).
 const LIST_FIELDS = `${TREE_FIELDS}, content`;
@@ -54,12 +54,13 @@ function toTreeItem(note: any) {
 
 // ---- helpers ---------------------------------------------------------------
 
-async function getUserWorkspaceId(userId: string): Promise<string | null> {
-  const { data } = await supabaseAdmin
-    .from('workspace_members')
-    .select('workspace_id')
-    .eq('user_id', userId)
-    .maybeSingle();
+async function getUserWorkspaceId(req: Request): Promise<string | null> {
+  const requested = z.string().uuid().optional().safeParse(req.query.workspace_id);
+  if (!requested.success) return null;
+  let query = supabaseAdmin.from('workspace_members')
+    .select('workspace_id').eq('user_id', req.userId!);
+  if (requested.data) query = query.eq('workspace_id', requested.data);
+  const { data } = await query.maybeSingle();
   return (data?.workspace_id as string) || null;
 }
 
@@ -137,7 +138,7 @@ async function collectSubtreeIds(rootId: string): Promise<string[]> {
 // GET /notes/trash — deletion-roots owned by the user (admins: all in workspace).
 router.get('/trash', async (req: Request, res: Response) => {
   try {
-    const ws = await getUserWorkspaceId(req.userId!);
+    const ws = await getUserWorkspaceId(req);
     if (!ws) {
       res.json({ success: true, data: [] });
       return;
@@ -223,10 +224,122 @@ router.get('/grantee-options', async (_req: Request, res: Response) => {
 
 // ---- tree + CRUD -----------------------------------------------------------
 
+const folderFields = 'id, name, kind, parent_id, parent_note_id';
+const folderCreateSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  kind: z.enum(['folder', 'collection']),
+  parent_id: z.string().uuid().optional(),
+  parent_note_id: z.string().uuid().optional(),
+}).refine(({ kind, parent_id, parent_note_id }) =>
+  !(parent_id && parent_note_id) && (kind === 'folder' || (!parent_id && !parent_note_id)),
+);
+
+async function ownedFolder(userId: string, workspaceId: string, id: string) {
+  const { data, error } = await supabaseAdmin.from('squad_note_folders')
+    .select(folderFields).eq('id', id).eq('owner_id', userId).eq('workspace_id', workspaceId).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+router.get('/folders', async (req, res) => {
+  try {
+    const workspaceId = await getUserWorkspaceId(req);
+    if (!workspaceId) {
+      res.json({ success: true, data: [] });
+      return;
+    }
+    const { data, error } = await supabaseAdmin.from('squad_note_folders')
+      .select(folderFields).eq('workspace_id', workspaceId).eq('owner_id', req.userId!).order('created_at');
+    if (error) throw error;
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error('GET /notes/folders error:', error);
+    res.status(500).json({ success: false, error: 'Could not load folders' });
+  }
+});
+
+router.post('/folders', async (req, res) => {
+  try {
+    const body = folderCreateSchema.safeParse(req.body);
+    const userId = req.userId!;
+    const workspaceId = await getUserWorkspaceId(req);
+    if (!body.success || !workspaceId) {
+      res.status(400).json({ success: false, error: 'Invalid folder or collection' });
+      return;
+    }
+    const { parent_id, parent_note_id } = body.data;
+    if (parent_id && !(await ownedFolder(userId, workspaceId, parent_id))) {
+      res.status(404).json({ success: false, error: 'Parent folder not found' });
+      return;
+    }
+    if (parent_note_id) {
+      const parent = await loadNote(parent_note_id);
+      if (!parent || parent.deleted_at || parent.parent_id || parent.workspace_id !== workspaceId || parent.owner_id !== userId) {
+        res.status(404).json({ success: false, error: 'Parent folder not found' });
+        return;
+      }
+      const container = parent.folder_id && await ownedFolder(userId, workspaceId, parent.folder_id);
+      if (container && container.kind !== 'collection') {
+        res.status(400).json({ success: false, error: 'Choose a folder in the Sidebar' });
+        return;
+      }
+    }
+
+    const { data, error } = await supabaseAdmin.from('squad_note_folders')
+      .insert({ ...body.data, workspace_id: workspaceId, owner_id: userId })
+      .select(folderFields).single();
+    if (error) throw error;
+    res.status(201).json({ success: true, data });
+  } catch (error) {
+    console.error('POST /notes/folders error:', error);
+    res.status(500).json({ success: false, error: 'Could not create folder or collection' });
+  }
+});
+
+const folderMoveSchema = z.object({
+  id: z.string().uuid(),
+  legacy: z.boolean(),
+  collection_id: z.string().uuid().nullable(),
+});
+
+router.post('/folders/move', async (req, res) => {
+  try {
+    const body = folderMoveSchema.safeParse(req.body);
+    const userId = req.userId!;
+    const workspaceId = await getUserWorkspaceId(req);
+    if (!body.success || !workspaceId) {
+      res.status(400).json({ success: false, error: 'Invalid folder move' });
+      return;
+    }
+    const { id, legacy, collection_id } = body.data;
+    if (collection_id && (await ownedFolder(userId, workspaceId, collection_id))?.kind !== 'collection') {
+      res.status(404).json({ success: false, error: 'Collection not found' });
+      return;
+    }
+
+    const move = legacy
+      ? supabaseAdmin.from('squad_notes').update({ folder_id: collection_id })
+        .is('parent_id', null).is('deleted_at', null)
+      : supabaseAdmin.from('squad_note_folders').update({ parent_id: collection_id, parent_note_id: null })
+        .eq('kind', 'folder');
+    const { data, error } = await move.eq('id', id).eq('owner_id', userId)
+      .eq('workspace_id', workspaceId).select('id').maybeSingle();
+    if (error) throw error;
+    if (!data) {
+      res.status(404).json({ success: false, error: 'Folder not found' });
+      return;
+    }
+    res.json({ success: true });
+  } catch (error) {
+    console.error('POST /notes/folders/move error:', error);
+    res.status(500).json({ success: false, error: 'Could not move folder' });
+  }
+});
+
 // GET /notes — the visible page tree (owned + shared-root subtrees).
 router.get('/', async (req: Request, res: Response) => {
   try {
-    const ws = await getUserWorkspaceId(req.userId!);
+    const ws = await getUserWorkspaceId(req);
     if (!ws) {
       res.json({ success: true, data: [] });
       return;
@@ -280,6 +393,7 @@ router.get('/', async (req: Request, res: Response) => {
       const { data: shared } = await supabaseAdmin
         .from('squad_notes')
         .select(LIST_FIELDS)
+        .eq('workspace_id', ws)
         .in('root_id', rootIds)
         .is('deleted_at', null);
       for (const n of shared || []) byId.set(n.id, n);
@@ -314,6 +428,7 @@ router.get('/:id', async (req: Request, res: Response) => {
 });
 
 const createSchema = z.object({
+  folder_id: z.string().uuid().optional(),
   parent_id: z.string().uuid().nullable().optional(),
   title: z.string().max(500).optional(),
   icon: z.string().max(40).nullable().optional(),
@@ -340,10 +455,16 @@ router.post('/', async (req: Request, res: Response) => {
       const root = await loadRoot(parent);
       parentVisibility = root.visibility;
     } else {
-      workspaceId = await getUserWorkspaceId(req.userId!);
+      workspaceId = await getUserWorkspaceId(req);
     }
     if (!workspaceId) {
       res.status(400).json({ success: false, error: 'No workspace' });
+      return;
+    }
+
+    if (body.folder_id && (body.parent_id ||
+      (await ownedFolder(req.userId!, workspaceId, body.folder_id))?.kind !== 'folder')) {
+      res.status(400).json({ success: false, error: 'Invalid folder' });
       return;
     }
 
@@ -363,6 +484,7 @@ router.post('/', async (req: Request, res: Response) => {
       .insert({
         workspace_id: workspaceId,
         parent_id: body.parent_id ?? null,
+        folder_id: body.folder_id ?? null,
         title: body.title ?? 'Untitled',
         icon: body.icon ?? null,
         position,
@@ -480,7 +602,11 @@ router.post('/:id/move', async (req: Request, res: Response) => {
 
     const { error: moveErr } = await supabaseAdmin
       .from('squad_notes')
-      .update({ parent_id: body.parent_id, position: body.position ?? note.position })
+      .update({
+        parent_id: body.parent_id,
+        folder_id: body.parent_id ? null : note.folder_id,
+        position: body.position ?? note.position,
+      })
       .eq('id', note.id);
     if (moveErr) {
       res.status(500).json({ success: false, error: moveErr.message });

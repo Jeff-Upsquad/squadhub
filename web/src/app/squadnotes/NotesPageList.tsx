@@ -4,13 +4,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkspaceStore } from '@/stores/workspaceStore';
 import { useNotesStore } from '@/stores/notesStore';
 import {
-  useNotesTree,
+  useNotesFolders, useNotesTree,
   useCreateNote,
   useDeleteNote,
   useUpdateNote,
 } from '@/hooks/useNotes';
 import type { NoteTreeItem } from '@/views/app/notes/types';
 import ShareModal from '@/views/app/notes/ShareModal';
+import NotesFolderTree from './NotesFolderTree';
 import { noteColor } from '@/views/app/notes/noteColor';
 import type { NotesMode } from './NotesNav';
 
@@ -205,22 +206,11 @@ export default function NotesPageList({
   onTrash: () => void;
 }) {
   const { data: items = [], isLoading } = useNotesTree(workspaceId);
+  const { data: folders = [] } = useNotesFolders(workspaceId);
   const activeNoteId = useNotesStore((state) => state.activeNoteId);
   const searchRef = useRef<HTMLInputElement>(null);
   const [sortOpen, setSortOpen] = useState(false);
   const [foldersOpen, setFoldersOpen] = useState(false);
-
-  const roots = useMemo(
-    () => items.filter((item) => !item.parent_id).sort((a, b) => (a.position ?? 0) - (b.position ?? 0)),
-    [items],
-  );
-  const childCount = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of items) {
-      if (item.parent_id) counts.set(item.parent_id, (counts.get(item.parent_id) || 0) + 1);
-    }
-    return counts;
-  }, [items]);
 
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -237,7 +227,10 @@ export default function NotesPageList({
 
   const { scope, title, folderName } = useMemo(() => {
     if (mode === 'folder' && folderId) {
-      const ids = new Set<string>([folderId]);
+      const folder = folders.find((item) => item.id === folderId && item.kind === 'folder');
+      const ids = new Set<string>(folder
+        ? items.filter((item) => item.folder_id === folderId && !item.parent_id).map((item) => item.id)
+        : [folderId]);
       let added = true;
       while (added) {
         added = false;
@@ -248,12 +241,12 @@ export default function NotesPageList({
           }
         }
       }
-      const root = items.find((item) => item.id === folderId);
+      const name = folder?.name || items.find((item) => item.id === folderId)?.title || 'Folder';
       const scoped = items.filter((item) => ids.has(item.id));
       return {
         scope: scoped,
-        title: root?.title || 'Folder',
-        folderName: root?.title || 'Folder',
+        title: name,
+        folderName: name,
       };
     }
 
@@ -266,7 +259,7 @@ export default function NotesPageList({
       title: mode === 'recent' ? 'Recent' : mode === 'shared' ? 'Shared' : 'All notes',
       folderName: null,
     };
-  }, [items, mode, folderId]);
+  }, [items, folders, mode, folderId]);
 
   const search = query.trim().toLocaleLowerCase();
   const visible = useMemo(() => {
@@ -287,7 +280,6 @@ export default function NotesPageList({
   // date bucket, so a page and its children stay together.
   const grouped = useMemo(() => {
     const byParent = new Map<string, NoteTreeItem[]>();
-    const byId = new Map(items.map((item) => [item.id, item]));
     for (const item of items) {
       if (!item.parent_id) continue;
       const list = byParent.get(item.parent_id) || [];
@@ -331,10 +323,10 @@ export default function NotesPageList({
       else groups.push({ label, rows });
     }
     return groups;
-  }, [items, visible, search, sort, mode, folderId]);
+  }, [items, visible, search, sort, mode]);
 
   return (
-    <section className="sn-listpane__inner" aria-label="Notes">
+    <section className="sn-listpane__inner" aria-label="Notes Panel">
       <div className="sn-searchrow">
         <div className="sn-search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" /><path d="m15.5 15.5 4.5 4.5" /></svg>
@@ -388,26 +380,16 @@ export default function NotesPageList({
             aria-expanded={foldersOpen}
             onClick={() => setFoldersOpen((value) => !value)}
           >
-            Folders
+            Sidebar
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
           </button>
           <button type="button" className="sn-chip" onClick={onTrash}>Trash</button>
         </div>
         {foldersOpen && (
           <div className="sn-mobilebar__folders">
-            {roots.length === 0 && <p>No folders yet</p>}
-            {roots.map((root) => (
-              <button
-                key={root.id}
-                type="button"
-                className={mode === 'folder' && folderId === root.id ? 'is-active' : ''}
-                onClick={() => { setFoldersOpen(false); onFolder(root.id); }}
-              >
-                <span className="sn-mobilebar__dot" style={{ background: noteColor(root.id) }} aria-hidden="true" />
-                <span>{root.title || 'Untitled'}</span>
-                <span className="sn-mobilebar__count">{childCount.get(root.id) || 0}</span>
-              </button>
-            ))}
+            <NotesFolderTree workspaceId={workspaceId} pages={items}
+              selectedId={mode === 'folder' ? folderId : null}
+              onSelect={(id) => { setFoldersOpen(false); onFolder(id); }} />
           </div>
         )}
       </div>
@@ -465,7 +447,7 @@ export default function NotesPageList({
                 key={note.id}
                 note={note}
                 active={activeNoteId === note.id}
-                folderLabel={note.parent_id ? titles.get(note.parent_id) || 'Notes' : 'Notes'}
+                folderLabel={note.parent_id ? titles.get(note.parent_id) || 'Notes' : folders.find((folder) => folder.id === note.folder_id)?.name || 'Notes'}
                 depth={depth}
                 onOpen={onOpenNote}
               />
