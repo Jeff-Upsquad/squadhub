@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { useCreateNote, useNotesTree } from '@/hooks/useNotes';
+import { useCreateNote, useNotesFolders, useNotesTree } from '@/hooks/useNotes';
 import { useNotesStore } from '@/stores/notesStore';
 import NotesShell from '@/views/app/notes/NotesShell';
 import { readNoteLink } from '@/views/app/notes/noteLink';
@@ -39,6 +39,7 @@ export default function NotesDesk({
   const pushRecent = useNotesStore((state) => state.pushRecent);
   const { data: pages = [], refetch } = useNotesTree(workspaceId);
   const create = useCreateNote(workspaceId);
+  const { data: folders = [], refetch: refetchFolders } = useNotesFolders(workspaceId);
 
   const compact = useSyncExternalStore(
     (callback) => subscribeToLayout(compactLayout, callback),
@@ -90,8 +91,10 @@ export default function NotesDesk({
   }
 
   function addPage() {
+    const target = mode === 'folder' ? folderId : null;
+    const folder = folders.find((item) => item.id === target && item.kind === 'folder');
     create.mutate(
-      { parent_id: mode === 'folder' ? folderId : null, title: 'Untitled' },
+      { parent_id: folder ? null : target, folder_id: folder?.id, title: 'Untitled' },
       { onSuccess: (note) => open(note.id) },
     );
   }
@@ -122,15 +125,12 @@ export default function NotesDesk({
             pages={pages}
             mode={mode}
             folderId={folderId}
-            activeNoteId={activeNote}
             collapsed={navCollapsed}
             onToggleCollapsed={() => setNavCollapsed((value) => !value)}
             onMode={selectMode}
             onFolder={selectFolder}
-            onOpenNote={open}
-            onNewPage={addPage}
             onTrash={() => setTrashOpen(true)}
-            onReload={() => void refetch()}
+            onReload={() => void Promise.all([refetch(), refetchFolders()])}
             hubHref={hubHref}
             onSignOut={onSignOut}
           />
