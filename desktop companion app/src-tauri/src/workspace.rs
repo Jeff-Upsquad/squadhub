@@ -39,6 +39,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     .center()
     .visible(show_at_launch)
     .background_throttling(BackgroundThrottlingPolicy::Disabled)
+    // Let the webview own HTML5 drag and drop. With Tauri's native handler
+    // enabled, Finder file drops are swallowed and emitted as Tauri events
+    // nobody listens to, so task attachments, Squad Clips uploads and every
+    // other drop zone silently ignore dropped files. Internal drags (task
+    // cards, calendar) are unaffected.
+    .disable_drag_drop_handler()
     .initialization_script(include_str!("workspace.js"))
     .on_download(|webview, event| match event {
         DownloadEvent::Requested { destination, .. } => {
