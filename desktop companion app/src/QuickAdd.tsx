@@ -862,16 +862,16 @@ export default function QuickAdd() {
     };
   }, [selectedList?.id]);
 
-  // Load task types once per app run.
+  // Load task types once the shared session is available. In unified mode the
+  // workspace webview publishes the session after this window mounts, so a
+  // boot-time request would run unauthenticated and leave the Type pill empty
+  // for the rest of the app run.
   useEffect(() => {
+    if (!authHydrated || !isAuthenticated) return;
     let alive = true;
     fetchTaskTypes()
       .then((types) => {
-        if (!alive) return;
-        setTaskTypes(types);
-        void resolveEffectiveTaskType(selectedList, types, pickableLists).then((tid) => {
-          if (alive && tid) setTaskTypeId(tid);
-        });
+        if (alive) setTaskTypes(types);
       })
       .catch(() => {
         if (alive) setTaskTypes([]);
@@ -879,7 +879,7 @@ export default function QuickAdd() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [authHydrated, isAuthenticated]);
 
   // Auto-fill task type when a location is selected (or when task types / pickable lists load).
   // Priority: list default -> folder default -> space default -> global default task type.
