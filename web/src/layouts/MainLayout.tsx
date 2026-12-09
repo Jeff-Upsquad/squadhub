@@ -57,6 +57,7 @@ import SalesLeadsPage from '../views/app/sales/SalesLeadsPage';
 import LeadsPage from '../views/app/leads/LeadsPage';
 import ThemeToggle from '../components/ThemeToggle';
 import RailTimer from './RailTimer';
+import BrandBot from '../components/BrandBot';
 import ActiveTimerTiles from '../components/ActiveTimer';
 import TimerConflictDialog from '../components/TimerConflictDialog';
 import TimerLimitWatcher from '../components/TimerLimitWatcher';
@@ -1786,7 +1787,11 @@ export default function MainLayout() {
           on top, then the nav tiles. Sits on the warm canvas with a gap on
           every side rather than butting against the window edge. */}
       <div className="sh-rail-bar flex w-[64px] shrink-0 flex-col items-center gap-0.5 px-[6px] pt-[10px] pb-[10px] relative z-[3] my-3 ml-3 mr-[6px]">
-        <div className="sh-rail-brand" aria-hidden="true" />
+        {/* Brand tile — the animated SquadHub bot that used to sit beside the
+            sidebar wordmark. */}
+        <div className="sh-rail-brand-bot">
+          <BrandBot size={40} title="SquadHub" />
+        </div>
         {/* Main nav: Home / Inbox / Tasks / Docs / Cal / Apps */}
         <div className="flex w-full flex-col items-center gap-[2px]">
           <RailBtn

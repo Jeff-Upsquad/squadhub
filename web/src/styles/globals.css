@@ -326,22 +326,16 @@ body {
   color: #ffffff;
   font-weight: 700;
 }
-/* Brand tile at the top of the dock — the CoolDock mark: a dark squircle
-   with a white bar seated at its base. */
-.sh-rail-brand {
-  position: relative;
-  display: grid; place-items: end center;
-  width: 40px; height: 40px; margin: 2px 0 6px;
-  border-radius: 13px;
-  background: linear-gradient(180deg, #2b2f33 0%, #17191c 100%);
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.12), inset 0 1px 0 rgba(255,255,255,.18), 0 4px 10px rgba(0,0,0,.35);
-}
-.sh-rail-brand::after {
-  content: '';
-  width: 20px; height: 7px; margin-bottom: 8px;
-  border-radius: 4px;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0,0,0,.4);
+/* Brand tile at the top of the dock — the animated SquadHub bot (BrandBot).
+   Sits in the same 40px slot the old bar mark used. */
+.sh-rail-brand-bot { margin: 2px 0 8px; cursor: default; }
+.sh-rail-brand-bot .sb-brand-bot {
+  cursor: default;
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,.16),
+    inset 0 1px 0 rgba(255,255,255,.22),
+    0 6px 14px rgba(0,0,0,.45),
+    0 1px 2px rgba(0,0,0,.3);
 }
 .sh-rail-bar .sh-rail-sep { height: 1px; width: 28px; margin: 8px 0; background: rgba(255,255,255,.1); }
 
@@ -402,8 +396,8 @@ body {
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.12), inset 0 1px 0 rgba(255,255,255,.16), 0 3px 8px rgba(0,0,0,.25);
 }
 .sb-brand::after { content: ''; width: 15px; height: 5px; margin-bottom: 6px; border-radius: 3px; background: #fff; }
-/* Home sidebar's animated bot mark — same squircle, with a face that idles
-   through moods (HomeSidebar BotFace). */
+/* Animated bot mark — the same squircle, with a face that idles through
+   moods (components/BrandBot). Used in the icon rail's brand tile. */
 .sb-brand-bot {
   cursor: pointer;
   background: linear-gradient(180deg, #2a2d31 0%, #0e1012 100%);
