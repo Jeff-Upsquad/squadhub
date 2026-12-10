@@ -167,10 +167,51 @@ function NavTile({
 }
 
 // ---- Section label (plain eyebrow with an optional trailing action) ----
-function SectionLabel({ title, action, className = 'pt-4' }: { title: string; action?: React.ReactNode; className?: string }) {
+function SectionLabel({
+  title,
+  action,
+  className = 'pt-4',
+  onToggle,
+  expanded = true,
+  count,
+}: {
+  title: string;
+  action?: React.ReactNode;
+  className?: string;
+  /** When provided, the label becomes a collapse/expand button. */
+  onToggle?: () => void;
+  expanded?: boolean;
+  /** Shown as a small badge while collapsed, so hidden items stay discoverable. */
+  count?: number;
+}) {
   return (
     <div className={`flex items-center justify-between pb-1 pl-4 pr-3 ${className}`}>
-      <span className="sb-section truncate text-[var(--sh-ink-3)]">{title}</span>
+      {onToggle ? (
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          title={expanded ? `Hide ${title.toLowerCase()}` : `Show ${title.toLowerCase()}`}
+          className="flex min-w-0 items-center gap-[5px] text-[var(--sh-ink-3)] transition hover:text-[var(--sh-ink)]"
+        >
+          <span className="sb-section truncate">{title}</span>
+          {!expanded && count != null && count > 0 && (
+            <span className="rounded-full bg-[var(--sh-hair-3)] px-[6px] py-[2px] text-[10.5px] font-medium leading-none text-[var(--sh-ink-3)]">
+              {count}
+            </span>
+          )}
+          <svg
+            className={`h-3 w-3 shrink-0 text-[var(--sh-ink-4)] transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${expanded ? '' : '-rotate-90'}`}
+            viewBox="0 0 18 18"
+            fill="currentColor"
+            aria-hidden
+          >
+            <path d="M5 7h8L9 11z" />
+          </svg>
+        </button>
+      ) : (
+        <span className="sb-section truncate text-[var(--sh-ink-3)]">{title}</span>
+      )}
       {action}
     </div>
   );
@@ -343,6 +384,8 @@ export default function HomeSidebar({
   const cardsAttention = useCardsAttention(cardsVisible);
 
   // ---- Favorites ----
+  const favoritesExpanded = usePMStore((s) => s.sidebarSectionsExpanded.favorites ?? true);
+  const toggleSidebarSection = usePMStore((s) => s.toggleSidebarSection);
   const favoriteItemsOrder = usePMStore((s) => s.favoriteItemsOrder);
   const setFavoriteItemsOrder = usePMStore((s) => s.setFavoriteItemsOrder);
   const sortedFavorites = useMemo(() => {
@@ -824,6 +867,9 @@ export default function HomeSidebar({
             {!findOpen ? (
               <SectionLabel
                 title="Favorites"
+                expanded={favoritesExpanded}
+                count={sortedFavorites.length}
+                onToggle={() => toggleSidebarSection('favorites')}
                 action={<HeaderIconButton title="Search the sidebar" onClick={() => setFindOpen(true)} d={ICON.search} />}
               />
             ) : (
@@ -865,77 +911,79 @@ export default function HomeSidebar({
               </div>
             ) : (
               <>
-                <div className="px-2">
-                  {favoritesLoading && <p className="px-2 py-[5px] text-[11.5px] text-[var(--sh-ink-4)]">Loading...</p>}
-                  {!favoritesLoading && sortedFavorites.length === 0 && (
-                    <p className="px-2 py-2 text-center text-[11.5px] text-[var(--sh-ink-4)]">Star items to pin them here</p>
-                  )}
-                  {[...favRecent, ...(favMoreOpen ? favOlder : [])].map((fav) => {
-                    const older = !favRecent.includes(fav);
-                    return (
-                      <div
-                        key={fav.id}
-                        draggable={!older}
-                        onDragStart={() => setDragFavId(fav.id)}
-                        onDragOver={(e) => handleFavDragOver(e, fav.id)}
-                        onDrop={(e) => handleFavDrop(e, fav.id)}
-                        onDragEnd={handleFavDragEnd}
-                        className="sb-tree-node relative rounded-[10px]"
-                        style={{
-                          opacity: dragFavId === fav.id ? 0.35 : 1,
-                          boxShadow:
-                            overFav?.id === fav.id
-                              ? overFav.pos === 'before'
-                                ? 'inset 0 2px 0 var(--sh-ink)'
-                                : 'inset 0 -2px 0 var(--sh-ink)'
-                              : undefined,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          title={fav.item_name}
-                          onClick={(e) => openFav(fav, e)}
-                          onAuxClick={(e) => { if (e.button === 1) openFav(fav, e); }}
-                          className={`${ROW} ${older ? 'text-[var(--sh-ink-3)] hover:bg-[var(--sh-hair-3)] hover:text-[var(--sh-ink)]' : ROW_IDLE}`}
+                <TreeCollapse open={favoritesExpanded}>
+                  <div className="px-2">
+                    {favoritesLoading && <p className="px-2 py-[5px] text-[11.5px] text-[var(--sh-ink-4)]">Loading...</p>}
+                    {!favoritesLoading && sortedFavorites.length === 0 && (
+                      <p className="px-2 py-2 text-center text-[11.5px] text-[var(--sh-ink-4)]">Star items to pin them here</p>
+                    )}
+                    {[...favRecent, ...(favMoreOpen ? favOlder : [])].map((fav) => {
+                      const older = !favRecent.includes(fav);
+                      return (
+                        <div
+                          key={fav.id}
+                          draggable={!older}
+                          onDragStart={() => setDragFavId(fav.id)}
+                          onDragOver={(e) => handleFavDragOver(e, fav.id)}
+                          onDrop={(e) => handleFavDrop(e, fav.id)}
+                          onDragEnd={handleFavDragEnd}
+                          className="sb-tree-node relative rounded-[10px]"
+                          style={{
+                            opacity: dragFavId === fav.id ? 0.35 : 1,
+                            boxShadow:
+                              overFav?.id === fav.id
+                                ? overFav.pos === 'before'
+                                  ? 'inset 0 2px 0 var(--sh-ink)'
+                                  : 'inset 0 -2px 0 var(--sh-ink)'
+                                : undefined,
+                          }}
                         >
-                          <span className={older ? 'text-[var(--sh-ink-4)]' : 'text-[var(--sh-ink-3)]'}>
-                            <Icon d={favoriteIconPath(fav.item_type)} />
-                          </span>
-                          <span className="min-w-0 flex-1 truncate">{fav.item_name}</span>
-                          {older && <span className="text-[11px] tabular-nums text-[var(--sh-ink-4)]">{ageLabel(favLastTouched(fav))}</span>}
-                        </button>
-                        <div className="sb-row-acts sb-row-acts--row">
                           <button
                             type="button"
-                            onClick={(e) => { e.stopPropagation(); removeFavorite.mutate(fav.id); }}
-                            className="rounded p-0.5 text-[var(--sh-ink-4)] transition hover:text-[var(--sh-ink)]"
-                            title="Remove from favorites"
+                            title={fav.item_name}
+                            onClick={(e) => openFav(fav, e)}
+                            onAuxClick={(e) => { if (e.button === 1) openFav(fav, e); }}
+                            className={`${ROW} ${older ? 'text-[var(--sh-ink-3)] hover:bg-[var(--sh-hair-3)] hover:text-[var(--sh-ink)]' : ROW_IDLE}`}
                           >
-                            <Icon d="M6 6l12 12M18 6 6 18" className="h-3 w-3" />
+                            <span className={older ? 'text-[var(--sh-ink-4)]' : 'text-[var(--sh-ink-3)]'}>
+                              <Icon d={favoriteIconPath(fav.item_type)} />
+                            </span>
+                            <span className="min-w-0 flex-1 truncate">{fav.item_name}</span>
+                            {older && <span className="text-[11px] tabular-nums text-[var(--sh-ink-4)]">{ageLabel(favLastTouched(fav))}</span>}
                           </button>
+                          <div className="sb-row-acts sb-row-acts--row">
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); removeFavorite.mutate(fav.id); }}
+                              className="rounded p-0.5 text-[var(--sh-ink-4)] transition hover:text-[var(--sh-ink)]"
+                              title="Remove from favorites"
+                            >
+                              <Icon d="M6 6l12 12M18 6 6 18" className="h-3 w-3" />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                  {favOlder.length > 0 && (
-                    <button
-                      type="button"
-                      title={`Not opened in the last ${RECENT_DAYS} days`}
-                      onClick={() => setFavMoreOpen((o) => !o)}
-                      className="flex w-full select-none items-center gap-[9px] rounded-[10px] px-[10px] py-[6px] text-left text-[13px] text-[var(--sh-ink-3)] transition hover:bg-[var(--sh-hair-3)] hover:text-[var(--sh-ink)]"
-                    >
-                      <span className="flex w-[14px] justify-center text-[var(--sh-ink-4)]">
-                        <svg className={`h-3 w-3 transition-transform duration-[140ms] ${favMoreOpen ? '' : '-rotate-90'}`} viewBox="0 0 18 18" fill="currentColor">
-                          <path d="M5 7h8L9 11z" />
-                        </svg>
-                      </span>
-                      <span className="flex-1">{favMoreOpen ? 'Show less' : 'More'}</span>
-                      <span className="rounded-full bg-[var(--sh-hair-3)] px-[6px] py-[2px] text-[10.5px] font-medium leading-none text-[var(--sh-ink-3)]">
-                        {favOlder.length}
-                      </span>
-                    </button>
-                  )}
-                </div>
+                      );
+                    })}
+                    {favOlder.length > 0 && (
+                      <button
+                        type="button"
+                        title={`Not opened in the last ${RECENT_DAYS} days`}
+                        onClick={() => setFavMoreOpen((o) => !o)}
+                        className="flex w-full select-none items-center gap-[9px] rounded-[10px] px-[10px] py-[6px] text-left text-[13px] text-[var(--sh-ink-3)] transition hover:bg-[var(--sh-hair-3)] hover:text-[var(--sh-ink)]"
+                      >
+                        <span className="flex w-[14px] justify-center text-[var(--sh-ink-4)]">
+                          <svg className={`h-3 w-3 transition-transform duration-[140ms] ${favMoreOpen ? '' : '-rotate-90'}`} viewBox="0 0 18 18" fill="currentColor">
+                            <path d="M5 7h8L9 11z" />
+                          </svg>
+                        </span>
+                        <span className="flex-1">{favMoreOpen ? 'Show less' : 'More'}</span>
+                        <span className="rounded-full bg-[var(--sh-hair-3)] px-[6px] py-[2px] text-[10.5px] font-medium leading-none text-[var(--sh-ink-3)]">
+                          {favOlder.length}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </TreeCollapse>
 
                 {/* ---- Workspaces ---- */}
                 {!isPartner && !isClient && (
