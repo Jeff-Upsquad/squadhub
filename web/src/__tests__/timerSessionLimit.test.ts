@@ -65,8 +65,23 @@ describe('task timer 6-hour limit', () => {
     expect(expired.map((t) => t.taskId)).toEqual(['a']);
     // a: stopped at hour 6, sharing hours 2-6 with b.
     expect(total(shares, 'a')).toBe(2 * HOUR / 1000);
+    expect(shares.map(({ startedAt, stoppedAt }) => [startedAt, stoppedAt])).toEqual([
+      [start + 2 * HOUR, start + 6 * HOUR],
+      [start + 2 * HOUR, start + 6 * HOUR],
+    ]);
     expect(store().timers.map((t) => t.taskId)).toEqual(['b']);
     expect(store().timerSegmentStart).toBe(start + 6 * HOUR);
+  });
+
+  it('credits odd seconds only once and preserves the overlap', () => {
+    store().startParallelTimer('a', 'A', 'list', 0);
+    store().startParallelTimer('b', 'B', 'list', 0);
+    vi.setSystemTime(start + 5000);
+    const { shares } = store().stopParallelTimer('a')!;
+    expect(shares.map(({ startedAt, stoppedAt, seconds }) => [startedAt, stoppedAt, seconds])).toEqual([
+      [start, start + 5000, 3],
+      [start, start + 5000, 2],
+    ]);
   });
 
   it('counts time already run before a pause toward the limit', () => {

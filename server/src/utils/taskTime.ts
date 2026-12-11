@@ -10,6 +10,8 @@ export interface LogTaskTimeParams {
   userId: string;
   /** ISO timestamp the entry started at. */
   startedAt: string;
+  /** Actual end of an explicitly timed segment, independent of its credited seconds. */
+  stoppedAt?: string;
   /** Seconds logged. May be negative for a manual correction. */
   durationSeconds: number;
   source: LogTaskTimeSource;
@@ -29,6 +31,7 @@ export interface LogTaskTimeResult {
   ok: boolean;
   error?: string;
   entry?: any;
+  reused?: boolean;
   workspaceId?: string;
 }
 
@@ -100,7 +103,7 @@ export function capTimerSeconds(seconds: number, source: string): number {
 }
 
 export async function logTaskTimeEntry(params: LogTaskTimeParams): Promise<LogTaskTimeResult> {
-  const { taskId, userId, startedAt, durationSeconds, source, workBlockRunId, note, skipDailySummary } = params;
+  const { taskId, userId, startedAt, stoppedAt: explicitStop, durationSeconds, source, workBlockRunId, note, skipDailySummary } = params;
 
   // Resolve list → space → workspace for the entry's workspace_id.
   const { data: task } = await supabaseAdmin
@@ -123,14 +126,31 @@ export async function logTaskTimeEntry(params: LogTaskTimeParams): Promise<LogTa
   // sign lives in duration_seconds, which is what every aggregate reads.
   const edgeAt = new Date(new Date(startedAt).getTime() + durationSeconds * 1000).toISOString();
   const entryStartedAt = durationSeconds < 0 ? edgeAt : startedAt;
-  const stoppedAt = durationSeconds < 0 ? startedAt : edgeAt;
+  const stoppedAt = durationSeconds < 0 ? startedAt : explicitStop ?? edgeAt;
+
+  // Retried shares must retain their original credit and interval.
+  if (explicitStop) {
+    const { data: existing, error } = await supabaseAdmin
+      .from('task_time_entries')
+      .select('*')
+      .eq('task_id', taskId)
+      .eq('user_id', userId)
+      .eq('source', source)
+      .eq('started_at', entryStartedAt)
+      .eq('stopped_at', stoppedAt)
+      .eq('duration_seconds', durationSeconds)
+      .limit(1)
+      .maybeSingle();
+    if (error) return { ok: false, error: error.message };
+    if (existing) return { ok: true, entry: existing, workspaceId, reused: true };
+  }
 
   let entryRecord: any = null;
   let effectiveDelta = durationSeconds;
 
   // When source='timer' and positive with no note, protect against concurrent/duplicate
   // flushes from multiple tabs or network retries by checking for overlapping entries.
-  if (source === 'timer' && durationSeconds > 0 && !note) {
+  if (!explicitStop && source === 'timer' && durationSeconds > 0 && !note) {
     const currStartMs = new Date(entryStartedAt).getTime();
     const currStopMs = new Date(stoppedAt).getTime();
 
@@ -153,6 +173,7 @@ export async function logTaskTimeEntry(params: LogTaskTimeParams): Promise<LogTa
       if ((r.work_block_run_id ?? null) !== (workBlockRunId ?? null)) return false;
       const rStart = new Date(r.started_at).getTime();
       const rStop = new Date(r.stopped_at).getTime();
+      if (Math.round((rStop - rStart) / 1000) !== r.duration_seconds) return false;
       // Overlap: new chunk starts before existing chunk stops, and new chunk stops after existing starts
       return currStartMs < rStop - 1000 && currStopMs > rStart + 1000;
     });

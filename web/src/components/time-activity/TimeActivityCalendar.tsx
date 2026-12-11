@@ -12,6 +12,7 @@ type CalendarState = {
   date: string; setDate: (date: string) => void; view: 'day' | 'week'; setView: (view: 'day' | 'week') => void;
   now: number; from: number; to: number; days: string[];
 };
+type EditableTaskEntry = { taskId: string; entryId: string; origStartMs: number; origEndMs: number; durationSec: number };
 const HOUR_HEIGHT = 60;
 const MIN_EVENT_HEIGHT = 24;
 const EVENT_GAP = 3;
@@ -117,7 +118,7 @@ function CalendarData({ events, commitment, loading = false, error = false, onRe
   // task, several continuous entries) support move-only.
   const [entryDrag, setEntryDrag] = useState<null | {
     key: string; mode: 'move' | 'start' | 'end';
-    items: { taskId: string; entryId: string; origStartMs: number; durationSec: number }[];
+    items: EditableTaskEntry[];
     origBlockStart: number; origBlockEnd: number; curMs: number; deltaMs: number; startY: number; dayStartMs: number; moved: boolean;
   }>(null);
   const suppressClick = useRef(false);
@@ -153,7 +154,7 @@ function CalendarData({ events, commitment, loading = false, error = false, onRe
     (selected.kind === 'work' || selected.kind === 'break' || selected.kind === 'overtime' || selected.kind === 'no_work')
   );
   const entryById = useMemo(() => new Map((entries || []).map(e => [e.id, e])), [entries]);
-  const entryItemsOf = (event: Activity): { taskId: string; entryId: string; origStartMs: number; durationSec: number }[] | null => {
+  const entryItemsOf = (event: Activity): EditableTaskEntry[] | null => {
     if (event.live) return null;
     if (event.kind !== 'task' && event.kind !== 'block') return null;
     // Require the backing DB row: demo/sample cards without entries stay static.
@@ -167,8 +168,8 @@ function CalendarData({ events, commitment, loading = false, error = false, onRe
       if (!Number.isFinite(origStartMs) || !Number.isFinite(durationSec) || durationSec <= 0) return null;
       // A card clipped at midnight cannot move/resize the whole backing entry.
       const stopMs = Date.parse(row.stopped_at), ds = dayStart(dayKey(event.start));
-      if (!Number.isFinite(stopMs) || origStartMs < ds || stopMs > ds + 86400000) return null;
-      return { taskId: row.task_id, entryId, origStartMs, durationSec };
+      if (!Number.isFinite(stopMs) || stopMs <= origStartMs || origStartMs < ds || stopMs > ds + 86400000) return null;
+      return { taskId: row.task_id, entryId, origStartMs, origEndMs: stopMs, durationSec };
     };
     if (event.entryId || event.id.startsWith('entry:')) {
       const single = collect(event.entryId ? `entry:${event.entryId}` : event.id);
@@ -177,7 +178,7 @@ function CalendarData({ events, commitment, loading = false, error = false, onRe
     // Continuous session group: move every underlying entry by the same delta.
     const segs = event.segments?.length ? event.segments : null;
     if (!segs) return null;
-    const items: { taskId: string; entryId: string; origStartMs: number; durationSec: number }[] = [];
+    const items: EditableTaskEntry[] = [];
     for (const s of segs) {
       const item = collect(s.id);
       if (!item) return null;
@@ -203,7 +204,7 @@ function CalendarData({ events, commitment, loading = false, error = false, onRe
     }
   };
   const saveEntryDrag = async (
-    items: { taskId: string; entryId: string; origStartMs: number; durationSec: number }[],
+    items: EditableTaskEntry[],
     mode: 'move' | 'start' | 'end',
     origBlockStart: number, origBlockEnd: number, finalMs: number, deltaMs: number,
     eventId: string,
@@ -211,34 +212,40 @@ function CalendarData({ events, commitment, loading = false, error = false, onRe
     try {
       if (mode === 'move') {
         if (deltaMs === 0) return;
-        await Promise.all(items.map(item =>
+        const results = await Promise.allSettled(items.map(item =>
           api.patch(`/pm/tasks/${item.taskId}/time-entries/${item.entryId}`, {
             started_at: new Date(item.origStartMs + deltaMs).toISOString(),
-            duration_seconds: item.durationSec,
+            stopped_at: new Date(item.origEndMs + deltaMs).toISOString(),
           }),
         ));
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
       } else if (items.length === 1) {
         const item = items[0];
         const newStartMs = mode === 'start' ? finalMs : origBlockStart;
         const newEndMs = mode === 'end' ? finalMs : origBlockEnd;
-        const newSecs = Math.round((newEndMs - newStartMs) / 1000);
-        if (!(newEndMs > newStartMs) || newSecs < 60) {
+        const newSpanMs = newEndMs - newStartMs;
+        if (newSpanMs < 60000) {
           setSelectedId(eventId);
           setDragError('Sessions must keep at least 1 minute');
           return;
         }
+        const originalSpanMs = item.origEndMs - item.origStartMs;
+        const newSecs = Math.max(1, Math.round(item.durationSec * newSpanMs / originalSpanMs));
         await api.patch(`/pm/tasks/${item.taskId}/time-entries/${item.entryId}`, {
+          stopped_at: new Date(newEndMs).toISOString(),
           started_at: new Date(newStartMs).toISOString(),
           duration_seconds: newSecs,
         });
       } else {
         return;
       }
-      invalidateTime();
       setDragError(null);
     } catch (err: any) {
       setSelectedId(eventId);
       setDragError(err?.response?.data?.error || 'Could not save that change');
+    } finally {
+      invalidateTime();
     }
   };
   // Drag-to-trim: pointermove/up listeners while a resize handle is held.
