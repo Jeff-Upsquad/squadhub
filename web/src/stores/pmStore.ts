@@ -53,6 +53,7 @@ export interface TimerShare {
   listId: string;
   /** Segment start (ms epoch) — becomes the time entry's started_at. */
   startedAt: number;
+  stoppedAt?: number;
   seconds: number;
 }
 
@@ -67,6 +68,7 @@ export interface PendingTimeSyncItem {
   taskId: string;
   listId: string;
   startedAt: number;
+  stoppedAt?: number;
   seconds: number;
   createdAt: number;
 }
@@ -90,9 +92,23 @@ export interface PendingTimerStart {
 // of the wall-clock elapsed since the segment opened.
 function closeSegmentShares(timers: TimerState[], segmentStart: number | null, now: number): TimerShare[] {
   if (!timers.length || segmentStart === null) return [];
-  const per = Math.round((now - segmentStart) / 1000 / timers.length);
-  if (per < 1) return [];
-  return timers.map((t) => ({ taskId: t.taskId, listId: t.listId, startedAt: segmentStart, seconds: per }));
+  const elapsed = (now - segmentStart) / 1000;
+  if (timers.length === 1) {
+    const [timer] = timers;
+    const seconds = Math.round(elapsed);
+    return seconds < 1 ? [] : [{ taskId: timer.taskId, listId: timer.listId, startedAt: segmentStart, seconds }];
+  }
+
+  const wholeSeconds = Math.floor(elapsed);
+  const perTimer = Math.floor(wholeSeconds / timers.length);
+  const remainder = wholeSeconds % timers.length;
+  return timers.map((timer, index) => ({
+    taskId: timer.taskId,
+    listId: timer.listId,
+    startedAt: segmentStart,
+    stoppedAt: now,
+    seconds: perTimer + (index < remainder ? 1 : 0),
+  })).filter((share) => share.seconds > 0);
 }
 
 const timerExpiresAt = (t: TimerState) =>
@@ -737,6 +753,7 @@ export const usePMStore = create<PMState>()(
             taskId: s.taskId,
             listId: s.listId,
             startedAt: s.startedAt,
+            stoppedAt: s.stoppedAt,
             seconds: s.seconds,
             createdAt: now,
           }));

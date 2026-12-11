@@ -649,6 +649,8 @@ function EditEntryRow({
   const oldSeconds = entry.duration_seconds;
   const startAnchor = new Date(entry.started_at);
   const endAnchor = new Date(entry.stopped_at);
+  const elapsedSeconds = Math.round((endAnchor.getTime() - startAnchor.getTime()) / 1000);
+  const hasSeparateCredit = oldSeconds > 0 && elapsedSeconds !== oldSeconds;
 
   const [duration, setDuration] = useState(
     () => formatHoursMinutes(Math.round(oldSeconds / 60)) || (oldSeconds < 0 ? '-1m' : '1m'),
@@ -689,9 +691,10 @@ function EditEntryRow({
   const handleStartTimeChange = (val: string) => {
     setStartTimeValue(val);
     setWhenTouched(true);
-    setDurationTouched(true);
     setError(null);
     setLastAnchor('start');
+    if (hasSeparateCredit) return;
+    setDurationTouched(true);
     const start = fromDateTimeInputs(startDateValue, val);
     const end = fromDateTimeInputs(endDateValue, endTimeValue);
     if (start && end) {
@@ -703,7 +706,6 @@ function EditEntryRow({
   const handleStartDateChange = (val: string) => {
     setStartDateValue(val);
     setWhenTouched(true);
-    setDurationTouched(true);
     setError(null);
     setLastAnchor('start');
     let targetEndDate = endDateValue;
@@ -711,6 +713,8 @@ function EditEntryRow({
       setEndDateValue(val);
       targetEndDate = val;
     }
+    if (hasSeparateCredit) return;
+    setDurationTouched(true);
     const start = fromDateTimeInputs(val, startTimeValue);
     const end = fromDateTimeInputs(targetEndDate, endTimeValue);
     if (start && end) {
@@ -722,9 +726,10 @@ function EditEntryRow({
   const handleEndTimeChange = (val: string) => {
     setEndTimeValue(val);
     setWhenTouched(true);
-    setDurationTouched(true);
     setError(null);
     setLastAnchor('start');
+    if (hasSeparateCredit) return;
+    setDurationTouched(true);
     const start = fromDateTimeInputs(startDateValue, startTimeValue);
     const end = fromDateTimeInputs(endDateValue, val);
     if (start && end) {
@@ -736,9 +741,10 @@ function EditEntryRow({
   const handleEndDateChange = (val: string) => {
     setEndDateValue(val);
     setWhenTouched(true);
-    setDurationTouched(true);
     setError(null);
     setLastAnchor('start');
+    if (hasSeparateCredit) return;
+    setDurationTouched(true);
     const start = fromDateTimeInputs(startDateValue, startTimeValue);
     const end = fromDateTimeInputs(val, endTimeValue);
     if (start && end) {
@@ -751,6 +757,7 @@ function EditEntryRow({
     setDuration(val);
     setDurationTouched(true);
     setError(null);
+    if (hasSeparateCredit) return;
     const parsed = parseDuration(val);
     if (parsed != null && parsed !== 0) {
       setWhenTouched(true);
@@ -777,12 +784,14 @@ function EditEntryRow({
     if (durationTouched && invalid) { setError(minutes != null && minutes < 0 ? 'Negative time entries are disabled' : 'Enter a duration, e.g. 1h 30m'); return; }
     if (isNegative) { setError('Negative time entries are disabled'); return; }
     if (blocked) { setError(blockedMsg); return; }
-    const start = whenTouched ? fromDateTimeInputs(startDateValue, startTimeValue) : null;
-    const end = whenTouched ? fromDateTimeInputs(endDateValue, endTimeValue) : null;
-    if (whenTouched && (!start || !end)) { setError('Pick a valid date and time'); return; }
-    if (end && end.getTime() > Date.now() + 60_000) { setError("That entry would end in the future"); return; }
-    if (start && end && start.getTime() > end.getTime() && newSeconds > 0) {
-      setError("End time cannot be before start time");
+    const startChanged = startDateValue !== toDateInputValue(startAnchor) || startTimeValue !== toTimeInputValue(startAnchor);
+    const endChanged = endDateValue !== toDateInputValue(endAnchor) || endTimeValue !== toTimeInputValue(endAnchor);
+    const start = startChanged ? fromDateTimeInputs(startDateValue, startTimeValue) : startAnchor;
+    const end = endChanged ? fromDateTimeInputs(endDateValue, endTimeValue) : endAnchor;
+    if (!start || !end) { setError('Pick a valid date and time'); return; }
+    if (end.getTime() > Date.now() + 60_000) { setError("That entry would end in the future"); return; }
+    if (whenTouched && start.getTime() >= end.getTime() && newSeconds > 0) {
+      setError("End time must be after start time");
       return;
     }
 
@@ -795,7 +804,8 @@ function EditEntryRow({
         taskId,
         entryId: entry.id,
         durationSeconds: newSeconds !== oldSeconds ? newSeconds : undefined,
-        startedAt: start ? start.toISOString() : undefined,
+        startedAt: whenTouched ? start.toISOString() : undefined,
+        stoppedAt: whenTouched && hasSeparateCredit ? end.toISOString() : undefined,
         note: noteValue,
       });
       onDone();
@@ -829,7 +839,7 @@ function EditEntryRow({
   return (
     <li ref={rowRef} className="tp-edit" onKeyDown={onKey}>
       <div className="tp-row">
-        <label className="tp-label" htmlFor={`tp-edit-dur-${entry.id}`}>Time</label>
+        <label className="tp-label" htmlFor={`tp-edit-dur-${entry.id}`}>{hasSeparateCredit ? 'Credited time' : 'Time'}</label>
         <div className="tp-row-main">
           <input
             id={`tp-edit-dur-${entry.id}`}

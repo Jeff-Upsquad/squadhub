@@ -90,18 +90,20 @@ export function useDeleteTaskTimeEntry() {
 export function useUpdateTaskTimeEntry() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ taskId, entryId, durationSeconds, startedAt, note }: {
+    mutationFn: async ({ taskId, entryId, durationSeconds, startedAt, stoppedAt, note }: {
       taskId: string;
       entryId: string;
       /** Omit to keep the current duration. */
       durationSeconds?: number;
       /** When the time was logged from (the entry's anchor). Omit to keep. */
       startedAt?: string;
+      stoppedAt?: string;
       note?: string | null;
     }) => {
       const res = await api.patch(`/pm/tasks/${taskId}/time-entries/${entryId}`, {
         duration_seconds: durationSeconds,
         started_at: startedAt,
+        stopped_at: stoppedAt,
         note,
       });
       return res.data.data as TaskTimeEntry;

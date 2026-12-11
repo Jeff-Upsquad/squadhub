@@ -12,7 +12,7 @@ import { PARTNER_USER_TYPES } from '@squadhub/shared';
 import { spawnRoutineInstance } from '../../services/routineSpawner';
 import { validateWorkRange } from '../../utils/taskWorkRange';
 import { todayIST } from '../../utils/ist';
-import { logTaskTimeEntry, capTimerSeconds, ensureAssigneeOnTimeLogged, addDailyWorkSeconds, overlapsWorkBlockRun, getOverlappingWorkBlockRun, consolidateContiguousEntries } from '../../utils/taskTime';
+import { logTaskTimeEntry, capTimerSeconds, MAX_TIMER_ENTRY_SECONDS, ensureAssigneeOnTimeLogged, addDailyWorkSeconds, overlapsWorkBlockRun, getOverlappingWorkBlockRun, consolidateContiguousEntries } from '../../utils/taskTime';
 import { getExcludedTaskIds } from '../../utils/taskViewReporting';
 import { logTaskActivity, type TaskActivityEvent } from '../../utils/taskActivity';
 import { getUserSkillLevel, checkLoggedTimeChange, isUserAdmin } from '../../utils/skills';
@@ -1189,6 +1189,7 @@ router.get('/tasks/my-time-entries', async (req: Request, res: Response) => {
 // reduce over-logged time by editing the entry down instead.
 const createTimeEntrySchema = z.object({
   started_at: z.string(),
+  stopped_at: z.string().datetime().optional(),
   duration_seconds: z.number().int().min(1, 'Negative time entries are disabled'),
   note: z.string().trim().max(500).optional().nullable(),
   source: z.enum(['timer', 'manual']).optional(),
@@ -1197,7 +1198,7 @@ const createTimeEntrySchema = z.object({
 router.post('/tasks/:id/time-entries', async (req: Request, res: Response) => {
   try {
     const taskId = req.params.id as string;
-    const { started_at, duration_seconds: requestedSeconds, note, source } = createTimeEntrySchema.parse(req.body);
+    const { started_at, stopped_at, duration_seconds: requestedSeconds, note, source } = createTimeEntrySchema.parse(req.body);
     const duration_seconds = capTimerSeconds(requestedSeconds, source ?? 'timer');
 
     // Access control: caller must have access to the task's list.
@@ -1224,10 +1225,20 @@ router.post('/tasks/:id/time-entries', async (req: Request, res: Response) => {
       return;
     }
 
+    if (stopped_at !== undefined) {
+      const startMs = Date.parse(started_at);
+      const stopMs = Date.parse(stopped_at);
+      const elapsedMs = stopMs - startMs;
+      if (source === 'manual' || !(elapsedMs > 0) || elapsedMs > MAX_TIMER_ENTRY_SECONDS * 1000
+        || requestedSeconds > Math.round(elapsedMs / 1000) || stopMs > Date.now() + 60_000) {
+        res.status(400).json({ success: false, error: 'Invalid timed segment' });
+        return;
+      }
+    }
     // If this timer overlapped a work-block run, the block already counts this
     // wall-clock toward the daily total — log the entry (per-task history +
     // "Logged" field) but skip the daily aggregate so we don't double-count.
-    const stoppedAt = new Date(
+    const stoppedAt = stopped_at ?? new Date(
       new Date(started_at).getTime() + Math.max(0, duration_seconds) * 1000,
     ).toISOString();
     const overlappingWbRun = await getOverlappingWorkBlockRun(req.userId!, started_at, stoppedAt);
@@ -1237,6 +1248,7 @@ router.post('/tasks/:id/time-entries', async (req: Request, res: Response) => {
       taskId,
       userId: req.userId!,
       startedAt: started_at,
+      stoppedAt: stopped_at,
       durationSeconds: duration_seconds,
       source: source ?? 'timer',
       workBlockRunId: overlappingWbRun?.id ?? null,
@@ -1249,7 +1261,7 @@ router.post('/tasks/:id/time-entries', async (req: Request, res: Response) => {
       return;
     }
 
-    if (overlappingWbRun && taskId !== overlappingWbRun.task_id) {
+    if (!result.reused && overlappingWbRun && taskId !== overlappingWbRun.task_id) {
       // Record this task under the work block run so it shows in "Activity during this run"
       // and nested under the work block in the Time Sheet.
       await supabaseAdmin.from('work_block_task_times').insert({
@@ -1353,7 +1365,8 @@ router.get('/tasks/:id/time-entries', async (req: Request, res: Response) => {
     const mapped = rows.map((e) => ({ ...e, user: byId.get(e.user_id) ?? null, edited_by_user: e.edited_by ? (byId.get(e.edited_by) ?? null) : null }));
     res.json({
       success: true,
-      data: consolidateContiguousEntries(mapped),
+      // Recent rows are editable by ID, so each must match one stored entry.
+      data: mapped,
     });
   } catch (err) {
     console.error('Get task time entries error:', err);
@@ -1477,7 +1490,7 @@ router.delete('/tasks/:id/time-entries/:entryId', async (req: Request, res: Resp
 });
 
 // PATCH /pm/tasks/:id/time-entries/:entryId — change an already logged entry
-// (duration, start, note) in place. Gated by the edit_logged_time skill:
+// (credited duration, start, end, note) in place. Gated by the edit_logged_time skill:
 // 'reduce' may only lower the entry's duration, 'full' may change it either
 // way — except work-block rows, which anyone may only reduce, never raise.
 // The entry keeps its logger (user_id); edited_at/edited_by record the
@@ -1488,6 +1501,7 @@ router.delete('/tasks/:id/time-entries/:entryId', async (req: Request, res: Resp
 const updateTimeEntrySchema = z.object({
   duration_seconds: z.number().int().min(1, 'Negative time entries are disabled').optional(),
   started_at: z.string().datetime().optional(),
+  stopped_at: z.string().datetime().optional(),
   note: z.string().trim().max(500).optional().nullable(),
 });
 
@@ -1555,21 +1569,31 @@ router.patch('/tasks/:id/time-entries/:entryId', async (req: Request, res: Respo
       return;
     }
 
-    const anchorMs = new Date(newAnchor).getTime();
-    const newEdgeMs = anchorMs + newSeconds * 1000;
-    if (Math.max(anchorMs, newEdgeMs) > Date.now() + 60_000) {
+    const anchorMs = Date.parse(newAnchor);
+    const oldEndMs = Date.parse(e.stopped_at);
+    const oldSpanMs = oldEndMs - Date.parse(oldAnchor);
+    const hasSeparateCredit = oldSeconds > 0 && Math.round(oldSpanMs / 1000) !== oldSeconds;
+    const spanMs = hasSeparateCredit || newSeconds === oldSeconds
+      ? oldSpanMs
+      : newSeconds * 1000;
+    const newEdgeMs = body.stopped_at === undefined
+      ? anchorMs + (oldSeconds < 0 ? newSeconds * 1000 : spanMs)
+      : Date.parse(body.stopped_at);
+    if (newEdgeMs <= anchorMs) {
+      res.status(400).json({ success: false, error: 'End time must be after start time' });
+      return;
+    }
+    if (newEdgeMs > Date.now() + 60_000) {
       res.status(400).json({ success: false, error: "That entry would end in the future" });
       return;
     }
-    const newEdge = new Date(newEdgeMs).toISOString();
-    const newStartedAt = newSeconds < 0 ? newEdge : newAnchor;
-    const newStoppedAt = newSeconds < 0 ? newAnchor : newEdge;
+    const newStoppedAt = new Date(newEdgeMs).toISOString();
 
     const { data: updated, error: updErr } = await supabaseAdmin
       .from('task_time_entries')
       .update({
         duration_seconds: newSeconds,
-        started_at: newStartedAt,
+        started_at: newAnchor,
         stopped_at: newStoppedAt,
         note: body.note !== undefined ? (body.note || null) : e.note,
         edited_at: new Date().toISOString(),

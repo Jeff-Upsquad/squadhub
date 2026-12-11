@@ -40,6 +40,7 @@ export async function flushPendingTimeSync(qc?: QueryClient): Promise<void> {
       try {
         await api.post(`/pm/tasks/${item.taskId}/time-entries`, {
           started_at: new Date(item.startedAt).toISOString(),
+          stopped_at: item.stoppedAt == null ? undefined : new Date(item.stoppedAt).toISOString(),
           duration_seconds: item.seconds,
         });
         usePMStore.getState().removePendingTimeSyncItem(item.id);
