@@ -166,6 +166,13 @@ instasnap.duckdns.org {
 
 # Squad Hub SaaS (separate repo Jeff-Upsquad/squadhub-saas, deployed to /opt/squadhub-saas).
 app.squadhub.in {
+	@saas_upload {
+		method PUT
+		path /messages/upload-content /notes/*/upload-content /pm/task-attachments/upload-content
+	}
+	handle @saas_upload {
+		reverse_proxy squadhub-saas-server:4000
+	}
 	@saas_api path /socket.io/* /health
 	handle @saas_api {
 		reverse_proxy squadhub-saas-server:4000
