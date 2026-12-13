@@ -38,6 +38,16 @@ in Cloudflare R2 and app live updates continue through Socket.IO.
   must be audited for OAuth, MFA, phone/OTP and other unimplemented endpoints.
   SMM's old signup screen receives a clear administrator/invitation-only error.
 
+## Optional email signup and recovery for a separate app
+
+The customer-facing Bots app can run its own instance of the identity service. Apply `bootstrap.sql` and then `self-service.sql` to the Bots database. Keep its database, signing keys and service credentials separate from Internal Hub. The optional SQL is required only where email signup and recovery are enabled.
+
+Set `IDENTITY_SELF_SERVICE_ORIGIN` to the exact HTTPS app origin, `IDENTITY_EMAIL_FROM` to a verified sender, and `IDENTITY_RESEND_API_KEY` in the identity service's secret environment. Give that private service outbound HTTPS access to Resend. The app can use a loopback HTTP origin for an isolated trial with a captured sender. The default service policy leaves these routes disabled. [Resend send email API](https://resend.com/docs/api-reference/emails/send-email)
+
+The browser requests a link and submits a password on the app's page. Signup creates the account after email verification. Recovery retains the account UUID and revokes existing sessions. The private `email_actions` table stores hashed, expiring, single-use links. Keep the database, PostgREST and administrator endpoints private when exposing the app's browser routes.
+
+For an invite-only app such as SquadBooks, set `IDENTITY_EMAIL_SIGNUP=false`. Books uses the private, service-role session check to validate its signed app cookie and the private recovery endpoint to request delivery to the account's verified email. The recovery link opens `/reset-password` on the configured app origin.
+
 ## Start an empty trial stack
 
 From this directory on the VPS:
