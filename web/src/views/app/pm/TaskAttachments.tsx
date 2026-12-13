@@ -48,6 +48,12 @@ const TaskAttachments = forwardRef<TaskAttachmentsHandle, Props>(function TaskAt
   const [inFlight, setInFlight] = useState<InFlight[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  // In-app two-step delete confirm + inline error. Native confirm()/alert()
+  // are suppressed in the Tauri macOS WKWebView (wry implements no
+  // WKUIDelegate JS-dialog handlers), so confirm() returned false there and
+  // clicking × silently did nothing in the Mac app.
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const qc = useQueryClient();
   const { data: allAttachments = [], refetch } = useTaskAttachments(taskId);
@@ -144,16 +150,29 @@ const TaskAttachments = forwardRef<TaskAttachmentsHandle, Props>(function TaskAt
     if (e.dataTransfer.files?.length) handleFiles(e.dataTransfer.files);
   };
 
-  const onDelete = async (att: TaskAttachment) => {
-    if (!confirm(`Delete "${att.file_name}"?`)) return;
+  const requestDelete = (att: TaskAttachment) => {
+    setDeleteError(null);
+    setConfirmDeleteId(att.id);
+  };
+
+  const cancelDelete = () => {
+    setDeleteError(null);
+    setConfirmDeleteId(null);
+  };
+
+  const confirmDelete = async (att: TaskAttachment) => {
+    setDeleteError(null);
     try {
       await deleteMut.mutateAsync(att.id);
+      setConfirmDeleteId(null);
     } catch (err: unknown) {
       const msg =
         (err as { response?: { data?: { error?: string } }; message?: string })?.response?.data?.error ||
         (err as { message?: string })?.message ||
         'Delete failed';
-      alert(msg);
+      // Keep the inline confirm open so the user can retry; show the error
+      // in-app (alert() is a no-op in the macOS WKWebView).
+      setDeleteError(`Couldn't delete "${att.file_name}": ${msg}`);
     }
   };
 
@@ -224,9 +243,27 @@ const TaskAttachments = forwardRef<TaskAttachmentsHandle, Props>(function TaskAt
         </div>
       ))}
 
+      {deleteError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[12.5px] text-red-600"
+          style={{ borderColor: 'var(--sh-hair-3)' }}
+        >
+          <span>{deleteError}</span>
+          <button
+            type="button"
+            onClick={() => setDeleteError(null)}
+            className="shrink-0 text-[14px] leading-none px-1"
+            aria-label="Dismiss error"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {attachments.length > 0 ? attachments.map((f) =>
         isAudioMime(f.mime_type) ? (
-          <AudioAttachment key={f.id} attachment={f} canEdit={canEdit} onDelete={() => onDelete(f)} deleting={deleteMut.isPending} />
+          <AudioAttachment key={f.id} attachment={f} canEdit={canEdit} onConfirmDelete={() => void confirmDelete(f)} onCancelDelete={cancelDelete} deleting={deleteMut.isPending} />
         ) : (
           <div
             key={f.id}
@@ -258,10 +295,30 @@ const TaskAttachments = forwardRef<TaskAttachmentsHandle, Props>(function TaskAt
                 <div className="text-[11.5px] text-[color:var(--sh-ink-3)] mt-0.5">{formatSize(f.file_size)}</div>
               </div>
             </button>
-            {canEdit && (
+            {canEdit && (confirmDeleteId === f.id ? (
+              <span className="flex shrink-0 items-center gap-1.5">
+                <span className="td-del-confirm-label">Delete?</span>
+                <button
+                  type="button"
+                  onClick={() => void confirmDelete(f)}
+                  disabled={deleteMut.isPending}
+                  className="td-del-btn td-del-btn-danger"
+                >
+                  {deleteMut.isPending ? 'Deleting…' : 'Delete'}
+                </button>
+                <button
+                  type="button"
+                  onClick={cancelDelete}
+                  disabled={deleteMut.isPending}
+                  className="td-del-btn"
+                >
+                  Cancel
+                </button>
+              </span>
+            ) : (
               <button
                 type="button"
-                onClick={() => onDelete(f)}
+                onClick={() => requestDelete(f)}
                 disabled={deleteMut.isPending}
                 className="text-[14px] leading-none w-7 h-7 rounded text-[color:var(--sh-ink-3)] hover:text-red-600 hover:bg-[color:var(--sh-hair-1)] disabled:opacity-40"
                 title="Delete"
@@ -269,7 +326,7 @@ const TaskAttachments = forwardRef<TaskAttachmentsHandle, Props>(function TaskAt
               >
                 ×
               </button>
-            )}
+            ))}
           </div>
         )
       ) : inFlight.length === 0 ? (
@@ -295,12 +352,14 @@ const SPEEDS = [0.5, 1, 1.5, 2] as const;
 function AudioAttachment({
   attachment,
   canEdit,
-  onDelete,
+  onConfirmDelete,
+  onCancelDelete,
   deleting,
 }: {
   attachment: TaskAttachment;
   canEdit: boolean;
-  onDelete: () => void;
+  onConfirmDelete: () => void;
+  onCancelDelete: () => void;
   deleting: boolean;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -309,6 +368,7 @@ function AudioAttachment({
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
   const [speed, setSpeed] = useState<number>(1);
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     const audio = new Audio(attachment.file_url);
@@ -385,17 +445,37 @@ function AudioAttachment({
         {speed}x
       </button>
 
-      {canEdit && (
+      {canEdit && (confirming ? (
+        <>
+          <span className="td-del-confirm-label">Delete?</span>
+          <button
+            type="button"
+            onClick={onConfirmDelete}
+            disabled={deleting}
+            className="td-del-btn td-del-btn-danger"
+          >
+            {deleting ? 'Deleting…' : 'Delete'}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setConfirming(false); onCancelDelete(); }}
+            disabled={deleting}
+            className="td-del-btn"
+          >
+            Cancel
+          </button>
+        </>
+      ) : (
         <button
           type="button"
-          onClick={onDelete}
+          onClick={() => setConfirming(true)}
           disabled={deleting}
           className="td-voice-del"
           title="Delete"
         >
           ×
         </button>
-      )}
+      ))}
     </div>
   );
 }

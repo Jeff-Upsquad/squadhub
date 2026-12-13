@@ -7505,6 +7505,31 @@ textarea.td-input-shell {
 }
 .td-voice-del:hover { color: oklch(0.55 0.22 25); background: oklch(0.55 0.22 25 / 0.08); }
 
+/* Inline two-step delete confirmation (replaces native confirm(), which is
+   suppressed in the Tauri macOS WKWebView). */
+.td-del-confirm-label {
+  font-size: 11.5px;
+  color: var(--sh-ink-3);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.td-del-btn {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--sh-hair);
+  background: none;
+  color: var(--sh-ink-2);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s;
+}
+.td-del-btn:hover { background: var(--sh-hair-1); }
+.td-del-btn-danger { background: oklch(0.55 0.22 25); border-color: transparent; color: #fff; }
+.td-del-btn-danger:hover { background: oklch(0.48 0.22 25); }
+.td-del-btn:disabled { opacity: 0.4; cursor: default; }
+
 /* ── Squadhub Chat design tokens ────────────────────────── */
 /* From Figma handoff (Squadhub Chat.html). Scoped to .squadhub-chat
    so the existing app styling is untouched outside the chat panel.

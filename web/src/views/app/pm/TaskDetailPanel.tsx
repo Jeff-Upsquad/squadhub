@@ -4423,6 +4423,8 @@ function AudioAttachmentPlayer({
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
   const [speed, setSpeed] = useState<number>(1);
+  const [confirming, setConfirming] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const deleteMut = useDeleteTaskAttachment(taskId);
 
   useEffect(() => {
@@ -4469,11 +4471,23 @@ function AudioAttachmentPlayer({
   };
 
   const onDelete = async () => {
-    if (!confirm('Delete this voice note?')) return;
-    await deleteMut.mutateAsync(attachment.id);
+    setDeleteError(null);
+    try {
+      await deleteMut.mutateAsync(attachment.id);
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { error?: string } }; message?: string })?.response?.data?.error ||
+        (err as { message?: string })?.message ||
+        'Delete failed';
+      // Inline (not alert()): native dialogs are suppressed in the macOS
+      // WKWebView, so errors there must render in-app. Confirm stays open
+      // so the user can retry.
+      setDeleteError(`Couldn't delete voice note: ${msg}`);
+    }
   };
 
   return (
+    <>
     <div className="td-voice-note">
       <button type="button" onClick={togglePlay} className="td-voice-play">
         {playing ? (
@@ -4487,10 +4501,20 @@ function AudioAttachmentPlayer({
       </div>
       <span className="td-voice-time">{fmtTime(playing ? (audioRef.current?.currentTime || 0) : duration)}</span>
       <button type="button" onClick={() => { const i = AUDIO_SPEEDS.indexOf(speed as typeof AUDIO_SPEEDS[number]); setSpeed(AUDIO_SPEEDS[(i + 1) % AUDIO_SPEEDS.length]); }} className="td-voice-speed">{speed}x</button>
-      {canEdit && (
-        <button type="button" onClick={onDelete} disabled={deleteMut.isPending} className="td-voice-del" title="Delete">×</button>
-      )}
+      {canEdit && (confirming ? (
+        <>
+          <span className="td-del-confirm-label">Delete?</span>
+          <button type="button" onClick={() => void onDelete()} disabled={deleteMut.isPending} className="td-del-btn td-del-btn-danger">{deleteMut.isPending ? 'Deleting…' : 'Delete'}</button>
+          <button type="button" onClick={() => { setConfirming(false); setDeleteError(null); }} disabled={deleteMut.isPending} className="td-del-btn">Cancel</button>
+        </>
+      ) : (
+        <button type="button" onClick={() => setConfirming(true)} disabled={deleteMut.isPending} className="td-voice-del" title="Delete">×</button>
+      ))}
     </div>
+    {deleteError && (
+      <div role="alert" style={{ fontSize: 12, color: 'oklch(0.55 0.22 25)', padding: '2px 10px 6px' }}>{deleteError}</div>
+    )}
+    </>
   );
 }
 
