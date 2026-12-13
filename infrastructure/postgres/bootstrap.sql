@@ -57,7 +57,9 @@ CREATE OR REPLACE FUNCTION hub_identity.account_status(user_id uuid) RETURNS tex
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE result text;
 BEGIN
-  SELECT status::text INTO result FROM public.users WHERE id=user_id;
+  IF to_regclass('public.users') IS NOT NULL THEN
+    SELECT status::text INTO result FROM public.users WHERE id=user_id;
+  END IF;
   RETURN result;
 END
 $$;
@@ -75,8 +77,8 @@ BEGIN
          AND s.revoked_at IS NULL AND s.expires_at>now() AND u.deleted_at IS NULL
          AND (u.banned_until IS NULL OR u.banned_until<=now())
        ) THEN RAISE sqlstate 'PT401' USING message='Invalid or revoked session'; END IF;
-    IF EXISTS (SELECT 1 FROM public.users WHERE id=(claims->>'sub')::uuid
-      AND status IN ('pending','rejected','banned','suspended')) THEN
+    IF hub_identity.account_status((claims->>'sub')::uuid)
+      IN ('pending','rejected','banned','suspended') THEN
       RAISE sqlstate 'PT403' USING message='Account is not active';
     END IF;
   ELSIF claims->>'role' = 'service_role' THEN

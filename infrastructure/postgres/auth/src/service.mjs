@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { equalSecret, hashPassword, opaqueToken, signAccess, tokenHash, verifyAccess, verifyPassword } from './crypto.mjs';
+import { mountEmailActions } from './email-actions.mjs';
 
 const fail = (status, message, code = 'request_failed') => { throw Object.assign(new Error(message), { status, code }); };
 const blocked = new Set(['pending', 'rejected', 'banned', 'suspended']);
@@ -52,15 +53,16 @@ export function createApp(pool, config) {
     catch (error) { await db.query('ROLLBACK'); throw error; }
     finally { db.release(); }
   };
-  const rateLimit = async (req, purpose) => {
-    const ip = tokenHash(`${config.rateLimitSecret}:${req.ip || 'unknown'}:${purpose}`);
+  const takeRateLimit = async (subject, purpose, maximum = 30) => {
+    const key = tokenHash(`${config.rateLimitSecret}:${subject}:${purpose}`);
     const { rows } = await pool.query(`INSERT INTO hub_identity.rate_limits (key, attempts, reset_at)
       VALUES ($1, 1, now() + interval '15 minutes') ON CONFLICT (key) DO UPDATE SET
       attempts=CASE WHEN hub_identity.rate_limits.reset_at < now() THEN 1 ELSE hub_identity.rate_limits.attempts+1 END,
       reset_at=CASE WHEN hub_identity.rate_limits.reset_at < now() THEN now()+interval '15 minutes' ELSE hub_identity.rate_limits.reset_at END
-      RETURNING attempts`, [ip]);
-    if (rows[0].attempts > 30) fail(429, 'Too many attempts. Try again later.', 'over_request_rate_limit');
+      RETURNING attempts`, [key]);
+    if (rows[0].attempts > maximum) fail(429, 'Too many attempts. Try again later.', 'over_request_rate_limit');
   };
+  const rateLimit = (req, purpose) => takeRateLimit(req.ip || 'unknown', purpose);
   const userById = async (db, id) => {
     if (!/^[0-9a-f-]{36}$/i.test(id || '')) fail(404, 'User not found');
     const { rows } = await db.query('SELECT * FROM auth.users WHERE id=$1 AND deleted_at IS NULL', [id]);
@@ -106,6 +108,9 @@ export function createApp(pool, config) {
   });
 
   app.post('/signup', (_req,_res) => fail(403,'Accounts must be created or invited by an administrator','signup_disabled'));
+  if (config.emailActions) {
+    mountEmailActions(app, pool, { ...config.emailActions, admin, allowed, fail, normalizeEmail, takeRateLimit, transaction, userById });
+  }
   app.post('/token', async (req,res) => {
     if (req.query.grant_type === 'password') {
       await rateLimit(req,'password');
@@ -253,6 +258,22 @@ export function createApp(pool, config) {
     res.json({users:rows.map(publicUser),aud:'authenticated',total:count.rows[0].count,next_page:rows.length===perPage?page+1:null,last_page:Math.ceil(count.rows[0].count/perPage)});
   });
   app.get('/admin/users/:id',admin, async (req,res) => res.json(publicUser(await userById(pool,req.params.id))));
+  app.get('/admin/users/:id/sessions/:sessionId',admin,async(req,res)=>{
+    const {id,sessionId}=req.params;
+    if(!/^[0-9a-f-]{36}$/i.test(sessionId))fail(404,'Session not found');
+    const user=await userById(pool,id);
+    await allowed(pool,user);
+    const {rowCount}=await pool.query(`SELECT 1 FROM hub_identity.sessions
+      WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now()`,[sessionId,user.id]);
+    if(!rowCount)fail(404,'Session not found');
+    res.status(204).end();
+  });
+  app.delete('/admin/users/:id/sessions/:sessionId',admin,async(req,res)=>{
+    const {id,sessionId}=req.params;
+    if(![id,sessionId].every(value=>/^[0-9a-f-]{36}$/i.test(value)))fail(404,'Session not found');
+    await pool.query('UPDATE hub_identity.sessions SET revoked_at=now() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL',[sessionId,id]);
+    res.status(204).end();
+  });
   app.post('/admin/users',admin, async (req,res) => {
     const email=normalizeEmail(req.body.email), hash=await hashPassword(req.body.password || opaqueToken());
     const {rows}=await pool.query(`INSERT INTO auth.users (id,instance_id,aud,role,email,encrypted_password,email_confirmed_at,

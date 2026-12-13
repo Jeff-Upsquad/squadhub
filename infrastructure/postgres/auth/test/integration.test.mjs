@@ -45,6 +45,7 @@ const login=async u=>{const r=await api('/token?grant_type=password',{email:u.em
 
 it('public callers cannot create users or mint SSO credentials',async()=>{
   assert.equal((await api('/signup',{email:'uninvited@example.com',password:'uninvited-password'},config.anonKey)).status,403);
+  assert.equal((await api('/email/request',{email:'uninvited@example.com',purpose:'signup'},config.anonKey)).status,404);
   assert.equal((await api('/admin/users',{},config.anonKey)).status,403);
   assert.equal((await api('/admin/generate_link',{},config.anonKey)).status,403);
   const r=await fetch(`${base}/auth/v1/admin/users`,{headers:{authorization:`Bearer ${config.serviceKey}`}});
@@ -186,4 +187,101 @@ it('login rate limiting does not consume the refresh budget of users sharing an 
   for(let i=0;i<31;i++)await api('/token?grant_type=password',{email:u.email,password:'incorrect'});
   assert.equal((await api('/token?grant_type=password',{email:u.email,password:u.password})).status,429);
   assert.equal((await api('/token?grant_type=refresh_token',{refresh_token:session.refresh_token})).status,200);
+});
+it('opt-in email signup and recovery prove ownership, preserve user IDs and revoke old sessions', async () => {
+  await pool.query(await readFile(new URL('../../self-service.sql', import.meta.url), 'utf8'));
+  const identityUrl = new URL(url);
+  identityUrl.username = 'local_identity';
+  const identityPool = new pg.Pool({ connectionString: identityUrl.href });
+  const mail = [];
+  const origin = 'https://bots.example.com';
+  const app = createApp(identityPool, {
+    ...config, rateLimitSecret: 'self-service-tests-'.repeat(4), emailActions: {
+      origin, send: async message => { mail.push(message); },
+    },
+  });
+  const emailServer = await new Promise(resolve => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const trial = `http://127.0.0.1:${emailServer.address().port}`;
+  const post = (path, body) => fetch(trial + path, {
+    method: 'POST', headers: { apikey: config.anonKey, 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const tokenFor = (index, purpose) => {
+    const link = new URL(mail[index].text.match(/https:\/\/\S+/)[0]);
+    assert.equal(link.origin, origin);
+    assert.equal(link.search, '');
+    const fragment = new URLSearchParams(link.hash.slice(1));
+    assert.equal(fragment.get('account_action'), purpose);
+    return fragment.get('token');
+  };
+  const email = 'self-service@example.com', firstPassword = 'email-link-verified-password';
+  const signIn = password => post('/token?grant_type=password', { email, password });
+  try {
+    const started = await post('/email/request', { email, purpose: 'signup', password: 'ignored-before-email-proof' });
+    assert.equal(started.status, 202);
+    assert.deepEqual(await started.json(), { accepted: true });
+    assert.equal((await pool.query('SELECT id FROM auth.users WHERE email=$1', [email])).rowCount, 0);
+    const signup = tokenFor(0, 'signup');
+    const stored = await pool.query('SELECT token_hash FROM hub_identity.email_actions WHERE email=$1', [email]);
+    assert.equal(stored.rows[0].token_hash, tokenHash(signup));
+    assert.equal((await post('/email/complete', { token: signup, purpose: 'recovery', password: firstPassword })).status, 400);
+    assert.equal((await post('/email/complete', { token: signup, purpose: 'signup', password: 'short' })).status, 422);
+    const signupBody = { token: signup, purpose: 'signup', password: firstPassword };
+    const results = await Promise.all([post('/email/complete', signupBody), post('/email/complete', signupBody)]);
+    assert.deepEqual(results.map(r => r.status).sort(), [204, 400]);
+    const signedIn = await signIn(firstPassword);
+    assert.equal(signedIn.status, 200);
+    const first = await signedIn.json();
+    assert.ok(first.user.email_confirmed_at);
+    const firstSession = JSON.parse(Buffer.from(first.access_token.split('.')[1], 'base64url')).session_id;
+    const sessionPath = `/admin/users/${first.user.id}/sessions/${firstSession}`;
+    const adminHeaders = { apikey: config.anonKey, authorization: `Bearer ${config.serviceKey}` };
+    assert.equal((await fetch(trial + sessionPath, { headers: { apikey: config.anonKey } })).status, 403);
+    assert.equal((await fetch(trial + sessionPath, { headers: adminHeaders })).status, 204);
+
+    const unknown = await post('/email/request', { email: 'unknown@example.com', purpose: 'recovery' });
+    assert.equal(unknown.status, 202);
+    assert.deepEqual(await unknown.json(), { accepted: true });
+    const existing = await post('/email/request', { email, purpose: 'signup' });
+    assert.equal(existing.status, 202);
+    assert.equal(mail.length, 1);
+
+    assert.equal((await post('/email/request', { email, purpose: 'recovery' })).status, 202);
+    const reset = { token: tokenFor(1, 'recovery'), purpose: 'recovery', password: 'recovered-account-password' };
+    assert.equal((await post('/email/complete', reset)).status, 204);
+    assert.equal((await post('/email/complete', reset)).status, 400);
+    assert.equal((await signIn(firstPassword)).status, 400);
+    assert.equal((await post('/token?grant_type=refresh_token', { refresh_token: first.refresh_token })).status, 400);
+    assert.equal((await fetch(trial + '/user', { headers: {
+      apikey: config.anonKey, authorization: `Bearer ${first.access_token}`,
+    } })).status, 401);
+    assert.equal((await fetch(trial + sessionPath, { headers: adminHeaders })).status, 404);
+    const recovered = await signIn(reset.password);
+    assert.equal(recovered.status, 200);
+    const second = await recovered.json();
+    assert.equal(second.user.id, first.user.id);
+    const secondSession = JSON.parse(Buffer.from(second.access_token.split('.')[1], 'base64url')).session_id;
+    const secondPath = `/admin/users/${second.user.id}/sessions/${secondSession}`;
+    assert.equal((await fetch(trial + secondPath, { method: 'DELETE', headers: adminHeaders })).status, 204);
+    assert.equal((await fetch(trial + secondPath, { headers: adminHeaders })).status, 404);
+
+    const limited = await post('/email/request', { email: email.toUpperCase(), purpose: 'recovery' });
+    assert.equal(limited.status, 429);
+    const assisted = await account('assisted-recovery');
+    const assistPath = '/admin/users/' + assisted.id + '/recovery';
+    assert.equal((await post(assistPath, {})).status, 403);
+    const requested = await fetch(trial + assistPath, { method: 'POST', headers: adminHeaders });
+    assert.equal(requested.status, 202);
+    assert.deepEqual(await requested.json(), { accepted: true });
+    assert.equal(mail[2].to, assisted.email);
+    tokenFor(2, 'recovery');
+    for (const role of ['anon','authenticated','service_role']) {
+      const { rows } = await pool.query("SELECT has_table_privilege($1,'hub_identity.email_actions','SELECT') AS allowed", [role]);
+      assert.equal(rows[0].allowed, false);
+    }
+  } finally {
+    await new Promise(resolve => emailServer.close(resolve));
+    await identityPool.end();
+  }
 });
