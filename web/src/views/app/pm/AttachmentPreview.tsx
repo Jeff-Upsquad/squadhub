@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { TaskAttachment } from '@squadhub/shared';
 import api from '../../../services/api';
@@ -30,10 +30,17 @@ function kindOf(att: TaskAttachment): Kind {
 // and save via a blob URL. Never open the public R2 link — browsers render
 // images/PDFs inline, and cross-origin fetch often fails CORS then used to
 // fall back to window.open (new tab).
-async function downloadAttachment(att: TaskAttachment) {
+async function downloadAttachment(
+  att: TaskAttachment,
+  onProgress?: (pct: number | null) => void,
+): Promise<boolean> {
   try {
     const res = await api.get(`/pm/task-attachments/${att.id}/download`, {
       responseType: 'blob',
+      onDownloadProgress: (e) => {
+        if (!onProgress) return;
+        onProgress(e.total ? Math.min(100, Math.round((e.loaded / e.total) * 100)) : null);
+      },
     });
     const blob = res.data as Blob;
     const url = URL.createObjectURL(blob);
@@ -44,10 +51,31 @@ async function downloadAttachment(att: TaskAttachment) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return true;
   } catch {
     alert('Download failed. Please try again.');
+    return false;
   }
 }
+
+function DownloadSpinner({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`${className} rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin`}
+    />
+  );
+}
+
+function CheckIcon({ width = 16, height = 16 }: { width?: number; height?: number }) {
+  return (
+    <svg width={width} height={height} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 6L9 17l-5-5" />
+    </svg>
+  );
+}
+
+type DownloadState = { id: string; phase: 'downloading' | 'done'; progress: number | null };
 
 interface Props {
   attachments: TaskAttachment[];
@@ -61,6 +89,33 @@ export default function AttachmentPreview({ attachments, openId, onNavigate, onC
   const att = idx >= 0 ? attachments[idx] : null;
   const hasPrev = idx > 0;
   const hasNext = idx >= 0 && idx < attachments.length - 1;
+
+  const [downloadState, setDownloadState] = useState<DownloadState | null>(null);
+  const doneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const downloadingIdRef = useRef<string | null>(null);
+
+  useEffect(() => () => {
+    if (doneTimerRef.current) clearTimeout(doneTimerRef.current);
+  }, []);
+
+  const handleDownload = async (target: TaskAttachment) => {
+    if (downloadingIdRef.current === target.id) return;
+    downloadingIdRef.current = target.id;
+    if (doneTimerRef.current) clearTimeout(doneTimerRef.current);
+    setDownloadState({ id: target.id, phase: 'downloading', progress: null });
+    const ok = await downloadAttachment(target, (pct) => {
+      setDownloadState((prev) => (prev?.id === target.id ? { ...prev, progress: pct } : prev));
+    });
+    downloadingIdRef.current = null;
+    if (ok) {
+      setDownloadState({ id: target.id, phase: 'done', progress: 100 });
+      doneTimerRef.current = setTimeout(() => {
+        setDownloadState((prev) => (prev?.id === target.id && prev.phase === 'done' ? null : prev));
+      }, 1800);
+    } else {
+      setDownloadState((prev) => (prev?.id === target.id ? null : prev));
+    }
+  };
 
   const goPrev = useCallback(() => {
     if (idx > 0) onNavigate(attachments[idx - 1].id);
@@ -86,6 +141,9 @@ export default function AttachmentPreview({ attachments, openId, onNavigate, onC
 
   if (!att) return null;
   const kind = kindOf(att);
+  const isDownloading = downloadState?.id === att.id && downloadState.phase === 'downloading';
+  const isDone = downloadState?.id === att.id && downloadState.phase === 'done';
+  const downloadProgress = isDownloading ? downloadState?.progress ?? null : null;
 
   return createPortal(
     <div
@@ -107,14 +165,22 @@ export default function AttachmentPreview({ attachments, openId, onNavigate, onC
         </div>
         <button
           type="button"
-          onClick={() => downloadAttachment(att)}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white"
-          title="Download"
-          aria-label="Download"
+          onClick={() => handleDownload(att)}
+          disabled={isDownloading}
+          aria-busy={isDownloading || undefined}
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white disabled:cursor-wait disabled:hover:bg-white/10"
+          title={isDownloading ? `Downloading…${downloadProgress != null ? ` ${downloadProgress}%` : ''}` : isDone ? 'Downloaded' : 'Download'}
+          aria-label={isDownloading ? 'Downloading' : isDone ? 'Downloaded' : 'Download'}
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3" />
-          </svg>
+          {isDownloading ? (
+            <DownloadSpinner />
+          ) : isDone ? (
+            <span className="text-emerald-400"><CheckIcon /></span>
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3" />
+            </svg>
+          )}
         </button>
         <a
           href={att.file_url}
@@ -171,7 +237,7 @@ export default function AttachmentPreview({ attachments, openId, onNavigate, onC
               type="application/pdf"
               className="h-[82vh] w-[88vw] max-w-[1100px] rounded-lg bg-white shadow-2xl"
             >
-              <PreviewFallback att={att} note="Your browser can't display this PDF inline." />
+              <PreviewFallback att={att} note="Your browser can't display this PDF inline." downloading={isDownloading} done={isDone} progress={downloadProgress} onDownload={() => handleDownload(att)} />
             </object>
           )}
           {kind === 'video' && (
@@ -187,7 +253,7 @@ export default function AttachmentPreview({ attachments, openId, onNavigate, onC
               <audio src={att.file_url} controls autoPlay className="w-[420px] max-w-[80vw]" />
             </div>
           )}
-          {kind === 'other' && <PreviewFallback att={att} note="No inline preview for this file type." />}
+          {kind === 'other' && <PreviewFallback att={att} note="No inline preview for this file type." downloading={isDownloading} done={isDone} progress={downloadProgress} onDownload={() => handleDownload(att)} />}
         </div>
 
         {hasNext && (
@@ -216,7 +282,21 @@ export default function AttachmentPreview({ attachments, openId, onNavigate, onC
   );
 }
 
-function PreviewFallback({ att, note }: { att: TaskAttachment; note: string }) {
+function PreviewFallback({
+  att,
+  note,
+  downloading,
+  done,
+  progress,
+  onDownload,
+}: {
+  att: TaskAttachment;
+  note: string;
+  downloading: boolean;
+  done: boolean;
+  progress: number | null;
+  onDownload: () => void;
+}) {
   const ext = att.file_name.split('.').pop()?.toUpperCase().slice(0, 4) || 'FILE';
   return (
     <div className="flex flex-col items-center gap-3 rounded-xl bg-white/[0.07] px-12 py-10 text-center">
@@ -230,10 +310,33 @@ function PreviewFallback({ att, note }: { att: TaskAttachment; note: string }) {
       <div className="mt-1 flex gap-2">
         <button
           type="button"
-          onClick={() => downloadAttachment(att)}
-          className="rounded-lg bg-white px-4 py-1.5 text-[12.5px] font-semibold text-black hover:bg-white/90"
+          onClick={onDownload}
+          disabled={downloading}
+          aria-busy={downloading || undefined}
+          className="relative inline-flex min-w-[132px] items-center justify-center gap-1.5 overflow-hidden rounded-lg bg-white px-4 py-1.5 text-[12.5px] font-semibold text-black transition-colors hover:bg-white/90 disabled:cursor-wait disabled:hover:bg-white"
         >
-          Download
+          {downloading && progress != null && (
+            <span
+              aria-hidden="true"
+              className="absolute inset-y-0 left-0 bg-black/10 transition-[width] duration-200 ease-out"
+              style={{ width: `${progress}%` }}
+            />
+          )}
+          <span className="relative inline-flex items-center gap-1.5">
+            {downloading ? (
+              <>
+                <DownloadSpinner className="h-3.5 w-3.5" />
+                {`Downloading${progress != null ? ` ${progress}%` : '…'}`}
+              </>
+            ) : done ? (
+              <>
+                <span className="text-emerald-600"><CheckIcon width={14} height={14} /></span>
+                Downloaded
+              </>
+            ) : (
+              'Download'
+            )}
+          </span>
         </button>
         <a
           href={att.file_url}
