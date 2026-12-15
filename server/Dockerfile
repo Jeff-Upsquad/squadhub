@@ -1,10 +1,10 @@
 # Supply the sibling core with --build-context squad_bots=../squad-bots/packages/core.
-FROM node:20-alpine AS squad-bots-core
+FROM node:22-alpine AS squad-bots-core
 WORKDIR /squad-bots/packages/core
 COPY --from=squad_bots . .
 RUN npm install --legacy-peer-deps && npm run build
 
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 WORKDIR /app
 
 # The SOP auto-generator (tools/generate_sop.mjs) uses Playwright, but it runs as
@@ -37,7 +37,7 @@ RUN npm run build -w shared && \
     npm run build -w server
 
 # ---- Production image ----
-FROM node:20-alpine
+FROM node:22-alpine
 WORKDIR /app
 
 # Chromium for the SOP auto-generator. Playwright can't run its bundled
