@@ -5,7 +5,7 @@ import { stageKeyOf } from './stageWorkflow';
 export const OVERVIEW_TILES = [
   { key: 'all', name: 'All tasks', dot: '#B7BCC0' },
   { key: 'urgent', name: 'Urgent', dot: '#FF453A' },
-  { key: 'today', name: 'Today', dot: '#39C66B' },
+  { key: 'today', name: 'Today & Earlier', dot: '#39C66B' },
   { key: 'due', name: 'Due date', dot: '#FFB340' },
   { key: 'tomorrow', name: 'Tomorrow', dot: '#B7BCC0' },
   { key: 'attention', name: 'Needs attention', dot: '#7c3aed' },

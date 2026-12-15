@@ -40,6 +40,9 @@ describe('taskOverviewTiles', () => {
       'tomorrow',
       'attention',
     ]);
+    // The 'today' tile includes overdue work dates (work_date <= today), so
+    // its label says so; the key stays 'today' for stored tile state.
+    expect(OVERVIEW_TILES.find((t) => t.key === 'today')?.name).toBe('Today & Earlier');
   });
 
   describe('overviewDay', () => {
