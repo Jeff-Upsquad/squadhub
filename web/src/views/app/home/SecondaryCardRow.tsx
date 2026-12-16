@@ -1,3 +1,4 @@
+import type { MyTasksSummary } from '../../../hooks/useMyTasksSummary';
 import { useState } from 'react';
 import { usePMStore } from '../../../stores/pmStore';
 import { useSecondaryCards, type SecondaryCardData } from '../../../hooks/useSecondaryCards';
@@ -65,10 +66,10 @@ export interface SecondaryCardConfig {
 // card appears only once it has at least one qualifying task and the whole row
 // stays hidden until something lands in it. Clicking a card opens a slide-in
 // list panel (SecondaryCardPanel).
-export default function SecondaryCardRow() {
+export default function SecondaryCardRow(summary: MyTasksSummary) {
   const setActiveSecondaryCard = usePMStore((s) => s.setActiveSecondaryCard);
   const activeSecondaryCard = usePMStore((s) => s.activeSecondaryCard);
-  const { urgent, recordings, meetings, calls, courses, sops, posts, knowledge, workOverdue } = useSecondaryCards();
+  const { urgent, recordings, meetings, calls, courses, sops, posts, knowledge, workOverdue } = useSecondaryCards(summary);
 
   const cards: SecondaryCardConfig[] = [
     { key: 'urgent', name: 'Urgent', eyebrow: 'Priority: urgent', icon: <UrgentIcon />, data: urgent },

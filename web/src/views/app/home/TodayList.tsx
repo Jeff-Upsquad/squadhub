@@ -1,5 +1,5 @@
 import TaskLocation from '../../../components/pm/TaskLocation';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Task } from '@squadhub/shared';
 import { useMyTasks, useUpdateTask } from '../../../hooks/useTasks';
@@ -74,7 +74,11 @@ function useRetainFading(fresh: Task[], fadingTaskIds: ReadonlyMap<string, strin
   }, [fresh, fadingTaskIds]);
 }
 
-export default function TodayList() {
+export default function TodayList({
+  renderCards,
+}: {
+  renderCards: (listedTaskIds: ReadonlySet<string>) => ReactNode;
+}) {
   const { data, isLoading, isError, refetch } = useMyTasks();
   const isMobile = useIsMobile();
   const setActiveTask = usePMStore((s) => s.setActiveTask);
@@ -435,6 +439,12 @@ export default function TodayList() {
     ));
   };
 
+  const listedTaskIds = useMemo(() => new Set([
+    ...topPriorityIds,
+    ...unbucketedInProgress.map((task) => task.id),
+    ...focusTasks.map((task) => task.id),
+  ]), [topPriorityIds, unbucketedInProgress, focusTasks]);
+
   const hasMobileFocusOverflow = isMobile && mainTasks.length > 3;
   const primaryFocusTasks = hasMobileFocusOverflow ? mainTasks.slice(0, 3) : mainTasks;
   const remainingFocusTasks = hasMobileFocusOverflow ? mainTasks.slice(3) : [];
@@ -445,6 +455,7 @@ export default function TodayList() {
 
   return (
     <>
+    {renderCards(listedTaskIds)}
     {view === 'list' && !isLoading && !isError && unbucketedInProgress.length > 0 && (
       <div className="hm-card hm-inprogress-card">
         <div className="hm-card-head">

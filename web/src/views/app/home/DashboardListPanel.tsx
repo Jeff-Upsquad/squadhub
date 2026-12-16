@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Task } from '@squadhub/shared';
 import { usePMStore } from '../../../stores/pmStore';
-import { useMyTasksSummary } from '../../../hooks/useMyTasksSummary';
+import type { MyTasksSummary } from '../../../hooks/useMyTasksSummary';
 import { useTaskTypes } from '../../../hooks/useTaskTypes';
 import { GROUP_BY_OPTIONS, groupTasks, collapseGroupedTasks, isGroupedRow, type GroupBy } from '../../../lib/taskGrouping';
 import DashboardTaskRow from './DashboardTaskRow';
@@ -28,10 +28,9 @@ const EMPTY_SUB: Record<'today' | 'overdue' | 'tomorrow' | 'all', string> = {
   all: 'Every open task assigned to you lives here.',
 };
 
-export default function DashboardListPanel() {
+export default function DashboardListPanel({ data, isLoading }: MyTasksSummary) {
   const activeDashboardTab = usePMStore((s) => s.activeDashboardTab);
   const setActiveDashboardTab = usePMStore((s) => s.setActiveDashboardTab);
-  const { data, isLoading } = useMyTasksSummary(!!activeDashboardTab);
   const { data: taskTypes } = useTaskTypes();
   const [mounted, setMounted] = useState(false);
   const [scrolled, setScrolled] = useState(false);

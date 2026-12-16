@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+import { useMyTasksSummary } from '../../../hooks/useMyTasksSummary';
 import HomeHero from './HomeHero';
 import HomeTimer from './HomeTimer';
 import TodayList from './TodayList';
@@ -19,14 +21,33 @@ export default function Home({ onOpenInbox: _onOpenInbox }: { onOpenInbox: () =>
     <div className="sh-view hm-home h-full overflow-y-auto">
       <div className="hm-wrap">
         <HomeHero aside={<HomeTimer />} />
-        <DashboardStatRow />
-        {/* Bucket slide-overs opened from the strip — mounted here so the
-            strip's entrance animation can't capture their fixed layer. */}
-        <DashboardListPanel />
-        <NewTasksPanel />
-        <SecondaryCardRow />
-        <TodayList />
+        <TodayList renderCards={(listedTaskIds) => <HomeCards listedTaskIds={listedTaskIds} />} />
       </div>
     </div>
+  );
+}
+
+function HomeCards({ listedTaskIds }: { listedTaskIds: ReadonlySet<string> }) {
+  const { data, isLoading } = useMyTasksSummary();
+  const buckets = useMemo(() => {
+    if (!data) return undefined;
+    const isUnlisted = (task: { id: string }) => !listedTaskIds.has(task.id);
+    return {
+      overdue: data.overdue.filter(isUnlisted),
+      today: data.today.filter(isUnlisted),
+      tomorrow: data.tomorrow.filter(isUnlisted),
+      upcoming: data.upcoming.filter(isUnlisted),
+      later: data.later.filter(isUnlisted),
+      focused: (data.focused ?? []).filter(isUnlisted),
+    };
+  }, [data, listedTaskIds]);
+
+  return (
+    <>
+      <DashboardStatRow data={buckets} isLoading={isLoading} />
+      <DashboardListPanel data={buckets} isLoading={isLoading} />
+      <NewTasksPanel />
+      <SecondaryCardRow data={buckets} isLoading={isLoading} />
+    </>
   );
 }
