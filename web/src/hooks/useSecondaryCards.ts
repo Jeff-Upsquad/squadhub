@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { Task } from '@squadhub/shared';
-import { useMyTasksSummary } from './useMyTasksSummary';
+import type { MyTasksSummary } from './useMyTasksSummary';
 import { useUpdateTask } from './useTasks';
 import { usePMStore } from '../stores/pmStore';
 import { useLearningStore } from '../stores/learningStore';
@@ -58,8 +58,7 @@ function hasDateTodayOrOverdue(t: Task, tz: string): boolean {
 
 // Home "disappearing cards", derived from a single
 // /pm/tasks/my fetch. Each card resolves to already-filtered items + loading.
-export function useSecondaryCards(): SecondaryCardsResult {
-  const { data, isLoading } = useMyTasksSummary();
+export function useSecondaryCards({ data, isLoading }: MyTasksSummary): SecondaryCardsResult {
   const setActiveTask = usePMStore((s) => s.setActiveTask);
   const setPeekTask = usePMStore((s) => s.setPeekTask);
   const setActiveSecondaryCard = usePMStore((s) => s.setActiveSecondaryCard);
@@ -74,12 +73,10 @@ export function useSecondaryCards(): SecondaryCardsResult {
       courses: empty, sops: empty, posts: empty, knowledge: empty, workOverdue: empty,
     };
 
-    // A focused task from work history may be absent from the assigned and
-    // created task buckets. Include it alongside the other open tasks.
+    // The caller supplies buckets with tasks already listed on Home removed.
     const merged = [
       ...data.overdue, ...data.today, ...data.tomorrow,
       ...data.upcoming, ...data.later, ...(data.focused ?? []),
-      ...(data.in_progress_today ?? []).filter(isTaskFocused),
     ];
     const seen = new Set<string>();
     const all = merged.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));

@@ -1,4 +1,4 @@
-import { useMyTasksSummary } from '../../../hooks/useMyTasksSummary';
+import type { MyTasksSummary } from '../../../hooks/useMyTasksSummary';
 import { useNewTasks } from '../../../hooks/useNewTasks';
 import { usePMStore } from '../../../stores/pmStore';
 
@@ -28,10 +28,9 @@ function truncate(s: string, n = 32) {
 // (DashboardListPanel / NewTasksPanel) are mounted by Home, outside the dock:
 // the dock animates its transform, which would otherwise become the containing
 // block for their position:fixed wrappers and trap them inside it.
-export default function DashboardStatRow() {
+export default function DashboardStatRow({ data: buckets, isLoading: tasksLoading }: MyTasksSummary) {
   const setActiveDashboardTab = usePMStore((s) => s.setActiveDashboardTab);
   const setNewTasksOpen = usePMStore((s) => s.setNewTasksOpen);
-  const { data: buckets, isLoading: tasksLoading } = useMyTasksSummary();
   const { data: newTasks, isLoading: newLoading } = useNewTasks();
 
   const newCount = newTasks?.length ?? 0;
