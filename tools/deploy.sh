@@ -267,6 +267,10 @@ for SVC in server web admin; do
     echo ""
 done
 
+# Trim old release images on the VPS: keeps the running build + one rollback per
+# app. Never fails the deploy. Script: /usr/local/sbin/vps-image-retention.py
+ssh "$VPS" 'python3 /usr/local/sbin/vps-image-retention.py --apply' || echo "⚠ VPS image cleanup failed — the deploy itself is fine"
+
 echo "Deploy complete: ${BEFORE_SHA:0:7} -> ${AFTER_SHA:0:7}  (tag: $DEPLOY_TAG)"
 echo ""
 echo "Rollback: bash tools/rollback.sh $DEPLOY_TAG  (or any prior tag from 'docker images | grep ^squadhub-' on the VPS)"
