@@ -54,6 +54,7 @@ squadhub.in {
 }
 
 bots.squadhub.in {
+
 	encode zstd gzip
 	reverse_proxy squad-bots:4020
 }
@@ -126,7 +127,16 @@ upsquadconnect.com, www.upsquadconnect.com {
 	reverse_proxy host.docker.internal:3100
 }
 
+byos.upsquadconnect.com {
+	reverse_proxy host.docker.internal:3100
+}
+sites.upsquadconnect.com {
+	reverse_proxy host.docker.internal:3100
+}
+
+
 squadhire.upsquadconnect.com {
+
 	reverse_proxy host.docker.internal:8080
 }
 
@@ -213,6 +223,7 @@ crm.squadhub.in {
 }
 
 crm-api.squadhub.in {
+
 	reverse_proxy crm-server:4100
 }
 # Append to SquadHub's /root/squadhub/Caddyfile (alongside the existing
@@ -232,6 +243,7 @@ shcrm.squadhub.in {
 }
 
 shcrm-api.squadhub.in {
+
 	reverse_proxy shcrm-server:4100
 }
 
@@ -259,6 +271,7 @@ books.squadhub.in {
 }
 
 clips.squadhub.in {
+
 	# The clips app only whitelists squadhub.in + squadhire.upsquadconnect.com
 	# in its own frame-ancestors CSP, so the UpSquad marketing site can't embed
 	# a shared clip. Override the CSP at the edge for the embeddable routes
@@ -267,7 +280,7 @@ clips.squadhub.in {
 	@embeddable path /embed/* /share/*
 	handle @embeddable {
 		reverse_proxy host.docker.internal:3200 {
-			header_down Content-Security-Policy "frame-ancestors 'self' https://squadhub.in https://squadhire.upsquadconnect.com https://www.upsquadconnect.com https://upsquadconnect.com"
+			header_down Content-Security-Policy "frame-ancestors 'self' https://squadhub.in https://squadhire.upsquadconnect.com https://www.upsquadconnect.com https://upsquadconnect.com https://squadpayroll.upsquadconnect.com"
 		}
 	}
 	handle {
@@ -291,6 +304,11 @@ squadpayroll.upsquadconnect.com {
     reverse_proxy host.docker.internal:3022
   }
   handle /api/* {
+    reverse_proxy host.docker.internal:3021
+  }
+  # Admin-uploaded demo media for the landing demo section (stored in
+  # /var/www/squadpayroll-server/uploads/). Outside the static root below.
+  handle /uploads/* {
     reverse_proxy host.docker.internal:3021
   }
   @portal path /portal /portal/*
@@ -321,4 +339,39 @@ squadhire-demo.upsquadconnect.com {
 
 squadbooks.upsquadconnect.com {
 	reverse_proxy squadbooks-saas:3300
+}
+
+chosenapp.me {
+  encode zstd gzip
+  reverse_proxy chosen-landing:4173 {
+    header_up X-Real-IP {remote_host}
+  }
+}
+
+www.chosenapp.me {
+  redir https://chosenapp.me{uri} permanent
+}
+# Initial preview hostname. Replace with smm.squadhub.in after adding its DNS A record.
+# Dedicated SMM site block, included in the existing VPS Caddy configuration.
+smm.squadhub.in {
+
+  encode zstd gzip
+  reverse_proxy smm-web:3000
+}
+
+# Preserve old links while directing users to the owned domain.
+smm.72.61.245.97.nip.io {
+
+  redir https://smm.squadhub.in{uri} permanent
+}
+
+frame.squadhub.in {
+	encode zstd gzip
+	reverse_proxy frame-studio:4310
+}
+
+# Independent customer Squad Bots SaaS instance.
+squadbots.upsquadconnect.com {
+    encode zstd gzip
+    reverse_proxy squad-bots-saas:4020
 }
