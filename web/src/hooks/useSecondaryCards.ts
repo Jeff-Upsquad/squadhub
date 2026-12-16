@@ -56,7 +56,7 @@ function hasDateTodayOrOverdue(t: Task, tz: string): boolean {
   return [t.due_date, t.work_date, t.start_date].some((d) => !!d && !isFutureDay(d, tz));
 }
 
-// All of the four Home "disappearing cards", derived from a single
+// Home "disappearing cards", derived from a single
 // /pm/tasks/my fetch. Each card resolves to already-filtered items + loading.
 export function useSecondaryCards(): SecondaryCardsResult {
   const { data, isLoading } = useMyTasksSummary();
@@ -74,11 +74,12 @@ export function useSecondaryCards(): SecondaryCardsResult {
       courses: empty, sops: empty, posts: empty, knowledge: empty, workOverdue: empty,
     };
 
-    // Union every bucket (these cards are lenses over ALL my tasks, not the
-    // starred focus list), deduped by id.
+    // A focused task from work history may be absent from the assigned and
+    // created task buckets. Include it alongside the other open tasks.
     const merged = [
       ...data.overdue, ...data.today, ...data.tomorrow,
       ...data.upcoming, ...data.later, ...(data.focused ?? []),
+      ...(data.in_progress_today ?? []).filter(isTaskFocused),
     ];
     const seen = new Set<string>();
     const all = merged.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));

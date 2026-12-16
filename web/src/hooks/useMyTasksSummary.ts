@@ -9,6 +9,7 @@ export type MyTasksBuckets = {
   upcoming: Task[];
   later: Task[];
   focused: Task[];
+  in_progress_today?: Task[];
 };
 
 export function useMyTasksSummary(enabled = true) {
