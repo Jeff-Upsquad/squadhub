@@ -333,10 +333,6 @@ squadpayroll.upsquadconnect.com {
   }
 }
 
-squadhire-demo.upsquadconnect.com {
-	reverse_proxy host.docker.internal:8080
-}
-
 squadbooks.upsquadconnect.com {
 	reverse_proxy squadbooks-saas:3300
 }
