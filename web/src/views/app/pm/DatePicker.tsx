@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 type Mode = 'date' | 'datetime';
 type Meridiem = 'AM' | 'PM';
@@ -11,6 +11,7 @@ const MONTH_NAMES = [
 ];
 const HOURS_12 = Array.from({ length: 12 }, (_, i) => i + 1); // 1..12
 const MINUTE_STEP = 5;
+const ALL_MINUTES = Array.from({ length: 60 }, (_, i) => i);
 const MINUTES = Array.from({ length: 60 / MINUTE_STEP }, (_, i) => i * MINUTE_STEP);
 
 function pad(n: number): string {
@@ -67,14 +68,23 @@ export default function DatePicker({
   mode,
   onChange,
   onClose,
+  initialTimeSet,
+  quickOptions,
+  footer,
+  dialogLabel = 'Pick a date',
 }: {
   anchorRect: DOMRect | null;
   value: string | null;
   mode: Mode;
-  onChange: (next: string | null) => void;
+  onChange: (next: string | null, withTime?: boolean) => void;
   onClose: () => void;
+  initialTimeSet?: boolean;
+  quickOptions?: (select: (date: Date, withTime: boolean) => void) => ReactNode;
+  footer?: ReactNode;
+  dialogLabel?: string;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const hasQuickOptions = !!quickOptions;
 
   const today = useMemo(() => {
     const t = new Date();
@@ -84,7 +94,7 @@ export default function DatePicker({
   const initial = useMemo(() => parseValue(value, mode), [value, mode]);
   const initialHasTime = mode === 'datetime'
     && initial != null
-    && !(initial.getHours() === 0 && initial.getMinutes() === 0);
+    && (initialTimeSet ?? !(initial.getHours() === 0 && initial.getMinutes() === 0));
 
   const [viewYear, setViewYear] = useState(() => (initial ?? today).getFullYear());
   const [viewMonth, setViewMonth] = useState(() => (initial ?? today).getMonth());
@@ -99,6 +109,7 @@ export default function DatePicker({
   });
   const [minute, setMinute] = useState<number>(() => {
     if (!initial) return 0;
+    if (hasQuickOptions) return initial.getMinutes();
     return Math.min(55, Math.round(initial.getMinutes() / MINUTE_STEP) * MINUTE_STEP);
   });
   const [meridiem, setMeridiem] = useState<Meridiem>(() => {
@@ -111,8 +122,18 @@ export default function DatePicker({
   const minuteMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!hasQuickOptions) return;
+    const previous = document.activeElement;
+    panelRef.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, [hasQuickOptions]);
+
+  useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        if (hasQuickOptions) e.stopPropagation();
         if (openPart) setOpenPart(null);
         else onClose();
       }
@@ -122,13 +143,13 @@ export default function DatePicker({
       if (panelRef.current.contains(e.target as Node)) return;
       onClose();
     }
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, hasQuickOptions);
     document.addEventListener('mousedown', onClickOutside);
     return () => {
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, hasQuickOptions);
       document.removeEventListener('mousedown', onClickOutside);
     };
-  }, [onClose, openPart]);
+  }, [onClose, openPart, hasQuickOptions]);
 
   // Auto-scroll the currently-selected item into the open menu's view.
   useLayoutEffect(() => {
@@ -140,9 +161,9 @@ export default function DatePicker({
 
   const style = useMemo<React.CSSProperties>(() => {
     if (!anchorRect) return { top: 0, left: 0 };
-    const width = 288;
-    const estHeight = mode === 'datetime' ? 408 : 332;
     const vw = window.innerWidth;
+    const width = hasQuickOptions ? Math.min(288, vw - 16) : 288;
+    const estHeight = hasQuickOptions ? 470 : mode === 'datetime' ? 408 : 332;
     const vh = window.innerHeight;
     const spaceBelow = vh - anchorRect.bottom;
     const spaceAbove = anchorRect.top;
@@ -156,8 +177,12 @@ export default function DatePicker({
     const top = placeAbove
       ? Math.max(8, anchorRect.top - estHeight - 6)
       : anchorRect.bottom + 6;
+    if (hasQuickOptions) {
+      const fittedTop = Math.max(8, Math.min(top, vh - estHeight - 8));
+      return { top: fittedTop, left, width, maxHeight: vh - fittedTop - 8 };
+    }
     return { top, left, width };
-  }, [anchorRect, mode]);
+  }, [anchorRect, mode, hasQuickOptions]);
 
   const grid = useMemo(() => buildGrid(viewYear, viewMonth), [viewYear, viewMonth]);
 
@@ -184,11 +209,11 @@ export default function DatePicker({
       return;
     }
     if (withTime) {
-      onChange(composeDateTime(date, h, m, mer).toISOString());
+      onChange(composeDateTime(date, h, m, mer).toISOString(), true);
     } else {
       const d = new Date(date);
       d.setHours(0, 0, 0, 0);
-      onChange(d.toISOString());
+      onChange(d.toISOString(), false);
     }
   }
 
@@ -206,6 +231,21 @@ export default function DatePicker({
     setViewMonth(d.getMonth());
     commitDate(d, mode === 'datetime' && timeSet);
     if (mode === 'date') onClose();
+  }
+
+  function selectQuickOption(date: Date, withTime: boolean) {
+    setSelected(date);
+    setViewYear(date.getFullYear());
+    setViewMonth(date.getMonth());
+    setTimeSet(withTime);
+    if (withTime) {
+      setHour12(date.getHours() % 12 || 12);
+      setMinute(date.getMinutes());
+      setMeridiem(date.getHours() >= 12 ? 'PM' : 'AM');
+      onChange(date.toISOString(), true);
+    } else {
+      commitDate(date, false);
+    }
   }
 
   function clear() {
@@ -248,10 +288,11 @@ export default function DatePicker({
   return (
     <div
       ref={panelRef}
-      className="dp-panel"
+      className={hasQuickOptions ? "dp-panel dp-panel-extended" : "dp-panel"}
       style={style}
       role="dialog"
-      aria-label="Pick a date"
+      aria-label={dialogLabel}
+      tabIndex={hasQuickOptions ? -1 : undefined}
       onClick={(e) => {
         if (!openPart) return;
         const t = e.target as HTMLElement;
@@ -310,11 +351,11 @@ export default function DatePicker({
         })}
       </div>
 
-      <div className="dp-presets">
+      {quickOptions ? quickOptions(selectQuickOption) : <div className="dp-presets">
         <button type="button" className="dp-chip" onClick={() => applyPreset(0)}>Today</button>
         <button type="button" className="dp-chip" onClick={() => applyPreset(1)}>Tomorrow</button>
         <button type="button" className="dp-chip" onClick={() => applyPreset(7)}>Next week</button>
-      </div>
+      </div>}
 
       {mode === 'datetime' && !timeSet && (
         <div className="dp-time">
@@ -380,7 +421,7 @@ export default function DatePicker({
               </button>
               {openPart === 'minute' && (
                 <div ref={minuteMenuRef} className="dp-time-menu" role="listbox" aria-label="Minute">
-                  {MINUTES.map(m => (
+                  {(hasQuickOptions ? ALL_MINUTES : MINUTES).map(m => (
                     <button
                       key={m}
                       type="button"
@@ -426,7 +467,7 @@ export default function DatePicker({
         </div>
       )}
 
-      <div className="dp-footer">
+      {footer ?? <div className="dp-footer">
         <button
           type="button"
           className="dp-clear"
@@ -440,7 +481,7 @@ export default function DatePicker({
             Done
           </button>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

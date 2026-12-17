@@ -1,5 +1,6 @@
 import TaskLocation from '../../../components/pm/TaskLocation';
 import { useEffect, useMemo, useState } from 'react';
+import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
 import type { ListViewRow, SpaceStatus, Task, TaskBucket, TaskPriority } from '@squadhub/shared';
 import { TASK_BUCKETS, taskBucketOf } from '@squadhub/shared';
 import { useCreateTask, useTasks, useUpdateTask } from '../../../hooks/useTasks';
@@ -290,7 +291,8 @@ export default function StageBoardView({
   activeView?: ListViewRow | null;
   allViews?: ListViewRow[];
 }) {
-  const { data: tasks, isLoading } = useTasks(listId, undefined);
+  const { data, isLoading } = useTasks(listId, undefined);
+  const { active: tasks } = useTaskSnoozes(data);
   const updateTask = useUpdateTask(listId);
   const createTask = useCreateTask(listId);
   const fadingTaskIds = usePMStore((s) => s.fadingTaskIds);

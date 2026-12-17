@@ -32,6 +32,7 @@ import { useGoalsUI } from '../goals/goalsStore';
 import GoalIcon from '../goals/GoalIcons';
 import FocusStarButton from '../../../components/pm/FocusStarButton';
 import TaskRelationshipsButton from '../../../components/pm/TaskRelationshipsButton';
+import { TaskSnoozeButton } from './TaskSnooze';
 import { getTaskStatusDef, type ListViewColumnId } from '@squadhub/shared';
 import { DEFAULT_VISIBLE_IDS, gridTemplateFor } from '../../../lib/columns';
 import { isPlaceholderStatus } from '../../../lib/stageWorkflow';
@@ -909,6 +910,7 @@ export default function TaskRow({
             />
             <GoalTaskFlag taskId={task.id} />
             <TaskRelationshipsButton task={task} canEdit={canEdit} />
+            {canEdit && !isDone && <TaskSnoozeButton task={task} className="lv-timer-btn task-snooze-row-button" />}
             {canEdit && (
               <button
                 type="button"

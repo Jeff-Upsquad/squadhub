@@ -1,5 +1,6 @@
 import TaskLocation from '../../../components/pm/TaskLocation';
 import { useMemo, useState } from 'react';
+import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
 import type { SpaceStatus, Task, ListViewRow } from '@squadhub/shared';
 import api from '../../../services/api';
 import { useTasks, useUpdateTask, useCreateTask, groupTasksByStatus } from '../../../hooks/useTasks';
@@ -291,7 +292,8 @@ export default function BoardView({
   activeView?: ListViewRow | null;
   allViews?: ListViewRow[];
 }) {
-  const { data: tasks, isLoading } = useTasks(listId, undefined);
+  const { data, isLoading } = useTasks(listId, undefined);
+  const { active: tasks } = useTaskSnoozes(data);
   const updateTask = useUpdateTask(listId);
   const fadingTaskIds = usePMStore((s) => s.fadingTaskIds);
   const tz = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, []);

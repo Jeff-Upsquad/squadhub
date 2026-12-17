@@ -7,8 +7,14 @@ export function startTaskRemindersCron() {
     if (running) return;
     running = true;
     try {
-      const { error } = await supabaseAdmin.rpc('deliver_due_task_reminders');
-      if (error) throw error;
+      const jobs = ['deliver_due_task_reminders', 'deliver_due_snooze_notifications'] as const;
+      const results = await Promise.allSettled(jobs.map(async (job) => {
+        const { error } = await supabaseAdmin.rpc(job);
+        if (error) throw error;
+      }));
+      results.forEach((result, index) => {
+        if (result.status === 'rejected') console.error(`[Task reminders] ${jobs[index]} failed:`, result.reason);
+      });
     } catch (err) {
       console.error('[Task reminders] delivery failed:', err);
     } finally { running = false; }
