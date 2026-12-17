@@ -9,6 +9,8 @@ import { useAuthStore } from '../../../stores/authStore';
 import { canAtLeast } from '../../../lib/access';
 import type { SpaceStatus, AccessLevel, ListView as ListViewType, ListViewRow, ListViewConfig } from '@squadhub/shared';
 import ListView from './ListView';
+import { SnoozedTaskList, TaskSnoozeTabs } from './TaskSnooze';
+import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
 import TaskOverviewHeader from './TaskOverviewHeader';
 import type { OverviewTile } from '../../../lib/taskOverviewTiles';
 import { isTaskVisibleInView } from '../../../lib/viewKeywordMatching';
@@ -218,7 +220,11 @@ export default function ListPage({
 
   // Cached fetch of the same task set used by ListView/BoardView (React Query dedupes).
   // Used purely to derive filter dropdown options from the un-filtered set.
-  const { data: tasksForOptions, isLoading: tasksLoading } = useTasks(activeListId, undefined);
+  const { data: allListTasks, isLoading: tasksLoading } = useTasks(activeListId, { includeSubtasks: true });
+  const { active: awakeListTasks, snoozed } = useTaskSnoozes(allListTasks);
+  const tasksForOptions = useMemo(() => awakeListTasks.filter((task) => !task.parent_task_id), [awakeListTasks]);
+  const [snoozeListId, setSnoozeListId] = useState<string | null>(null);
+  const showSnoozed = !!activeListId && snoozeListId === activeListId;
   const overviewTasks = useMemo(() => (tasksForOptions ?? []).filter((t) => !t.parent_task_id && isTaskVisibleInView(t, activeView, views)), [tasksForOptions, activeView, views]);
   const assigneeOptions = useMemo(() => deriveAssigneeOptions(tasksForOptions ?? []), [tasksForOptions]);
   const tagOptions = useMemo(() => deriveTagOptions(tasksForOptions ?? []), [tasksForOptions]);
@@ -239,7 +245,10 @@ export default function ListPage({
 
 
   // ── View actions (tab strip + save) ─────────────────────────────────────
-  const selectView = (viewId: string) => { if (activeListId) setActiveView(activeListId, viewId); };
+  const selectView = (viewId: string) => {
+    setSnoozeListId(null);
+    if (activeListId) setActiveView(activeListId, viewId);
+  };
   const defaultViewName = (type: ListViewType) => {
     const base = type === 'board' ? 'Board' : type === 'whiteboard' ? 'Whiteboard' : 'List';
     const n = views.filter((v) => v.view_type === type).length;
@@ -571,12 +580,17 @@ contentType === 'list' && (
         />
       )}
 
+      <TaskSnoozeTabs selected={showSnoozed} count={snoozed.length}
+        onChange={(show) => setSnoozeListId(show ? activeListId : null)} />
+
       {/* Content area + task detail panel.
           With the overview header the page scrolls as one, so this row must
           not clip — the list grows to its natural height and the page-level
           scroll carries it. Board/whiteboard keep their own contained scroll. */}
       <div className={`flex flex-1${useOverviewHeader ? '' : ' overflow-hidden'}`}>
-        {contentType === 'list' ? (
+        {showSnoozed ? (
+          <SnoozedTaskList tasks={snoozed} onOpen={setActiveTask} canEdit={canEdit} loading={tasksLoading} />
+        ) : contentType === 'list' ? (
           <ListView
             listId={activeListId}
             statuses={statuses}

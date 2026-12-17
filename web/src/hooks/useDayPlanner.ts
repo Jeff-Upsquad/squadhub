@@ -226,20 +226,10 @@ function patchTaskInCaches(
   return snapshots;
 }
 
-function removeTaskFromDayPlannerCache(
-  qc: QueryClient,
-  taskId: string,
-): Array<[readonly unknown[], unknown]> {
-  const snapshots: Array<[readonly unknown[], unknown]> = [];
-  for (const [key, data] of qc.getQueriesData({ queryKey: ['day-planner'] })) {
-    if (!Array.isArray(data)) continue;
-    const next = data.filter((t: any) => t?.id !== taskId);
-    if (next.length !== data.length) {
-      snapshots.push([key, data]);
-      qc.setQueryData(key, next);
-    }
+function removeTaskFromDayPlannerCache(qc: QueryClient, taskId: string) {
+  for (const [key, data] of qc.getQueriesData<Task[]>({ queryKey: ['day-planner'] })) {
+    if (data?.some((t) => t.id === taskId)) qc.setQueryData(key, data.filter((t) => t.id !== taskId));
   }
-  return snapshots;
 }
 
 function rollback(qc: QueryClient, snapshots: Array<[readonly unknown[], unknown]>) {
@@ -280,25 +270,23 @@ export function useFocusTask() {
 export function useSnoozeTask() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, until }: { id: string; until: string | null }) => {
-      const res = await api.patch(`/pm/tasks/${id}/snooze`, { until });
+    mutationFn: async ({ id, until, notify }: { id: string; until: string | null; notify: boolean }) => {
+      const res = await api.patch(`/pm/tasks/${id}/snooze`, { until, notify });
       return res.data?.data as Task;
     },
-    onMutate: async ({ id, until }) => {
-      await qc.cancelQueries({ queryKey: ['day-planner'] });
-      const patchSnap = patchTaskInCaches(qc, id, { snoozed_until: until });
-      // If snoozing into the future, immediately drop the task from the day planner list.
-      const isSnoozing = !!until && new Date(until) > new Date();
-      const removeSnap = isSnoozing ? removeTaskFromDayPlannerCache(qc, id) : [];
-      return { snapshots: [...patchSnap, ...removeSnap] };
+    onSuccess: (task, { id }) => {
+      patchTaskInCaches(qc, id, {
+        snoozed_until: task.snoozed_until,
+        snooze_notify_user_id: task.snooze_notify_user_id,
+      });
+      if (task.snoozed_until) removeTaskFromDayPlannerCache(qc, id);
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.snapshots) rollback(qc, ctx.snapshots);
-    },
-    onSettled: (_d, _e, vars) => {
-      qc.invalidateQueries({ queryKey: ['day-planner'] });
-      qc.invalidateQueries({ queryKey: ['my-tasks'] });
-      if (vars?.id) qc.invalidateQueries({ queryKey: ['task-activity', vars.id] });
+    onSettled: (_data, _error, { id }) => {
+      for (const key of ['tasks', 'folder-tasks', 'space-tasks', 'my-tasks', 'day-planner', 'day-plans']) {
+        void qc.invalidateQueries({ queryKey: [key] });
+      }
+      void qc.invalidateQueries({ queryKey: ['task', id] });
+      void qc.invalidateQueries({ queryKey: ['task-activity', id] });
     },
   });
 }

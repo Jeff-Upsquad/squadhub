@@ -1424,6 +1424,7 @@ export interface Task {
   start_date: string | null;
   focused_at: string | null;
   snoozed_until: string | null;
+  snooze_notify_user_id?: string | null;
   task_type_id: string | null;
   time_estimate: number | null;
   time_tracked: number;

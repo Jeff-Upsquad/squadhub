@@ -70,6 +70,7 @@ import LogTimePopover from '../../../components/pm/LogTimePopover';
 import { formatDuration } from '../../../lib/timeDuration';
 import AddEntrySplitButton from './AddEntrySplitButton';
 import TaskDetailMoreMenu from './TaskDetailMoreMenu';
+import { TaskSnoozeButton } from './TaskSnooze';
 import TaskRelationshipsModal from '../../../components/pm/TaskRelationshipsModal';
 
 // Build-agent ⚡ "Build now" button — PAUSED (user instruction, 2026-10-18).
@@ -1464,6 +1465,7 @@ export default function TaskDetailPanel({
                 onToggle={(focused) => focusTask.mutate({ id: task.id, focused })}
               />
               <GoalTaskFlag taskId={task.id} size={19} className="td-m-hero-icon" />
+              {canEdit && !isDone && <TaskSnoozeButton task={task} className="td-m-hero-icon" />}
               {BUILD_AGENT_UI_ENABLED && canEdit && !isDone && (
                 <button
                   type="button"
@@ -1776,6 +1778,7 @@ export default function TaskDetailPanel({
                 onToggle={(focused) => focusTask.mutate({ id: task.id, focused })}
               />
               <GoalTaskFlag taskId={task.id} size={16} className="td-nav-btn" />
+              {canEdit && !isDone && <TaskSnoozeButton task={task} className="td-nav-btn" />}
               {BUILD_AGENT_UI_ENABLED && canEdit && !isDone && (
                 <button
                   type="button"

@@ -32,6 +32,7 @@ import {
   type NodeProps,
   type EdgeProps,
 } from '@xyflow/react';
+import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
 import type { SpaceStatus, WhiteboardData, WhiteboardNode, WhiteboardEdge, WhiteboardNodeData, WhiteboardNodeType, WhiteboardShape, WhiteboardLineType, Task, ListViewRow } from '@squadhub/shared';
 import { getTaskStatusCategory } from '@squadhub/shared';
 import { useWhiteboard, useWhiteboardAutosave } from '../../../hooks/useWhiteboard';
@@ -364,7 +365,8 @@ function TaskMentionPicker({ currentTaskId, onPick }: { currentTaskId?: string |
   const query = q.trim();
   const searching = query.length > 0;
 
-  const { data: listTasks = [], isLoading: listLoading } = useTasks(listId);
+  const { data, isLoading: listLoading } = useTasks(listId);
+  const { active: listTasks } = useTaskSnoozes(data);
   const { tasks: searchTasks, isLoading: searchLoading } = useWorkspaceSearch(workspaceId, query);
 
   const rows = useMemo(() => {

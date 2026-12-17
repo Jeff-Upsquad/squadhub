@@ -2,6 +2,8 @@ import TaskLocation from '../../../components/pm/TaskLocation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Task } from '@squadhub/shared';
+import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
+import { SnoozedTaskList, SnoozeIcon, TaskSnoozeButton } from '../pm/TaskSnooze';
 import { useMyTasks, useUpdateTask } from '../../../hooks/useTasks';
 import { useCompletionGate } from '../../../hooks/useCompletionGate';
 import { useAuthStore } from '../../../stores/authStore';
@@ -134,7 +136,8 @@ export default function TodayList({
   // starts, so no animation is ever seen. useRetainFading re-inserts a task
   // that's mid-fade but already gone from the server data, at its prior slot,
   // until the row's transitionend clears it via unmarkFading. See TodayRow.
-  const tasks = useRetainFading(rawTasks, fadingTaskIds);
+  const { active: awakeFocusTasks, snoozed: snoozedFocusTasks } = useTaskSnoozes(rawTasks);
+  const tasks = useRetainFading(awakeFocusTasks, fadingTaskIds);
 
   const { data: activeWB } = useActiveWorkBlockRun();
   const timers = usePMStore((s) => s.timers);
@@ -229,7 +232,8 @@ export default function TodayList({
     if (activeWB?.task && !activeWB.run.ended_at) activeIds.push(activeWB.task.id);
     return buildInProgressTasks(data?.in_progress_today ?? [], allAvailable, activeIds, workedTaskContext);
   }, [data, activeWB, timers, workedTaskContext]);
-  const inProgressTasks = useRetainFading(rawInProgress, fadingTaskIds);
+  const { active: awakeInProgress } = useTaskSnoozes(rawInProgress);
+  const inProgressTasks = useRetainFading(awakeInProgress, fadingTaskIds);
   // Every open Top Priority task across all my-tasks buckets, deduped —
   // surfaced together with Top Priority goals in the Home "Top Priority" card.
   const topPriorityCandidates = useMemo(() => {
@@ -247,7 +251,8 @@ export default function TodayList({
   // Time gate: a Top Priority task waits for its work day, and waits for its
   // Evening / Night slot, before it surfaces — the same rules the rest of My
   // Home applies. A held-back task reappears in the card the moment it is due.
-  const topPriorityTasks = useTopPriorityTasks(topPriorityCandidates, inProgressIds);
+  const { active: awakeTopPriority } = useTaskSnoozes(topPriorityCandidates);
+  const topPriorityTasks = useTopPriorityTasks(awakeTopPriority, inProgressIds);
 
   // A task showing in the Top Priority card is owned by that card: it is
   // removed from every other Home section (In progress, Focus list, Evening,
@@ -440,10 +445,11 @@ export default function TodayList({
   };
 
   const listedTaskIds = useMemo(() => new Set([
+    ...snoozedFocusTasks.map((task) => task.id),
     ...topPriorityIds,
     ...unbucketedInProgress.map((task) => task.id),
     ...focusTasks.map((task) => task.id),
-  ]), [topPriorityIds, unbucketedInProgress, focusTasks]);
+  ]), [snoozedFocusTasks, topPriorityIds, unbucketedInProgress, focusTasks]);
 
   const hasMobileFocusOverflow = isMobile && mainTasks.length > 3;
   const primaryFocusTasks = hasMobileFocusOverflow ? mainTasks.slice(0, 3) : mainTasks;
@@ -624,6 +630,17 @@ export default function TodayList({
         </>
       )}
     </div>
+
+      {view === 'list' && !isLoading && !isError && snoozedFocusTasks.length > 0 && (
+        <section className="hm-card" aria-label="Snoozed focus tasks">
+          <div className="hm-card-head">
+            <SnoozeIcon />
+            <h3>Snoozed</h3>
+            <span className="hm-count">· {snoozedFocusTasks.length}</span>
+          </div>
+          <SnoozedTaskList tasks={snoozedFocusTasks} onOpen={openTask} />
+        </section>
+      )}
 
       {view === 'list' && !isLoading && !isError && eveningTasks.length > 0 && (
         <BucketSection
@@ -836,7 +853,7 @@ function TodayRow({ task: t, onOpen, secondsToday = 0, liveSecs = 0, isInProgres
   // Inline subtask dropdown — hydrated by GET /pm/tasks/my (direct children,
   // done ones included so they render struck-through). Chevron + N/M done
   // counter sit before the title; expanding reveals the child rows below.
-  const subtasks = t.subtasks ?? [];
+  const { active: subtasks } = useTaskSnoozes(t.subtasks);
   const [subsExpanded, setSubsExpanded] = useState(false);
   const subsDone = subtasks.filter((s) => isTaskCompleted(s as any)).length;
 
@@ -983,6 +1000,7 @@ function TodayRow({ task: t, onOpen, secondsToday = 0, liveSecs = 0, isInProgres
           </svg>
         )}
       </button>
+      {!displayDone && <TaskSnoozeButton task={t} />}
       <div className="hm-bucket" ref={bucketRef}>
         <button
           type="button"

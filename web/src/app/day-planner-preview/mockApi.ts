@@ -37,6 +37,8 @@ const LISTS = {
   admin: { id: 'l-admin', name: 'Admin' },
 };
 
+const PRODUCT_FOLDER = { id: 'f-preview', name: 'Product delivery', space_id: SPACES.product.id, lists: [LISTS.web] };
+
 function iso(daysFromToday: number, hour = 0, minute = 0): string {
   const d = new Date();
   d.setDate(d.getDate() + daysFromToday);
@@ -151,7 +153,7 @@ const plans: MockPlan[] = [
 ];
 
 function ok(config: InternalAxiosRequestConfig, data: unknown, status = 200): AxiosResponse {
-  return { data: { data }, status, statusText: 'OK', headers: {}, config };
+  return { data: { data: structuredClone(data) }, status, statusText: 'OK', headers: {}, config };
 }
 
 const adapter: AxiosAdapter = async (config) => {
@@ -169,6 +171,11 @@ const adapter: AxiosAdapter = async (config) => {
     const now = Date.now();
     const live = (t: MockTask) => !t.snoozed_until || new Date(t.snoozed_until).getTime() <= now;
     return ok(config, {
+      overdue: [],
+      today: plannerTasks,
+      tomorrow: [],
+      later: [],
+      focused: [...allTasks.values()].filter((t) => t.focused_at),
       day_planner: plannerTasks.filter(live),
       unscheduled: unscheduledTasks.filter(live),
       // The Month view flattens these buckets and places tasks by date, so
@@ -176,6 +183,10 @@ const adapter: AxiosAdapter = async (config) => {
       upcoming: [...allTasks.values()].filter((t) => live(t) && (t.work_date || t.due_date)),
     });
   }
+  if (method === 'get' && path === '/pm/tasks') {
+    return ok(config, [...allTasks.values()].filter((t) => t.list_id === q.get('list_id')));
+  }
+  if (method === 'get' && path === '/pm/folders/f-preview') return ok(config, PRODUCT_FOLDER);
   if (path === '/pm/day-plans') {
     if (method === 'get') return ok(config, plans.filter((p) => p.plan_date === q.get('date')));
     if (method === 'post') {
@@ -210,7 +221,7 @@ const adapter: AxiosAdapter = async (config) => {
   if (method === 'get' && getList) {
     const list = Object.values(LISTS).find((l) => l.id === getList[1]);
     const space = [...allTasks.values()].find((t) => t.list?.id === getList[1])?.space ?? SPACES.product;
-    return ok(config, { id: getList[1], name: list?.name ?? 'List', space_id: space.id, folder_id: null, space_statuses: STATUSES, my_access_level: 'owner' });
+    return ok(config, { id: getList[1], name: list?.name ?? 'List', space_id: space.id, folder_id: list?.id === LISTS.web.id ? PRODUCT_FOLDER.id : null, space_statuses: STATUSES, my_access_level: 'owner' });
   }
   // "My Tasks" — the private personal space + its default list.
   if (method === 'get' && path === '/pm/personal') {
@@ -235,14 +246,19 @@ const adapter: AxiosAdapter = async (config) => {
       return ok(config, { ...PERSONAL.space, color: '#0A0A0A', statuses: STATUSES, space_statuses: STATUSES, lists: [PERSONAL.list], folders: [], my_access_level: 'owner' });
     }
     const lists = Object.values(LISTS).filter((l) => [...allTasks.values()].some((t) => t.list?.id === l.id && t.space?.id === getSpace[1]));
-    return ok(config, { id: getSpace[1], name: space?.name ?? 'Space', color: '#6366F1', statuses: STATUSES, space_statuses: STATUSES, lists, folders: [], my_access_level: 'owner' });
+    return ok(config, { id: getSpace[1], name: space?.name ?? 'Space', color: '#6366F1', statuses: STATUSES, space_statuses: STATUSES,
+      lists: space?.id === SPACES.product.id ? lists.filter((l) => l.id !== LISTS.web.id) : lists,
+      folders: space?.id === SPACES.product.id ? [PRODUCT_FOLDER] : [], my_access_level: 'owner' });
   }
   const taskMatch = path.match(/^\/pm\/tasks\/([^/]+)(?:\/(focus|snooze))?$/);
   if (taskMatch && (method === 'patch' || method === 'put')) {
     const t = allTasks.get(taskMatch[1]);
     if (t) {
       if (taskMatch[2] === 'focus') t.focused_at = body.focused ? new Date().toISOString() : null;
-      else if (taskMatch[2] === 'snooze') t.snoozed_until = body.until ?? null;
+      else if (taskMatch[2] === 'snooze') {
+        t.snoozed_until = body.until ?? null;
+        t.snooze_notify_user_id = body.until && body.notify ? ME.id : null;
+      }
       else Object.assign(t, body);
     }
     return ok(config, t ?? null);

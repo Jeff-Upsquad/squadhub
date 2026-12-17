@@ -31,6 +31,8 @@ import TaskRow from './TaskRow';
 import GroupTaskSelection from './GroupTaskSelection';
 import BulkTaskActions from './BulkTaskActions';
 import TaskOverviewHeader from './TaskOverviewHeader';
+import { SnoozedTaskList, TaskSnoozeTabs } from './TaskSnooze';
+import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
 import { matchesOverviewTile, type OverviewTile } from '../../../lib/taskOverviewTiles';
 import './task-overview.css';
 import './stage-row.css';
@@ -99,7 +101,7 @@ type Card = {
 
 export default function TaskOverview({
   title,
-  tasks,
+  tasks: allTasks,
   lists,
   listFilter,
   onListFilter,
@@ -128,6 +130,9 @@ export default function TaskOverview({
   loading: boolean;
   headerExtra?: ReactNode;
 }) {
+  const { active: tasks, snoozed } = useTaskSnoozes(allTasks);
+  const [snoozeScope, setSnoozeScope] = useState<string | null>(null);
+  const showSnoozed = snoozeScope === scopeKey;
   const me = useAuthStore((s) => s.user?.id);
   const setActiveTask = usePMStore((s) => s.setActiveTask);
   const fadingTaskIds = usePMStore((s) => s.fadingTaskIds);
@@ -224,6 +229,10 @@ export default function TaskOverview({
     () => (folderFilter === 'all' ? lists : lists.filter((l) => (l.folderId ?? NO_FOLDER_KEY) === folderFilter)),
     [lists, folderFilter],
   );
+  const scopedSnoozed = [...new Map(snoozed
+    .filter((t) => (folderFilter === 'all' || visibleLists.some((list) => list.id === t.list_id))
+      && (listFilter === 'all' || t.list_id === listFilter))
+    .map((t) => [t.id, t])).values()];
   const hasDirectLists = lists.some((l) => !l.folderId);
   const top = useMemo(() => tasks.filter((t) => !t.parent_task_id), [tasks]);
   const topOpen = useMemo(() => top.filter((t) => !isTaskCompleted(t)), [top]);
@@ -842,7 +851,11 @@ export default function TaskOverview({
           </div>
         </TaskOverviewHeader>
 
-        {/* Body */}
+        <TaskSnoozeTabs selected={showSnoozed} count={scopedSnoozed.length}
+          onChange={(show) => setSnoozeScope(show ? scopeKey : null)} />
+        {showSnoozed ? (
+          <SnoozedTaskList tasks={scopedSnoozed} onOpen={setActiveTask} loading={loading} />
+        ) : (
         <div className="tov-layout">
           <div className="tov-main">
             {view === 'list' && focusGroup && (() => {
@@ -978,6 +991,7 @@ export default function TaskOverview({
             )}
           </div>
         </div>
+        )}
       </div>
       <BulkTaskActions tasks={tasks} statuses={lookup} scopeKey={scopeKey} />
       <FieldManagerPanel

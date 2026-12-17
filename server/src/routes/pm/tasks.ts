@@ -319,7 +319,7 @@ export async function hydrateSubtasks<T extends { id: string }>(
   const ids = tasks.map(t => t.id);
   const { data: children } = await supabaseAdmin
     .from('tasks')
-    .select('id, title, list_id, status, priority, due_date, work_date, parent_task_id, assignee_ids, metadata, created_at, time_tracked')
+    .select('id, title, list_id, status, priority, due_date, work_date, parent_task_id, assignee_ids, metadata, created_at, time_tracked, snoozed_until, snooze_notify_user_id')
     .in('parent_task_id', ids)
     .order('created_at', { ascending: true });
   const hydratedChildren = await hydrateLists(await hydrateAssignees(children || []));
@@ -3897,23 +3897,38 @@ router.patch('/tasks/:id/focus', async (req: Request, res: Response) => {
 });
 
 // PATCH /pm/tasks/:id/snooze — set or clear the snooze timestamp on a task.
-// Body: { until: ISO string | null }. Day Planner hides snoozed tasks until that moment.
+// Body: { until: ISO string | null, notify?: boolean }. Task views hide snoozed tasks until that moment.
 router.patch('/tasks/:id/snooze', async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
-    const until = req.body?.until;
+    const { until, notify = false } = req.body ?? {};
+    if (typeof notify !== 'boolean') {
+      res.status(400).json({ success: false, error: 'notify must be a boolean' });
+      return;
+    }
     if (until !== null && typeof until !== 'string') {
       res.status(400).json({ success: false, error: 'until must be an ISO string or null' });
       return;
     }
-    if (until && Number.isNaN(Date.parse(until))) {
-      res.status(400).json({ success: false, error: 'until is not a valid ISO timestamp' });
+    if (until !== null && !(Date.parse(until) > Date.now())) {
+      res.status(400).json({ success: false, error: 'Choose a snooze time in the future' });
+      return;
+    }
+    const listId = await getTaskListId(id);
+    if (!listId) {
+      res.status(404).json({ success: false, error: 'Task not found' });
+      return;
+    }
+    const level = await checkResourceAccess(req.userId!, 'list', listId);
+    if (!level || !meetsAccessLevel(level, 'member') || (!await isWorkspaceAdmin(req.userId!) && await isResourceLocked('list', listId))) {
+      res.status(403).json({ success: false, error: 'Member access to an unlocked list required' });
       return;
     }
     const { data, error } = await supabaseAdmin
       .from('tasks')
-      .update({ snoozed_until: until })
+      .update({ snoozed_until: until, snooze_notify_user_id: until && notify ? req.userId! : null })
       .eq('id', id)
+      .eq('list_id', listId)
       .select('*')
       .single();
     if (error) {

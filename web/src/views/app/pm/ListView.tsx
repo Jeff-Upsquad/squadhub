@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
 import type { SpaceStatus, Task, ListViewRow, ListViewColumnId } from '@squadhub/shared';
 import type { ColumnControls } from '../../../lib/columns';
 import { useTasks, useUpdateTask, groupTasksByStatus } from '../../../hooks/useTasks';
@@ -62,7 +63,8 @@ export default function ListView({
   // of subtasks cluttering the top level.
   const { data: flatTasks, isLoading } = useTasks(listId, { includeSubtasks: true });
   const { data: taskTypes } = useTaskTypes({ listId });
-  const tasks = useMemo(() => nestSubtasks(flatTasks ?? []), [flatTasks]);
+  const { active: activeTasks } = useTaskSnoozes(flatTasks);
+  const tasks = useMemo(() => nestSubtasks(activeTasks), [activeTasks]);
   const updateTask = useUpdateTask(listId);
   const { fadingTaskIds } = usePMStore();
   const currentUserId = useAuthStore((s) => s.user?.id);
