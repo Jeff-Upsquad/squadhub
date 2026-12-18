@@ -29,15 +29,16 @@ export default function CreateFolderListModal({
   const createList = useCreateList(spaceId);
   const { data: profiles, isLoading: profilesLoading } = useAvailableProfiles(type === 'client' ? 'folder' : type);
 
+  const label = type === 'folder' ? (folderId ? 'Subfolder' : 'Folder') : type === 'client' ? 'Client' : 'List';
   const isPending = createFolder.isPending || createList.isPending;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || isPending) return;
 
     if (type === 'folder') {
       createFolder.mutate(
-        { name: name.trim(), profile_id: selectedProfile?.id },
+        { name: name.trim(), profile_id: selectedProfile?.id, parent_folder_id: folderId },
         { onSuccess: onClose },
       );
     } else if (type === 'client') {
@@ -69,7 +70,7 @@ export default function CreateFolderListModal({
         className="my-8 w-full max-w-lg rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] p-6 shadow-2xl"
       >
         <h2 className="mb-5 text-lg font-semibold text-[#0F172B] font-[family-name:var(--font-display)]">
-          Create {type === 'folder' ? 'Folder' : type === 'client' ? 'Client' : 'List'}
+          Create {label}
         </h2>
 
         {/* Name */}
@@ -191,7 +192,7 @@ export default function CreateFolderListModal({
             disabled={!name.trim() || isPending}
             className="rounded-lg bg-[#0F172B] text-white px-4 py-2 text-sm font-medium hover:bg-[#1D293D] disabled:opacity-50"
           >
-            {isPending ? 'Creating...' : `Create ${type === 'folder' ? 'Folder' : type === 'client' ? 'Client' : 'List'}`}
+            {isPending ? 'Creating...' : `Create ${label}`}
           </button>
         </div>
       </form>
