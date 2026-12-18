@@ -317,6 +317,33 @@ router.post('/folders', requirePermission('can_create_folders'), async (req: Req
       return;
     }
 
+    if (body.parent_folder_id && !body.client_space_template_id) {
+      const { data: parent, error: parentError } = await supabaseAdmin
+        .from('folders')
+        .select('id, is_locked')
+        .eq('id', body.parent_folder_id)
+        .eq('space_id', body.space_id)
+        .is('deleted_at', null)
+        .maybeSingle();
+
+      if (parentError) throw parentError;
+      if (!parent) {
+        res.status(404).json({ success: false, error: 'Parent folder not found in this space' });
+        return;
+      }
+
+      const parentAccess = await checkResourceAccess(req.userId!, 'folder', parent.id);
+      if (!parentAccess || !meetsAccessLevel(parentAccess, 'member')) {
+        res.status(403).json({ success: false, error: 'Member access on the parent folder is required' });
+        return;
+      }
+
+      if (!adminUser && parent.is_locked) {
+        res.status(403).json({ success: false, error: 'The parent folder is locked' });
+        return;
+      }
+    }
+
     // If profile_id is provided, fetch the profile template
     let profile: any = null;
     if (body.profile_id) {

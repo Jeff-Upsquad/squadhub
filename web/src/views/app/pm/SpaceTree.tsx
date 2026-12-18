@@ -392,16 +392,31 @@ function SpaceIconSmall() {
 }
 
 // ---- Folder item ----
-function FolderItem({ folder, spaceId, canAdd, canDelete, isManager, myAccess }: { folder: Folder; spaceId: string; canAdd: boolean; canDelete: boolean; isManager: boolean; myAccess?: AccessLevel | null }) {
+function FolderItem({ folder, spaceId, canAdd, canCreateSubfolders, childFolders, canDelete, isManager, myAccess }: {
+  folder: Folder;
+  spaceId: string;
+  canAdd: boolean;
+  canCreateSubfolders?: boolean;
+  childFolders?: Record<string, Folder[]>;
+  canDelete: boolean;
+  isManager: boolean;
+  myAccess?: AccessLevel | null;
+}) {
   const { activeFolderId, activeDesignFolderId, setActiveFolder, setActiveSpace, setActiveDesignFolder } = usePMStore();
   const expandedFolders = usePMStore((s) => s.expandedFolders);
   const toggleFolderExpanded = usePMStore((s) => s.toggleFolderExpanded);
   const open = expandedFolders[folder.id] ?? true;
   const [adding, setAdding] = useState(false);
+  const [creatingSubfolder, setCreatingSubfolder] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const createList = useCreateList(spaceId);
   const reorderLists = useReorderLists();
   const isTemplateSpace = !!folder.client_space_template_id;
+  const canAddSubfolder = canCreateSubfolders && !isTemplateSpace && !folder.is_locked;
+  const startAddingList = () => {
+    if (!open) toggleFolderExpanded(folder.id);
+    setAdding(true);
+  };
   const isActive = isTemplateSpace ? activeDesignFolderId === folder.id : activeFolderId === folder.id;
   // Drag-reorder among this folder's sibling lists. Disabled for template
   // spaces: their reserved status lists are hidden from the tree but still live
@@ -453,11 +468,44 @@ function FolderItem({ folder, spaceId, canAdd, canDelete, isManager, myAccess }:
           {folder.is_locked && <AdminLockIcon />}
           {folder.is_private && !folder.is_locked && <LockIcon />}
           {canDelete && !folder.is_locked && <EllipsisButton onClick={() => setShowSettings(true)} title={isTemplateSpace ? 'Space settings' : 'Folder settings'} />}
-          {canAdd && !folder.is_locked && <AddButton onClick={() => setAdding(true)} title="Add list" />}
+          {canAddSubfolder ? (
+            <AddDropdown
+              items={[
+                ...(canAdd ? [{
+                  icon: DropdownListIcon,
+                  label: 'Add List',
+                  description: 'Create a list in this folder',
+                  onClick: startAddingList,
+                }] : []),
+                {
+                  icon: DropdownFolderIcon,
+                  label: 'New Subfolder',
+                  description: 'Create a folder inside this folder',
+                  onClick: () => {
+                    if (!open) toggleFolderExpanded(folder.id);
+                    setCreatingSubfolder(true);
+                  },
+                },
+              ]}
+            />
+          ) : canAdd && !folder.is_locked && <AddButton onClick={startAddingList} title="Add list" />}
         </div>
       </div>
 
       <TreeCollapse open={open} className="ml-2 border-l border-[var(--sh-hair)] pb-1 pl-[7px]">
+          {childFolders?.[folder.id]?.map((child) => (
+            <FolderItem
+              key={child.id}
+              folder={child}
+              spaceId={spaceId}
+              canAdd={canAdd}
+              canCreateSubfolders={canCreateSubfolders}
+              childFolders={childFolders}
+              canDelete={canDelete}
+              isManager={isManager}
+              myAccess={myAccess}
+            />
+          ))}
           {/* Template-based spaces seed status lists (Briefs / In Progress / Reviews /
               Completed) plus a general "Tasks" list — all surface as views inside the
               Design Space page, not as sidebar children. Hide those; show only lists
@@ -481,6 +529,15 @@ function FolderItem({ folder, spaceId, canAdd, canDelete, isManager, myAccess }:
             />
           )}
         </TreeCollapse>
+
+      {creatingSubfolder && (
+        <CreateFolderListModal
+          type="folder"
+          spaceId={spaceId}
+          folderId={folder.id}
+          onClose={() => setCreatingSubfolder(false)}
+        />
+      )}
 
       {showSettings && typeof document !== 'undefined' && createPortal((
         <>
@@ -697,12 +754,13 @@ function SpaceItem({ spaceId, initial }: { spaceId: string; initial?: Space }) {
           {(() => {
             // Build folder hierarchy
             const allFolders = space?.folders || [];
+            const folderIds = new Set(allFolders.map((folder) => folder.id));
 
             // Group child folders (spaces) by parent_folder_id
             const childFolders: Record<string, Folder[]> = {};
             const rootFolders: Folder[] = [];
             for (const f of allFolders) {
-              if (f.parent_folder_id) {
+              if (f.parent_folder_id && (folderIds.has(f.parent_folder_id) || f.client_space_template_id)) {
                 if (!childFolders[f.parent_folder_id]) childFolders[f.parent_folder_id] = [];
                 childFolders[f.parent_folder_id].push(f);
               } else {
@@ -731,7 +789,17 @@ function SpaceItem({ spaceId, initial }: { spaceId: string; initial?: Space }) {
                   />
                 ))}
                 {otherRootFolders.map(folder => (
-                  <FolderItem key={folder.id} folder={folder} spaceId={spaceId} canAdd={canAddItems && canCreateLists} canDelete={isManager} isManager={isManager} myAccess={myAccess} />
+                  <FolderItem
+                    key={folder.id}
+                    folder={folder}
+                    spaceId={spaceId}
+                    canAdd={canAddItems && canCreateLists}
+                    canCreateSubfolders={canAddItems && canCreateFolders && !space?.is_locked}
+                    childFolders={childFolders}
+                    canDelete={isManager}
+                    isManager={isManager}
+                    myAccess={myAccess}
+                  />
                 ))}
                 {standaloneSpaces.map(folder => (
                   <FolderItem key={folder.id} folder={folder} spaceId={spaceId} canAdd={canAddItems && canCreateLists} canDelete={isManager} isManager={isManager} myAccess={myAccess} />
@@ -791,6 +859,7 @@ function SpaceItem({ spaceId, initial }: { spaceId: string; initial?: Space }) {
 // so the client folders are the top-level items under Workspaces.
 function WorkspaceRoot({ workspaceId }: { workspaceId: string }) {
   const { data: fullSpace } = useSpace(workspaceId);
+  const canCreateFolders = useHasPermission('can_create_folders');
   const canCreateLists = useHasPermission('can_create_lists');
   const canCreateSpaces = useHasPermission('can_create_spaces');
   const reorderLists = useReorderLists();
@@ -812,10 +881,11 @@ function WorkspaceRoot({ workspaceId }: { workspaceId: string }) {
   const isManager = canAtLeast(myAccess, 'manager');
 
   const allFolders = space.folders || [];
+  const folderIds = new Set(allFolders.map((folder) => folder.id));
   const childFolders: Record<string, Folder[]> = {};
   const rootFolders: Folder[] = [];
   for (const f of allFolders) {
-    if (f.parent_folder_id) {
+    if (f.parent_folder_id && (folderIds.has(f.parent_folder_id) || f.client_space_template_id)) {
       if (!childFolders[f.parent_folder_id]) childFolders[f.parent_folder_id] = [];
       childFolders[f.parent_folder_id].push(f);
     } else {
@@ -848,6 +918,8 @@ function WorkspaceRoot({ workspaceId }: { workspaceId: string }) {
           folder={folder}
           spaceId={workspaceId}
           canAdd={canAddItems && canCreateLists}
+          canCreateSubfolders={canAddItems && canCreateFolders && !space.is_locked}
+          childFolders={childFolders}
           canDelete={isManager}
           isManager={isManager}
           myAccess={myAccess}
