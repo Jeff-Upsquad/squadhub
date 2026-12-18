@@ -7,20 +7,35 @@ import { useSpace } from '../../../hooks/useSpaces';
 import ClientFolderReport from './client-design/ClientFolderReport';
 import TaskOverview from './TaskOverview';
 
-type FolderWithLists = Folder & { lists?: List[] };
+type FolderWithLists = Folder & {
+  lists?: List[];
+  subfolders?: Folder[];
+  /** Every accessible folder below this one, at any depth, with its lists. */
+  descendants?: (Folder & { lists?: List[] })[];
+};
+
+type ListWithFolder = List & { folder?: { id: string; name: string } | null };
 
 export default function FolderPage({ folderId: propFolderId }: { folderId?: string } = {}) {
-  // When a folderId is passed (the tab strip renders each open tab from its own
-  // snapshot), it overrides the global store so sibling tabs can show different
-  // folders at once. Falls back to the store for normal single-view navigation.
+  // When a folderId is passed (the tab strip renders each open tab from its
+  // own snapshot), it overrides the global store so sibling tabs can show
+  // different folders at once. Falls back to the store for normal single-view navigation.
   const storeFolderId = usePMStore((s) => s.activeFolderId);
   const activeFolderId = propFolderId ?? storeFolderId;
   const setContextListId = usePMStore((s) => s.setContextListId);
   const [listFilter, setListFilter] = useState<string>('all');
+  const [folderFilter, setFolderFilter] = useState<string>('all');
 
   useEffect(() => {
     setListFilter('all');
+    setFolderFilter('all');
   }, [activeFolderId]);
+
+  // Picking a folder clears a list pick that may sit outside it.
+  const pickFolder = (id: string) => {
+    setFolderFilter(id);
+    setListFilter('all');
+  };
 
   // New tasks created from this page land in the selected list.
   useEffect(() => {
@@ -36,7 +51,47 @@ export default function FolderPage({ folderId: propFolderId }: { folderId?: stri
     enabled: !!activeFolderId,
   });
 
-  const lists: List[] = useMemo(() => folder?.lists ?? [], [folder]);
+  // Direct lists plus every list in nested subfolders, so the folder view
+  // rolls up its whole subtree.
+  const lists: ListWithFolder[] = useMemo(() => {
+    if (!folder) return [];
+    const out: ListWithFolder[] = [];
+    for (const l of folder.lists ?? []) {
+      out.push({ ...l, folder: { id: folder.id, name: folder.name } });
+    }
+    for (const d of folder.descendants ?? []) {
+      for (const l of d.lists ?? []) {
+        out.push({ ...l, folder: { id: d.id, name: d.name } });
+      }
+    }
+    return out;
+  }, [folder]);
+
+  // Folder chips: this folder (direct lists only) + each subfolder, named by
+  // its path relative to this folder so nested subfolders stay unambiguous.
+  const folderChips = useMemo(() => {
+    const descendants = folder?.descendants ?? [];
+    if (!folder || descendants.length === 0) return undefined;
+    const byId = new Map(descendants.map((d) => [d.id, d]));
+    const relativeName = (d: Folder) => {
+      const parts = [d.name];
+      let parentId = d.parent_folder_id ?? null;
+      while (parentId && parentId !== folder.id && byId.has(parentId)) {
+        const parent = byId.get(parentId)!;
+        parts.unshift(parent.name);
+        parentId = parent.parent_folder_id ?? null;
+      }
+      return parts.join(' / ');
+    };
+    return [
+      { id: folder.id, name: 'This folder', parentId: null, directOnly: true },
+      ...descendants.map((d) => ({
+        id: d.id,
+        name: relativeName(d),
+        parentId: d.parent_folder_id ?? null,
+      })),
+    ];
+  }, [folder]);
 
   const { data: parentSpace } = useSpace(folder?.space_id ?? null);
 
@@ -45,7 +100,7 @@ export default function FolderPage({ folderId: propFolderId }: { folderId?: stri
       queryKey: ['folder-tasks', activeFolderId, l.id],
       queryFn: async () => {
         const res = await api.get(`/pm/tasks?list_id=${l.id}&include_subtasks=true`);
-        return { listId: l.id, listName: l.name, tasks: (res.data.data || []) as Task[] };
+        return { listId: l.id, listName: l.name, folder: l.folder, tasks: (res.data.data || []) as Task[] };
       },
       enabled: !!activeFolderId,
     })),
@@ -61,6 +116,7 @@ export default function FolderPage({ folderId: propFolderId }: { folderId?: stri
         out.push({
           ...t,
           list: t.list ?? { id: q.data.listId, name: q.data.listName },
+          folder: (t as Task).folder ?? q.data.folder ?? null,
         });
       }
     }
@@ -102,11 +158,15 @@ export default function FolderPage({ folderId: propFolderId }: { folderId?: stri
         lists={lists.map((l) => ({
           id: l.id,
           name: l.name,
+          folderId: l.folder?.id ?? null,
           is_private: l.is_private,
           is_locked: l.is_locked,
         }))}
         listFilter={listFilter}
         onListFilter={setListFilter}
+        folders={folderChips}
+        folderFilter={folderFilter}
+        onFolderFilter={folderChips ? pickFolder : undefined}
         scopeKey={`folder:${activeFolderId}`}
         statusFallback={spaceStatuses}
         loading={isLoading}

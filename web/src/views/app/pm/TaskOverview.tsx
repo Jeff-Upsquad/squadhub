@@ -119,8 +119,8 @@ export default function TaskOverview({
   lists: { id: string; name: string; folderId?: string | null; is_private?: boolean; is_locked?: boolean }[];
   listFilter: string;
   onListFilter: (id: string) => void;
-  /** Space pages: folder chips narrow the list chips + tasks below. */
-  folders?: { id: string; name: string }[];
+  /** Space / folder pages: folder chips narrow the list chips + tasks below. */
+  folders?: { id: string; name: string; parentId?: string | null; directOnly?: boolean }[];
   /** `'all'`, a folder id, or NO_FOLDER_KEY for lists directly in the space. */
   folderFilter?: string;
   onFolderFilter?: (id: string) => void;
@@ -225,10 +225,43 @@ export default function TaskOverview({
     return { status: findStatus(lookup, raw), parked: null };
   };
 
-  const visibleLists = useMemo(
-    () => (folderFilter === 'all' ? lists : lists.filter((l) => (l.folderId ?? NO_FOLDER_KEY) === folderFilter)),
-    [lists, folderFilter],
-  );
+  // A folder chip selects that folder and every subfolder beneath it, so
+  // parent-folder chips include subfolder work. `directOnly` chips (the "this
+  // folder" chip on a folder page) match just lists sitting directly in it.
+  const folderSubtree = useMemo(() => {
+    const byId = new Map((folders ?? []).map((f) => [f.id, f]));
+    const childrenByParent = new Map<string, string[]>();
+    for (const f of folders ?? []) {
+      if (!f.parentId) continue;
+      const siblings = childrenByParent.get(f.parentId);
+      if (siblings) siblings.push(f.id);
+      else childrenByParent.set(f.parentId, [f.id]);
+    }
+    return (folderId: string): Set<string> => {
+      const root = byId.get(folderId);
+      const out = new Set<string>();
+      if (!root) return out;
+      if (root.directOnly) {
+        out.add(root.id);
+        return out;
+      }
+      const stack = [folderId];
+      while (stack.length) {
+        const cur = stack.pop()!;
+        if (out.has(cur)) continue;
+        out.add(cur);
+        for (const child of childrenByParent.get(cur) ?? []) stack.push(child);
+      }
+      return out;
+    };
+  }, [folders]);
+
+  const visibleLists = useMemo(() => {
+    if (folderFilter === 'all') return lists;
+    if (folderFilter === NO_FOLDER_KEY) return lists.filter((l) => !l.folderId);
+    const ids = folderSubtree(folderFilter);
+    return lists.filter((l) => !!l.folderId && ids.has(l.folderId));
+  }, [lists, folderFilter, folderSubtree]);
   const scopedSnoozed = [...new Map(snoozed
     .filter((t) => (folderFilter === 'all' || visibleLists.some((list) => list.id === t.list_id))
       && (listFilter === 'all' || t.list_id === listFilter))
@@ -605,8 +638,9 @@ export default function TaskOverview({
               {[
                 { id: 'all', name: 'All folders', count: topOpen.length },
                 ...folders.map((f) => {
-                  const ids = new Set(lists.filter((l) => l.folderId === f.id).map((l) => l.id));
-                  return { id: f.id, name: f.name, count: topOpen.filter((t) => !!t.list?.id && ids.has(t.list.id)).length };
+                  const ids = folderSubtree(f.id);
+                  const listIds = new Set(lists.filter((l) => !!l.folderId && ids.has(l.folderId)).map((l) => l.id));
+                  return { id: f.id, name: f.name, count: topOpen.filter((t) => !!t.list?.id && listIds.has(t.list.id)).length };
                 }),
                 ...(hasDirectLists ? [{
                   id: NO_FOLDER_KEY,

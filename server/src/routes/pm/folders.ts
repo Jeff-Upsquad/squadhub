@@ -268,17 +268,67 @@ router.get('/folders/:id', async (req: Request, res: Response) => {
     // from a parent folder, so we return only the sub-folders the caller can
     // actually reach (via their own membership / space access). This lets the
     // mobile Home render a shared client folder as a section listing its spaces.
-    const { data: childRows } = await supabaseAdmin
-      .from('folders')
-      .select('id, name, position, status, space_id, client_id, client_space_template:client_space_template_id(id, slug, name, icon)')
-      .eq('parent_folder_id', id)
-      .is('deleted_at', null)
-      .eq('status', 'active')
-      .order('position');
+    //
+    // Walk the full parent_folder_id chain (breadth-first, cycle-safe) so the
+    // desktop folder view can show and roll up arbitrarily nested subfolders.
+    // Traversal continues through folders the caller cannot open because access
+    // doesn't cascade — a deeper folder may still be granted directly.
+    const childrenByParent = new Map<string, any[]>();
+    const seen = new Set<string>([id]);
+    let frontier = [id];
+    while (frontier.length) {
+      const { data: childRows } = await supabaseAdmin
+        .from('folders')
+        .select('id, name, parent_folder_id, folder_type, position, status, space_id, client_id, client_space_template_id, client_space_template:client_space_template_id(id, slug, name, icon)')
+        .in('parent_folder_id', frontier)
+        .is('deleted_at', null)
+        .eq('status', 'active')
+        .order('position');
+      const next: string[] = [];
+      for (const c of childRows || []) {
+        if (seen.has(c.id)) continue;
+        seen.add(c.id);
+        const siblings = childrenByParent.get(c.parent_folder_id) || [];
+        siblings.push(c);
+        childrenByParent.set(c.parent_folder_id, siblings);
+        next.push(c.id);
+      }
+      frontier = next;
+    }
+
+    const directChildren = childrenByParent.get(id) || [];
     const subfolders: any[] = [];
-    for (const c of childRows || []) {
+    for (const c of directChildren) {
       const lvl = await checkResourceAccess(req.userId!, 'folder', c.id);
       if (lvl) subfolders.push({ ...c, my_access_level: lvl });
+    }
+
+    // Every reachable folder below this one, at any depth, with its lists.
+    const descendants: any[] = [];
+    const queue = [...directChildren];
+    while (queue.length) {
+      const c = queue.shift()!;
+      const lvl = await checkResourceAccess(req.userId!, 'folder', c.id);
+      if (lvl) descendants.push({ ...c, my_access_level: lvl, lists: [] as any[] });
+      queue.push(...(childrenByParent.get(c.id) || []));
+    }
+    const descendantFolderIds = descendants.map((d) => d.id);
+    if (descendantFolderIds.length > 0) {
+      const { data: descendantLists } = await supabaseAdmin
+        .from('lists')
+        .select('*')
+        .in('folder_id', descendantFolderIds)
+        .is('deleted_at', null)
+        .order('position');
+      const listsByFolder = new Map<string, any[]>();
+      for (const l of descendantLists || []) {
+        const arr = listsByFolder.get(l.folder_id) || [];
+        arr.push(l);
+        listsByFolder.set(l.folder_id, arr);
+      }
+      for (const d of descendants) {
+        d.lists = (listsByFolder.get(d.id) || []).sort((a: any, b: any) => (a.position || 0) - (b.position || 0));
+      }
     }
 
     res.json({
@@ -287,6 +337,7 @@ router.get('/folders/:id', async (req: Request, res: Response) => {
         ...folder,
         lists: lists.sort((a: any, b: any) => (a.position || 0) - (b.position || 0)),
         subfolders,
+        descendants,
         profile: folder.custom_profiles,
         custom_profiles: undefined,
         my_access_level: userLevel,

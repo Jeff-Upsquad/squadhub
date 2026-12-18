@@ -115,7 +115,7 @@ export default function SpacePage({ spacePageId: propSpacePageId }: { spacePageI
         }))}
         listFilter={listFilter}
         onListFilter={setListFilter}
-        folders={(space?.folders ?? []).map((f) => ({ id: f.id, name: f.name }))}
+        folders={(space?.folders ?? []).map((f) => ({ id: f.id, name: f.name, parentId: f.parent_folder_id ?? null }))}
         folderFilter={folderFilter}
         onFolderFilter={pickFolder}
         scopeKey={`space:${activeSpacePageId}`}
