@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useSpaces, useSpace, useMoveList, useMoveFolder } from '../../../hooks/useSpaces';
 import { useWorkspaceStore } from '../../../stores/workspaceStore';
+import type { Folder } from '@squadhub/shared';
 
 type Props =
   | {
@@ -17,10 +18,27 @@ type Props =
       id: string;
       name: string;
       currentSpaceId: string;
-      currentFolderId?: null;
       onClose: () => void;
       onMoved?: () => void;
     };
+
+// Folder options labelled with their ancestor path ("Parent / Child") so
+// nested destinations are unambiguous in the flat <select>.
+function folderOptions(folders: Folder[], excludeIds: Set<string>) {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const label = (f: Folder): string => {
+    const parts: string[] = [f.name];
+    let p = f.parent_folder_id ? byId.get(f.parent_folder_id) : undefined;
+    for (let guard = 0; p && guard < 20; guard++) {
+      parts.unshift(p.name);
+      p = p.parent_folder_id ? byId.get(p.parent_folder_id) : undefined;
+    }
+    return parts.join(' / ');
+  };
+  return folders
+    .filter((f) => f.status !== 'inactive' && !excludeIds.has(f.id))
+    .map((f) => ({ id: f.id, label: label(f) }));
+}
 
 export default function MoveModal(props: Props) {
   const { type, id, name, currentSpaceId, onClose, onMoved } = props;
@@ -29,42 +47,92 @@ export default function MoveModal(props: Props) {
 
   const { data: spaces, isLoading: spacesLoading } = useSpaces(workspaceId);
   const [destSpaceId, setDestSpaceId] = useState<string>(currentSpaceId);
-  const [destFolderId, setDestFolderId] = useState<string | null>(currentFolderId);
+  // undefined = user hasn't picked a destination folder; fall back to the
+  // folder's current placement when the destination is its own space.
+  const [pickedFolderId, setPickedFolderId] = useState<string | null | undefined>(undefined);
 
   // Show all spaces returned by the API — the endpoint already filters to
   // spaces the user can see, and the server re-checks member+ access on submit.
   const eligibleSpaces = useMemo(() => spaces || [], [spaces]);
 
-  // Load destination space's folders when needed (lists only)
-  const { data: destSpace } = useSpace(type === 'list' ? destSpaceId : null);
+  // Load destination space's folders (both modes: lists pick a folder, folders
+  // pick a parent folder).
+  const { data: destSpace, isLoading: destSpaceLoading } = useSpace(destSpaceId);
+  // The space being moved from — gives us a folder's current parent + type.
+  const { data: currentSpace, isLoading: currentSpaceLoading } = useSpace(
+    type === 'folder' ? currentSpaceId : null,
+  );
+
+  const movingFolder =
+    type === 'folder' ? (currentSpace?.folders || []).find((f) => f.id === id) : undefined;
+  const currentParentFolderId =
+    type === 'folder' && destSpaceId === currentSpaceId ? movingFolder?.parent_folder_id ?? null : null;
+  // A client folder renders as the top-level client section; nesting one in a
+  // regular folder would hide it, so the server rejects it and we hide the
+  // picker here too.
+  const canPickParent = type === 'folder' ? movingFolder?.folder_type !== 'client' : true;
+
+  const defaultDestFolderId =
+    destSpaceId === currentSpaceId
+      ? type === 'list'
+        ? currentFolderId
+        : currentParentFolderId
+      : null;
+  const destFolderId = pickedFolderId === undefined ? defaultDestFolderId : pickedFolderId;
+
   const destFolders = useMemo(
     () => (destSpace?.folders || []).filter((f) => f.status !== 'inactive'),
     [destSpace],
+  );
+
+  // A folder can't be nested into itself or into one of its own subfolders.
+  const excludeFolderIds = useMemo(() => {
+    const excluded = new Set<string>();
+    if (type !== 'folder' || !currentSpace) return excluded;
+    excluded.add(id);
+    const folders = currentSpace.folders || [];
+    let changed = true;
+    for (let pass = 0; changed && pass < 50; pass++) {
+      changed = false;
+      for (const f of folders) {
+        if (f.parent_folder_id && excluded.has(f.parent_folder_id) && !excluded.has(f.id)) {
+          excluded.add(f.id);
+          changed = true;
+        }
+      }
+    }
+    return excluded;
+  }, [type, currentSpace, id]);
+
+  const parentChoices = useMemo(
+    () => folderOptions(destFolders, type === 'folder' ? excludeFolderIds : new Set<string>()),
+    [destFolders, type, excludeFolderIds],
   );
 
   const moveList = useMoveList(currentSpaceId);
   const moveFolder = useMoveFolder(currentSpaceId);
   const isPending = moveList.isPending || moveFolder.isPending;
 
-  // When the space changes in list mode, drop the folder selection if it no
-  // longer belongs to the new space.
+  const placementLoading =
+    type === 'folder' && (destSpaceLoading || currentSpaceLoading || !destSpace || !currentSpace);
+
   const handleSpaceChange = (newSpaceId: string) => {
     setDestSpaceId(newSpaceId);
-    if (newSpaceId !== currentSpaceId) {
-      setDestFolderId(null);
-    } else {
-      setDestFolderId(currentFolderId);
-    }
+    setPickedFolderId(undefined);
   };
 
   const isUnchanged = (() => {
-    if (type === 'folder') return destSpaceId === currentSpaceId;
+    if (type === 'folder') {
+      if (destSpaceId !== currentSpaceId) return false;
+      if (!canPickParent) return true;
+      return (destFolderId ?? null) === (currentParentFolderId ?? null);
+    }
     return destSpaceId === currentSpaceId && (destFolderId ?? null) === (currentFolderId ?? null);
   })();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isUnchanged || isPending) return;
+    if (isUnchanged || isPending || placementLoading) return;
     if (type === 'list') {
       moveList.mutate(
         { listId: id, space_id: destSpaceId, folder_id: destFolderId },
@@ -77,7 +145,13 @@ export default function MoveModal(props: Props) {
       );
     } else {
       moveFolder.mutate(
-        { folderId: id, space_id: destSpaceId },
+        {
+          folderId: id,
+          space_id: destSpaceId,
+          // Only send a parent when nesting is allowed; the server detaches a
+          // folder from its old parent automatically on a cross-space move.
+          ...(canPickParent ? { parent_folder_id: destFolderId ?? null } : {}),
+        },
         {
           onSuccess: () => {
             onMoved?.();
@@ -108,7 +182,7 @@ export default function MoveModal(props: Props) {
         </h2>
         <p className="mb-5 text-xs text-[#64748B]">
           Moving <span className="font-medium text-[#0F172B]">{name}</span>
-          {type === 'folder' && ' — all lists inside move with it.'}
+          {type === 'folder' && ' — all lists and subfolders inside move with it.'}
         </p>
 
         {/* Destination space */}
@@ -134,25 +208,33 @@ export default function MoveModal(props: Props) {
           </select>
         )}
 
-        {/* Destination folder (lists only) */}
-        {type === 'list' && (
+        {/* Destination folder (lists always; folders when nesting is allowed) */}
+        {(type === 'list' || canPickParent) && (
           <>
             <label className="mb-1 block text-sm font-medium text-[#666666] font-[family-name:var(--font-mono)] uppercase tracking-[0.12em]">
               Destination folder
             </label>
-            <select
-              value={destFolderId ?? ''}
-              onChange={(e) => setDestFolderId(e.target.value || null)}
-              className="mb-4 w-full rounded-lg border border-[#CAD5E2] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172B] outline-none focus:border-[#2962FF] focus:ring-1 focus:ring-[#2962FF]"
-            >
-              <option value="">No folder — top level in space</option>
-              {destFolders.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                  {f.id === currentFolderId ? ' (current)' : ''}
-                </option>
-              ))}
-            </select>
+            {placementLoading ? (
+              <div className="mb-4 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#90A1B9]">
+                Loading folders...
+              </div>
+            ) : (
+              <select
+                value={destFolderId ?? ''}
+                onChange={(e) => setPickedFolderId(e.target.value || null)}
+                className="mb-4 w-full rounded-lg border border-[#CAD5E2] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172B] outline-none focus:border-[#2962FF] focus:ring-1 focus:ring-[#2962FF]"
+              >
+                <option value="">No folder — top level in space</option>
+                {parentChoices.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                    {f.id === (type === 'folder' ? currentParentFolderId : currentFolderId)
+                      ? ' (current)'
+                      : ''}
+                  </option>
+                ))}
+              </select>
+            )}
           </>
         )}
 
@@ -170,7 +252,7 @@ export default function MoveModal(props: Props) {
           </button>
           <button
             type="submit"
-            disabled={isUnchanged || isPending}
+            disabled={isUnchanged || isPending || placementLoading}
             className="rounded-lg bg-[#0F172B] px-4 py-2 text-sm font-medium text-white hover:bg-[#1D293D] disabled:opacity-50"
           >
             {isPending ? 'Moving...' : 'Move'}

@@ -129,6 +129,7 @@ export function useMoveList(currentSpaceId: string) {
       if (vars.space_id !== currentSpaceId) {
         qc.invalidateQueries({ queryKey: ['space', vars.space_id] });
       }
+      qc.invalidateQueries({ queryKey: ['folder'] });
       qc.invalidateQueries({ queryKey: ['spaces', workspaceId] });
     },
   });
@@ -138,8 +139,11 @@ export function useMoveFolder(currentSpaceId: string) {
   const qc = useQueryClient();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace?.id);
   return useMutation({
-    mutationFn: async (vars: { folderId: string; space_id: string }) => {
-      const res = await api.put(`/pm/folders/${vars.folderId}`, { space_id: vars.space_id });
+    mutationFn: async (vars: { folderId: string; space_id: string; parent_folder_id?: string | null }) => {
+      const res = await api.put(`/pm/folders/${vars.folderId}`, {
+        space_id: vars.space_id,
+        ...(vars.parent_folder_id !== undefined ? { parent_folder_id: vars.parent_folder_id } : {}),
+      });
       return res.data.data;
     },
     onSuccess: (_data, vars) => {
@@ -147,6 +151,7 @@ export function useMoveFolder(currentSpaceId: string) {
       if (vars.space_id !== currentSpaceId) {
         qc.invalidateQueries({ queryKey: ['space', vars.space_id] });
       }
+      qc.invalidateQueries({ queryKey: ['folder'] });
       qc.invalidateQueries({ queryKey: ['spaces', workspaceId] });
     },
   });
