@@ -610,6 +610,11 @@ router.put('/folders/:id', async (req: Request, res: Response) => {
     const updates: Record<string, unknown> = {};
     if (req.body.name !== undefined) updates.name = req.body.name;
     if (req.body.space_id !== undefined) updates.space_id = req.body.space_id;
+    // Nested-folder move: `parent_folder_id` may be a folder id (nest under it)
+    // or null (move to the top level of the destination space).
+    const parentProvided = req.body.parent_folder_id !== undefined;
+    const requestedParentId: string | null =
+      parentProvided && req.body.parent_folder_id ? String(req.body.parent_folder_id) : null;
     if (typeof req.body.group_tasks === 'boolean') updates.group_tasks = req.body.group_tasks;
     if (Array.isArray(req.body.auto_assignee_ids)) updates.auto_assignee_ids = req.body.auto_assignee_ids;
     if (req.body.default_task_type_id !== undefined) updates.default_task_type_id = req.body.default_task_type_id || null;
@@ -626,22 +631,31 @@ router.put('/folders/:id', async (req: Request, res: Response) => {
       updates.project_id = projectId;
     }
 
-    // If moving to a new space, validate destination access + lock, then
-    // cascade the space_id change to this folder's child lists so the
-    // invariant "list.space_id == folder.space_id" holds.
-    let newSpaceId: string | null = null;
-    let oldSpaceId: string | null = null;
-    if (updates.space_id) {
-      const { data: currentFolder } = await supabaseAdmin
+    // Read the current row once when the request can change its place in the
+    // tree (space move and/or re-parent).
+    type FolderPlacement = { space_id: string; parent_folder_id: string | null; folder_type: string | null };
+    let currentFolder: FolderPlacement | null = null;
+    if (updates.space_id !== undefined || parentProvided) {
+      const { data: cf, error: cfErr } = await supabaseAdmin
         .from('folders')
-        .select('space_id')
+        .select('space_id, parent_folder_id, folder_type')
         .eq('id', id)
-        .single();
-      if (!currentFolder) {
+        .is('deleted_at', null)
+        .maybeSingle();
+      if (cfErr) throw cfErr;
+      if (!cf) {
         res.status(404).json({ success: false, error: 'Folder not found' });
         return;
       }
-      oldSpaceId = currentFolder.space_id;
+      currentFolder = cf as FolderPlacement;
+    }
+
+    // If moving to a new space, validate destination access + lock, then
+    // cascade the space_id change to this folder's subtree so the invariant
+    // "list.space_id == folder.space_id" holds.
+    let newSpaceId: string | null = null;
+    const oldSpaceId: string | null = currentFolder?.space_id ?? null;
+    if (updates.space_id) {
       if (updates.space_id !== oldSpaceId) {
         newSpaceId = updates.space_id as string;
         const { data: destSpace } = await supabaseAdmin
@@ -665,6 +679,92 @@ router.put('/folders/:id', async (req: Request, res: Response) => {
       }
     }
 
+    const targetSpaceId: string | null = (updates.space_id as string | undefined) ?? oldSpaceId;
+
+    // Re-parenting. The old parent lives in the old space, so a plain space
+    // move detaches the folder (it lands at the top level of the destination)
+    // unless the caller names a new parent.
+    if (parentProvided) {
+      updates.parent_folder_id = requestedParentId;
+    } else if (newSpaceId && currentFolder?.parent_folder_id) {
+      updates.parent_folder_id = null;
+    }
+
+    if (requestedParentId) {
+      if (requestedParentId === id) {
+        res.status(400).json({ success: false, error: 'A folder cannot be moved into itself' });
+        return;
+      }
+      // Client folders render as the top-level client section; nesting one
+      // inside a regular folder would hide that section from the sidebar.
+      if (currentFolder?.folder_type === 'client') {
+        res.status(400).json({ success: false, error: 'Client folders cannot be moved into another folder' });
+        return;
+      }
+
+      const { data: parent, error: parentError } = await supabaseAdmin
+        .from('folders')
+        .select('id, space_id, parent_folder_id, is_locked')
+        .eq('id', requestedParentId)
+        .is('deleted_at', null)
+        .maybeSingle();
+      if (parentError) throw parentError;
+      if (!parent) {
+        res.status(404).json({ success: false, error: 'Destination folder not found' });
+        return;
+      }
+      if (parent.space_id !== targetSpaceId) {
+        res.status(400).json({ success: false, error: 'Destination folder must be in the same space' });
+        return;
+      }
+
+      // Cycle guard: walking up from the destination must never reach this
+      // folder, otherwise the subtree would detach from the tree.
+      let cursor: string | null = parent.parent_folder_id;
+      for (let hops = 0; cursor && hops < 100; hops++) {
+        if (cursor === id) {
+          res.status(400).json({ success: false, error: 'A folder cannot be moved into its own subfolder' });
+          return;
+        }
+        const { data: ancestor } = await supabaseAdmin
+          .from('folders')
+          .select('parent_folder_id')
+          .eq('id', cursor)
+          .maybeSingle();
+        cursor = (ancestor as { parent_folder_id?: string | null } | null)?.parent_folder_id ?? null;
+      }
+
+      const parentAccess = await checkResourceAccess(req.userId!, 'folder', parent.id);
+      if (!parentAccess || !meetsAccessLevel(parentAccess, 'member')) {
+        res.status(403).json({ success: false, error: 'Member access on the destination folder is required' });
+        return;
+      }
+      if (!adminUser && parent.is_locked) {
+        res.status(403).json({ success: false, error: 'The destination folder is locked' });
+        return;
+      }
+    }
+
+    // Snapshot the subtree before the update so nested folders and their lists
+    // follow a cross-space move (and can be rolled back together on failure).
+    let subtreeIds: string[] = [];
+    if (newSpaceId) {
+      subtreeIds = [id];
+      let frontier = [id];
+      for (let depth = 0; depth < 50 && frontier.length > 0; depth++) {
+        const { data: children } = await supabaseAdmin
+          .from('folders')
+          .select('id')
+          .in('parent_folder_id', frontier)
+          .is('deleted_at', null);
+        const next = (children || [])
+          .map((c: { id: string }) => c.id)
+          .filter((cid) => !subtreeIds.includes(cid));
+        subtreeIds.push(...next);
+        frontier = next;
+      }
+    }
+
     const { data, error } = await supabaseAdmin
       .from('folders')
       .update(updates)
@@ -677,18 +777,32 @@ router.put('/folders/:id', async (req: Request, res: Response) => {
       return;
     }
 
-    // Cascade: move child lists with the folder so their space_id matches.
+    // Cascade: move the rest of the subtree (nested folders + all their lists)
+    // with the folder so their space_id matches.
     if (newSpaceId && oldSpaceId && newSpaceId !== oldSpaceId) {
-      const { error: cascadeErr } = await supabaseAdmin
-        .from('lists')
-        .update({ space_id: newSpaceId })
-        .eq('folder_id', id)
-        .is('deleted_at', null);
-      if (cascadeErr) {
+      let cascadeError: unknown = null;
+      if (subtreeIds.length > 1) {
+        const { error: folderCascadeErr } = await supabaseAdmin
+          .from('folders')
+          .update({ space_id: newSpaceId })
+          .in('id', subtreeIds.slice(1))
+          .is('deleted_at', null);
+        cascadeError = folderCascadeErr;
+      }
+      if (!cascadeError) {
+        const { error: listCascadeErr } = await supabaseAdmin
+          .from('lists')
+          .update({ space_id: newSpaceId })
+          .in('folder_id', subtreeIds)
+          .is('deleted_at', null);
+        cascadeError = listCascadeErr;
+      }
+      if (cascadeError) {
         // Roll back the folder move to keep the invariant.
-        await supabaseAdmin.from('folders').update({ space_id: oldSpaceId }).eq('id', id);
-        console.error('[pm/folders] cascade list move failed, rolled back:', cascadeErr);
-        res.status(500).json({ success: false, error: 'Failed to move child lists; folder move rolled back' });
+        await supabaseAdmin.from('folders').update({ space_id: oldSpaceId }).in('id', subtreeIds);
+        await supabaseAdmin.from('lists').update({ space_id: oldSpaceId }).in('folder_id', subtreeIds);
+        console.error('[pm/folders] cascade move failed, rolled back:', cascadeError);
+        res.status(500).json({ success: false, error: 'Failed to move the folder contents; folder move rolled back' });
         return;
       }
     }
