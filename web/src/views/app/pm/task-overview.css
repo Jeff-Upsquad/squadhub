@@ -126,6 +126,11 @@
 }
 .tov-ctl:hover { background: var(--tov-soft); }
 .tov-ctl[data-on] { background: var(--tov-ink); color: var(--tov-card); border-color: var(--tov-ink); }
+.tov-qf-split { display: flex; }
+.tov-qf-split > .tov-ctl:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.tov-qf-split > .tov-ctl:last-child {
+  border-start-start-radius: 0; border-end-start-radius: 0; border-inline-start: 0; padding: 0 8px;
+}
 .tov-ctl-muted { color: var(--tov-ink-3); font-weight: 500; }
 .tov-ctl-badge {
   min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: var(--tov-card);

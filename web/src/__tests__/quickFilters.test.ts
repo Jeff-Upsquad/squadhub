@@ -183,6 +183,18 @@ describe('matchesQuickFilters', () => {
 });
 
 describe('quick filter state helpers', () => {
+  it('preserves a disabled selection so it can be applied again', () => {
+    const row = task({ id: 'row', task_type_id: 'engineering' });
+    const context = { statuses: [] };
+    const saved = cleanQuickFilter({ taskTypeIds: ['design'], disabled: true });
+
+    expect(saved).toEqual({ taskTypeIds: ['design'], disabled: true });
+    expect(countQuickFilters(saved)).toBe(1);
+    expect(matchesQuickFilters(row, saved, context)).toBe(true);
+    expect(matchesQuickFilters(row, { ...saved, disabled: false }, context)).toBe(false);
+    expect(clearQuickFilterField(saved, 'taskTypeIds')).toEqual({});
+  });
+
   it('cleans empty values and de-duplicates', () => {
     expect(cleanQuickFilter({
       priorities: ['high', 'high', ''] as TaskPriority[],
