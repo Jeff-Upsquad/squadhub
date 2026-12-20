@@ -20,11 +20,12 @@ import {
   NIGHT_START_HOUR,
   focusBucketForMinute,
   effectiveFocusBucket,
+  type CollapsibleFocusSection,
   type FocusBucket,
 } from '../lib/focusBuckets';
 
 export { EVENING_START_HOUR, NIGHT_START_HOUR, focusBucketForMinute, effectiveFocusBucket };
-export type { FocusBucket };
+export type { CollapsibleFocusSection, FocusBucket };
 export type HomeView = 'hub' | 'chat' | 'tasks' | 'inbox' | 'my-tasks' | 'goals' | 'mentions' | 'later' | 'checkin' | 'checkin-partners' | 'time-management' | 'sales-leads' | 'leads' | 'cashbook' | 'opportunities' | 'subscription-cards' | 'job-cards' | 'day-planner';
 
 export interface TimerState {
@@ -192,12 +193,13 @@ interface PMState {
   // Per-container expand state for Home's "Grouped tasks under {name}" rows
   // (keyed by container id). Default (absent) = collapsed.
   groupedExpanded: Record<string, boolean>;
-  // Collapse state for Home's Evening / Night Focus-list buckets (keyed by
-  // bucket). Default (absent) = expanded. Each bucket auto-expands once when its
-  // time of day arrives; focusBucketAutoOpenedDate records the local date that
-  // last happened, so the auto-open fires once per day and doesn't override a
-  // user who deliberately re-collapses the section afterward.
-  focusBucketCollapsed: Partial<Record<FocusBucket, boolean>>;
+  // Collapse state for Home's Evening / Night Focus-list buckets and the
+  // Snoozed section (keyed by section). Evening/Night default (absent) =
+  // expanded; each auto-expands once when its time of day arrives, and
+  // focusBucketAutoOpenedDate records the local date that last happened, so the
+  // auto-open fires once per day and doesn't override a user who deliberately
+  // re-collapses the section afterward. The Snoozed section defaults collapsed.
+  focusBucketCollapsed: Partial<Record<CollapsibleFocusSection, boolean>>;
   focusBucketAutoOpenedDate: Partial<Record<FocusBucket, string>>;
   sidebarSectionsExpanded: Record<string, boolean>;
   expandedSpaces: Record<string, boolean>;
@@ -319,7 +321,7 @@ interface PMState {
   setTodayListGroupBy: (value: GroupBy) => void;
   setTodayListView: (value: TodayListView) => void;
   toggleGroupedExpanded: (containerId: string) => void;
-  setFocusBucketCollapsed: (bucket: FocusBucket, collapsed: boolean) => void;
+  setFocusBucketCollapsed: (bucket: CollapsibleFocusSection, collapsed: boolean) => void;
   autoOpenFocusBucket: (bucket: FocusBucket, dateKey: string) => void;
   toggleSidebarSection: (sectionKey: string) => void;
   setSidebarSectionExpanded: (sectionKey: string, expanded: boolean) => void;
@@ -1045,7 +1047,7 @@ export const usePMStore = create<PMState>()(
           patch.groupedExpanded = prefs.groupedExpanded as Record<string, boolean>;
         }
         if (prefs.focusBucketCollapsed && typeof prefs.focusBucketCollapsed === 'object') {
-          patch.focusBucketCollapsed = prefs.focusBucketCollapsed as Partial<Record<FocusBucket, boolean>>;
+          patch.focusBucketCollapsed = prefs.focusBucketCollapsed as Partial<Record<CollapsibleFocusSection, boolean>>;
         }
         if (prefs.sidebarSectionsExpanded && typeof prefs.sidebarSectionsExpanded === 'object') {
           patch.sidebarSectionsExpanded = {

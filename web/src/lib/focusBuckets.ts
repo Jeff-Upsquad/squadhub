@@ -7,6 +7,22 @@
 // same section.
 export type FocusBucket = 'evening' | 'night' | 'focus';
 
+// Sections on My Home that share the collapsible bucket-card header. Evening
+// and Night are triage buckets; Snoozed is a separate list rendered in the
+// same card style at the bottom of the page.
+export type CollapsibleFocusSection = FocusBucket | 'snoozed';
+
+// Collapsed state for those sections. Evening/Night default to expanded (they
+// auto-open at their time of day); Snoozed defaults to collapsed and only
+// opens when the user clicks its header.
+export function isCollapsibleFocusSectionCollapsed(
+  collapsed: Partial<Record<CollapsibleFocusSection, boolean>>,
+  section: CollapsibleFocusSection,
+): boolean {
+  if (section === 'snoozed') return collapsed.snoozed !== false;
+  return !!collapsed[section];
+}
+
 // Local-clock thresholds (hour-of-day, 24h) for the two buckets.
 export const EVENING_START_HOUR = 15; // 3 PM
 export const NIGHT_START_HOUR = 19;   // 7 PM
