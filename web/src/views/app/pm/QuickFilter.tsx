@@ -120,7 +120,9 @@ export function QuickFilterControl({
 }) {
   const popId = useId();
   const [labelQuery, setLabelQuery] = useState('');
-  const activeCount = countQuickFilters(filters);
+  const savedCount = countQuickFilters(filters);
+  const configured = savedCount > 0;
+  const enabled = configured && !filters.disabled;
   const priorityOptions = useMemo(() => buildPriorityOptions(priorityCounts), [priorityCounts]);
 
   useEffect(() => {
@@ -140,22 +142,44 @@ export function QuickFilterControl({
 
   return (
     <div className="tov-menu-root" data-tov-menu>
-      <button
-        type="button"
-        className="tov-ctl"
-        data-on={activeCount > 0 || undefined}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        aria-controls={open ? popId : undefined}
-        title="Quick filter by priority, stage, task type, or labels"
-        onClick={onToggle}
-      >
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12l1-8.5Z" />
-        </svg>
-        Quick filter
-        {activeCount > 0 && <span className="tov-ctl-badge">{activeCount}</span>}
-      </button>
+      <div className={configured ? "tov-qf-split" : undefined}>
+        <button
+          type="button"
+          className="tov-ctl"
+          data-on={enabled || undefined}
+          aria-pressed={configured ? enabled : undefined}
+          aria-expanded={configured ? undefined : open}
+          aria-haspopup={configured ? undefined : 'dialog'}
+          aria-controls={!configured && open ? popId : undefined}
+          title={configured ? (enabled ? 'Turn off Quick Filter' : 'Turn on Quick Filter') : 'Set up Quick Filter'}
+          onClick={configured ? () => {
+            onChange({ ...filters, disabled: enabled });
+            onClose();
+          } : onToggle}
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12l1-8.5Z" />
+          </svg>
+          Quick filter
+          {configured && <span className="tov-ctl-badge">{savedCount}</span>}
+        </button>
+        {configured && (
+          <button
+            type="button"
+            className="tov-ctl"
+            aria-label="Edit Quick Filter"
+            title="Edit Quick Filter"
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            aria-controls={open ? popId : undefined}
+            onClick={onToggle}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+        )}
+      </div>
 
       {open && (
         <div
@@ -169,7 +193,7 @@ export function QuickFilterControl({
               <div className="tov-qf-title">Quick filter</div>
               <div className="tov-qf-sub">Match every field you pick · any value inside a field</div>
             </div>
-            {activeCount > 0 && (
+            {configured && (
               <button type="button" className="tov-qf-clear" onClick={() => onChange({})}>
                 Clear all
               </button>

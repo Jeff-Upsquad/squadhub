@@ -19,6 +19,7 @@ import { findStatus, isPlaceholderStatus, originalStatusOf, stageKeyOf } from '.
 export type QuickFilterField = 'priorities' | 'stageKeys' | 'taskTypeIds' | 'tagIds';
 
 export interface QuickFilterState {
+  disabled?: boolean;
   priorities?: TaskPriority[];
   /** Stage (picker section) keys from the status directory, e.g. `in_motion`. */
   stageKeys?: string[];
@@ -66,6 +67,7 @@ export function cleanQuickFilter(input: QuickFilterState | null | undefined): Qu
   if (taskTypeIds) out.taskTypeIds = taskTypeIds;
   const tagIds = cleanStringList(input.tagIds);
   if (tagIds) out.tagIds = tagIds;
+  if (input.disabled === true && countQuickFilters(out) > 0) out.disabled = true;
   return out;
 }
 
@@ -152,7 +154,7 @@ export function matchesQuickFilters(
   filters: QuickFilterState | null | undefined,
   context: QuickFilterMatchContext,
 ): boolean {
-  if (!filters) return true;
+  if (!filters || filters.disabled) return true;
 
   if (filters.priorities?.length && !quickFilterPriorityMatches(task.priority, filters.priorities)) {
     return false;
