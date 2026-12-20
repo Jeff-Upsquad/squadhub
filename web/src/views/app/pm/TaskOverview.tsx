@@ -123,7 +123,7 @@ export default function TaskOverview({
   headerExtra,
 }: {
   title: string;
-  /** Every task in scope (subtasks included; only top-level rows render). */
+  /** Every task in scope, including subtasks for Quick Filter. */
   tasks: Task[];
   lists: { id: string; name: string; folderId?: string | null; is_private?: boolean; is_locked?: boolean }[];
   listFilter: string;
@@ -284,14 +284,16 @@ export default function TaskOverview({
   const topOpen = useMemo(() => top.filter((t) => !isTaskCompleted(t)), [top]);
   // Tasks in the selected folder (or every task when no folder is picked).
   const scoped = useMemo(() => {
-    if (folderFilter === 'all') return top;
+    if (folderFilter === 'all') return tasks;
     const ids = new Set(visibleLists.map((l) => l.id));
-    return top.filter((t) => !!t.list?.id && ids.has(t.list.id));
-  }, [top, folderFilter, visibleLists]);
+    return tasks.filter((t) => !!t.list?.id && ids.has(t.list.id));
+  }, [tasks, folderFilter, visibleLists]);
   const pool = useMemo(
     () => scoped.filter((t) => listFilter === 'all' || t.list?.id === listFilter),
     [scoped, listFilter],
   );
+  const topLevelPool = useMemo(() => pool.filter((t) => !t.parent_task_id), [pool]);
+  const resultPool = quickFilterCount > 0 ? pool : topLevelPool;
   const poolOpenForQuickFilter = useMemo(() => pool.filter((t) => !isTaskCompleted(t)), [pool]);
   const quickPriorityCounts = useMemo(
     () => countPriorityOptions(poolOpenForQuickFilter),
@@ -340,7 +342,10 @@ export default function TaskOverview({
 
   const activeIsEmpty = listFilter !== 'all' && emptyLists.some((e) => e.list.id === listFilter);
   const activeEmpty = activeIsEmpty ? emptyLists.find((e) => e.list.id === listFilter) : null;
-  const scopedOpenCount = useMemo(() => scoped.filter((t) => !isTaskCompleted(t)).length, [scoped]);
+  const scopedOpenCount = useMemo(
+    () => scoped.filter((t) => !t.parent_task_id && !isTaskCompleted(t)).length,
+    [scoped],
+  );
 
   // If the filtered list disappears (e.g. switching folders), fall back to All.
   useEffect(() => {
@@ -349,7 +354,7 @@ export default function TaskOverview({
     }
   }, [visibleLists, listFilter, onListFilter]);
   const q = query.trim().toLowerCase();
-  const matching = pool.filter((t) =>
+  const matching = resultPool.filter((t) =>
     matchesOverviewTile(t, tile, tz)
     && filterTasks([t], filters, tz).length > 0
     && matchesQuickFilters(t, quickFilters, { statuses: lookup, fading })
@@ -653,7 +658,7 @@ export default function TaskOverview({
     <div className="tov">
       <div className="tov-inner">
         {/* Header card */}
-        <TaskOverviewHeader title={title} tasks={pool} timeZone={tz} scopeLabel={listsInScope}
+        <TaskOverviewHeader title={title} tasks={topLevelPool} timeZone={tz} scopeLabel={listsInScope}
           loading={loading} query={query} onQueryChange={setQuery} tile={tile} onTileChange={setTile}
           onCreate={() => openCreate()} actions={headerExtra}>
           {/* Folder chips (Space pages) — narrow the list chips + tasks */}
