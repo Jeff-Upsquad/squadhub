@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import type { Task } from '@squadhub/shared';
 import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
-import { SnoozedTaskList, SnoozeIcon, TaskSnoozeButton } from '../pm/TaskSnooze';
+import { SnoozedTaskList, TaskSnoozeButton } from '../pm/TaskSnooze';
 import { useMyTasks, useUpdateTask } from '../../../hooks/useTasks';
 import { useCompletionGate } from '../../../hooks/useCompletionGate';
 import { useAuthStore } from '../../../stores/authStore';
@@ -26,6 +26,7 @@ import { GoalTaskFlag, HomeTopPriorityGoals } from '../goals/GoalIntegration';
 import TaskRelationshipsButton from '../../../components/pm/TaskRelationshipsButton';
 import { planDateKey, computeSnoozeTargets, useFocusTask } from '../../../hooks/useDayPlanner';
 import { useIsMobile } from '../../../hooks/useIsMobile';
+import { isCollapsibleFocusSectionCollapsed } from '../../../lib/focusBuckets';
 
 // Full group-by set shared with Home tabs + Space/Folder views (None, Work
 // date, Due date, Priority, Status, Space, Folder, List) so the Focus list
@@ -631,24 +632,13 @@ export default function TodayList({
       )}
     </div>
 
-      {view === 'list' && !isLoading && !isError && snoozedFocusTasks.length > 0 && (
-        <section className="hm-card" aria-label="Snoozed focus tasks">
-          <div className="hm-card-head">
-            <SnoozeIcon />
-            <h3>Snoozed</h3>
-            <span className="hm-count">· {snoozedFocusTasks.length}</span>
-          </div>
-          <SnoozedTaskList tasks={snoozedFocusTasks} onOpen={openTask} />
-        </section>
-      )}
-
       {view === 'list' && !isLoading && !isError && eveningTasks.length > 0 && (
         <BucketSection
           title="Evening"
           hint="after 3 PM"
           tasks={eveningTasks}
-          collapsed={!!focusBucketCollapsed.evening}
-          onToggle={() => setFocusBucketCollapsed('evening', !focusBucketCollapsed.evening)}
+          collapsed={isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'evening')}
+          onToggle={() => setFocusBucketCollapsed('evening', !isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'evening'))}
           renderCollection={renderTaskCollection}
         />
       )}
@@ -658,9 +648,22 @@ export default function TodayList({
           title="Night"
           hint="after 7 PM"
           tasks={nightTasks}
-          collapsed={!!focusBucketCollapsed.night}
-          onToggle={() => setFocusBucketCollapsed('night', !focusBucketCollapsed.night)}
+          collapsed={isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'night')}
+          onToggle={() => setFocusBucketCollapsed('night', !isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'night'))}
           renderCollection={renderTaskCollection}
+        />
+      )}
+
+      {/* Snoozed mirrors the Evening / Night card design and sits at the very
+          bottom of My Home. It starts collapsed (see the helper's default) so
+          hidden tasks don't push the rest of the page down until asked for. */}
+      {view === 'list' && !isLoading && !isError && snoozedFocusTasks.length > 0 && (
+        <BucketSection
+          title="Snoozed"
+          tasks={snoozedFocusTasks}
+          collapsed={isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'snoozed')}
+          onToggle={() => setFocusBucketCollapsed('snoozed', !isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'snoozed'))}
+          renderCollection={() => <SnoozedTaskList tasks={snoozedFocusTasks} onOpen={openTask} />}
         />
       )}
     </>
@@ -679,7 +682,7 @@ function BucketSection({
   renderCollection,
 }: {
   title: string;
-  hint: string;
+  hint?: string;
   tasks: Task[];
   collapsed: boolean;
   onToggle: () => void;
@@ -702,7 +705,7 @@ function BucketSection({
         </span>
         <h3>{title}</h3>
         <span className="hm-count">· {tasks.length}</span>
-        <span className="hm-bucket-hint">{hint}</span>
+        {hint && <span className="hm-bucket-hint">{hint}</span>}
       </div>
       {!collapsed && renderCollection(tasks)}
     </div>
