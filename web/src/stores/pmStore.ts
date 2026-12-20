@@ -3,6 +3,8 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import type { GroupBy, SortBy } from '../lib/taskGrouping';
 import type { TaskFilterState } from '../lib/filters';
 import { isFilterEmpty } from '../lib/filters';
+import type { QuickFilterState } from '../lib/quickFilters';
+import { cleanQuickFilter, isQuickFilterEmpty } from '../lib/quickFilters';
 
 export type ViewMode = 'list' | 'board' | 'whiteboard';
 export type DashboardTab = 'today' | 'overdue' | 'tomorrow' | 'all';
@@ -229,6 +231,8 @@ interface PMState {
   pendingTimerStart: PendingTimerStart | null;
   pendingTimeSync: PendingTimeSyncItem[];
   filtersByScope: Record<string, TaskFilterState>;
+  /** Per-scope quick filter (priority / stage / task type / labels), keyed like filtersByScope. */
+  quickFiltersByScope: Record<string, QuickFilterState>;
   /** Per-view column show/hide + order, keyed by scope (`listview:<viewId>`, `list:<id>`, `folder:<id>`, `space:<id>`). */
   columnPrefsByScope: Record<string, import('@squadhub/shared').ListViewColumnState[]>;
   focusedTodayIds: string[];
@@ -303,6 +307,8 @@ interface PMState {
   checkpointRunningTimers: (minElapsedSeconds?: number) => TimerShare[];
   setScopeFilters: (scopeKey: string, next: TaskFilterState) => void;
   clearScopeFilters: (scopeKey: string) => void;
+  setScopeQuickFilter: (scopeKey: string, next: QuickFilterState) => void;
+  clearScopeQuickFilter: (scopeKey: string) => void;
   setScopeColumns: (scopeKey: string, next: import('@squadhub/shared').ListViewColumnState[]) => void;
   resetScopeColumns: (scopeKey: string) => void;
   setScopedGroupBy: (scopeKey: string, value: GroupBy) => void;
@@ -418,6 +424,7 @@ export const usePMStore = create<PMState>()(
       pendingTimerStart: null,
       pendingTimeSync: [],
       filtersByScope: {},
+      quickFiltersByScope: {},
       columnPrefsByScope: {},
       focusedTodayIds: [],
       focusedTodayDate: todayKey(),
@@ -785,6 +792,26 @@ export const usePMStore = create<PMState>()(
         });
         triggerSave();
       },
+      setScopeQuickFilter: (scopeKey, next) => {
+        const cleaned = cleanQuickFilter(next);
+        set((state) => {
+          if (isQuickFilterEmpty(cleaned)) {
+            if (!(scopeKey in state.quickFiltersByScope)) return state;
+            const { [scopeKey]: _removed, ...rest } = state.quickFiltersByScope;
+            return { quickFiltersByScope: rest };
+          }
+          return { quickFiltersByScope: { ...state.quickFiltersByScope, [scopeKey]: cleaned } };
+        });
+        triggerSave();
+      },
+      clearScopeQuickFilter: (scopeKey) => {
+        set((state) => {
+          if (!(scopeKey in state.quickFiltersByScope)) return state;
+          const { [scopeKey]: _removed, ...rest } = state.quickFiltersByScope;
+          return { quickFiltersByScope: rest };
+        });
+        triggerSave();
+      },
       setScopeColumns: (scopeKey, next) => {
         set((state) => ({
           columnPrefsByScope: { ...state.columnPrefsByScope, [scopeKey]: next },
@@ -963,6 +990,9 @@ export const usePMStore = create<PMState>()(
         if (prefs.listGroupBy !== undefined) patch.listGroupBy = prefs.listGroupBy as ListGroupBy;
         if (prefs.myTasksOnly !== undefined) patch.myTasksOnly = prefs.myTasksOnly as boolean;
         if (prefs.filtersByScope !== undefined) patch.filtersByScope = prefs.filtersByScope as Record<string, TaskFilterState>;
+        if (prefs.quickFiltersByScope && typeof prefs.quickFiltersByScope === 'object') {
+          patch.quickFiltersByScope = prefs.quickFiltersByScope as Record<string, QuickFilterState>;
+        }
         if (prefs.columnPrefsByScope !== undefined) patch.columnPrefsByScope = prefs.columnPrefsByScope as Record<string, import('@squadhub/shared').ListViewColumnState[]>;
         if (prefs.groupByScope !== undefined) patch.groupByScope = prefs.groupByScope as Record<string, GroupBy>;
         if (prefs.sortByScope !== undefined) patch.sortByScope = prefs.sortByScope as Record<string, SortBy>;
@@ -1050,6 +1080,7 @@ export const usePMStore = create<PMState>()(
           listGroupBy: s.listGroupBy,
           myTasksOnly: s.myTasksOnly,
           filtersByScope: s.filtersByScope,
+          quickFiltersByScope: s.quickFiltersByScope,
           columnPrefsByScope: s.columnPrefsByScope,
           groupByScope: s.groupByScope,
           sortByScope: s.sortByScope,
@@ -1080,7 +1111,7 @@ export const usePMStore = create<PMState>()(
           sidebarSectionOrder: s.sidebarSectionOrder,
         };
       },
-      reset: () => set({ activeSpaceId: null, activeListId: null, activeFolderId: null, activeSpacePageId: null, activeTaskId: null, activeDesignFolderId: null, activeDashboardTab: null, activeSecondaryCard: null, newTasksOpen: false, newTaskFabVisible: false, homeView: 'hub', contextListId: null, viewMode: 'list', activeViewIdByList: {}, listGroupBy: 'status', myTasksOnly: false, collapsedGroups: {}, groupedExpanded: {}, focusBucketCollapsed: {}, focusBucketAutoOpenedDate: {}, sidebarSectionsExpanded: DEFAULT_SIDEBAR_SECTIONS, expandedSpaces: {}, expandedFolders: {}, expandedClients: {}, favoriteItemsOrder: [], appFavoritesOrder: [], sidebarSectionOrder: DEFAULT_SIDEBAR_SECTION_ORDER, selectedTasks: [], fadingTaskIds: new Map<string, string>(), peekTaskId: null, groupRunPanel: null, timers: [], timerSegmentStart: null, pausedTimers: [], pendingTimerStart: null, pendingTimeSync: [], filtersByScope: {}, columnPrefsByScope: {}, focusedTodayIds: [], focusedTodayDate: todayKey(), focusBuckets: {}, recurringFocusBuckets: {}, focusBucketsRolloverDate: todayKey(), removedFromFocusIds: [], dismissedInProgressIds: [], dismissedInProgressDate: todayKey(), groupByScope: {}, sortByScope: {}, focusTodayScope: {}, groupDirByScope: {}, secondaryCardGroupBy: {}, todayListGroupBy: 'none', todayListView: 'list', lastActiveSection: 'home', lastHomeView: 'hub' }),
+      reset: () => set({ activeSpaceId: null, activeListId: null, activeFolderId: null, activeSpacePageId: null, activeTaskId: null, activeDesignFolderId: null, activeDashboardTab: null, activeSecondaryCard: null, newTasksOpen: false, newTaskFabVisible: false, homeView: 'hub', contextListId: null, viewMode: 'list', activeViewIdByList: {}, listGroupBy: 'status', myTasksOnly: false, collapsedGroups: {}, groupedExpanded: {}, focusBucketCollapsed: {}, focusBucketAutoOpenedDate: {}, sidebarSectionsExpanded: DEFAULT_SIDEBAR_SECTIONS, expandedSpaces: {}, expandedFolders: {}, expandedClients: {}, favoriteItemsOrder: [], appFavoritesOrder: [], sidebarSectionOrder: DEFAULT_SIDEBAR_SECTION_ORDER, selectedTasks: [], fadingTaskIds: new Map<string, string>(), peekTaskId: null, groupRunPanel: null, timers: [], timerSegmentStart: null, pausedTimers: [], pendingTimerStart: null, pendingTimeSync: [], filtersByScope: {}, quickFiltersByScope: {}, columnPrefsByScope: {}, focusedTodayIds: [], focusedTodayDate: todayKey(), focusBuckets: {}, recurringFocusBuckets: {}, focusBucketsRolloverDate: todayKey(), removedFromFocusIds: [], dismissedInProgressIds: [], dismissedInProgressDate: todayKey(), groupByScope: {}, sortByScope: {}, focusTodayScope: {}, groupDirByScope: {}, secondaryCardGroupBy: {}, todayListGroupBy: 'none', todayListView: 'list', lastActiveSection: 'home', lastHomeView: 'hub' }),
     }),
     {
       name: 'squadhub-pm',
@@ -1102,6 +1133,7 @@ export const usePMStore = create<PMState>()(
         listGroupBy: state.listGroupBy,
         myTasksOnly: state.myTasksOnly,
         filtersByScope: state.filtersByScope,
+        quickFiltersByScope: state.quickFiltersByScope,
         columnPrefsByScope: state.columnPrefsByScope,
         focusedTodayIds: state.focusedTodayIds,
         focusedTodayDate: state.focusedTodayDate,

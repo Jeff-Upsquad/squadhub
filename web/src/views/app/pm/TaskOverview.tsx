@@ -7,6 +7,15 @@ import { useUpdateTask } from '../../../hooks/useTasks';
 import { useTaskTypes } from '../../../hooks/useTaskTypes';
 import { useStatusDirectory } from '../../../hooks/useStatusDirectory';
 import { filterTasks, EMPTY_FILTER, type TaskFilterState } from '../../../lib/filters';
+import {
+  EMPTY_QUICK_FILTER,
+  buildQuickFilterOptions,
+  countPriorityOptions,
+  countQuickFilters,
+  matchesQuickFilters,
+  type QuickFilterState,
+} from '../../../lib/quickFilters';
+import { QuickFilterActiveBar, QuickFilterControl } from './QuickFilter';
 import { isTaskCompleted, isTaskUpcoming, buildFocusTodayGroup, isTaskFocused, type GroupBy } from '../../../lib/taskGrouping';
 import { stagesFromStatuses } from '../../../lib/stages';
 import {
@@ -142,6 +151,8 @@ export default function TaskOverview({
   const setScopedGroupDir = usePMStore((s) => s.setScopedGroupDir);
   const filtersByScope = usePMStore((s) => s.filtersByScope);
   const setScopeFilters = usePMStore((s) => s.setScopeFilters);
+  const quickFiltersByScope = usePMStore((s) => s.quickFiltersByScope);
+  const setScopeQuickFilter = usePMStore((s) => s.setScopeQuickFilter);
   const collapsedGroups = usePMStore((s) => s.collapsedGroups);
   const setGroupCollapsed = usePMStore((s) => s.setGroupCollapsed);
   const updateTask = useUpdateTask(null);
@@ -162,11 +173,13 @@ export default function TaskOverview({
   const group: OverviewGroup = (GROUP_OPTIONS.some((o) => o.value === stored) ? stored : 'stage') as OverviewGroup;
   const groupDir = groupDirByScope[scopeKey] === 'desc' ? 'desc' : 'asc';
   const filters: TaskFilterState = filtersByScope[scopeKey] || EMPTY_FILTER;
+  const quickFilters: QuickFilterState = quickFiltersByScope[scopeKey] || EMPTY_QUICK_FILTER;
+  const quickFilterCount = countQuickFilters(quickFilters);
 
   const [query, setQuery] = useState('');
   const [tile, setTile] = useState<OverviewTile>('all');
   const [view, setView] = useState<ViewMode>('list');
-  const [menu, setMenu] = useState<'group' | 'filter' | 'fields' | 'emptyLists' | null>(null);
+  const [menu, setMenu] = useState<'group' | 'filter' | 'quick' | 'fields' | 'emptyLists' | null>(null);
   const [showDone, setShowDone] = useState(false);
   const [fieldsOpen, setFieldsOpen] = useState(false);
   // Field (column) visibility, same system as normal lists. Scope is per
@@ -279,6 +292,15 @@ export default function TaskOverview({
     () => scoped.filter((t) => listFilter === 'all' || t.list?.id === listFilter),
     [scoped, listFilter],
   );
+  const poolOpenForQuickFilter = useMemo(() => pool.filter((t) => !isTaskCompleted(t)), [pool]);
+  const quickPriorityCounts = useMemo(
+    () => countPriorityOptions(poolOpenForQuickFilter),
+    [poolOpenForQuickFilter],
+  );
+  const quickOptionSet = useMemo(
+    () => buildQuickFilterOptions(poolOpenForQuickFilter, lookup, taskTypes, quickFilters, fading),
+    [poolOpenForQuickFilter, lookup, taskTypes, quickFilters, fading],
+  );
 
   const isLoaded = !loading || tasks.length > 0;
 
@@ -330,9 +352,11 @@ export default function TaskOverview({
   const matching = pool.filter((t) =>
     matchesOverviewTile(t, tile, tz)
     && filterTasks([t], filters, tz).length > 0
+    && matchesQuickFilters(t, quickFilters, { statuses: lookup, fading })
     && (!q || t.title.toLowerCase().includes(q)));
   const doneCount = matching.filter(isDone).length;
   const visible = matching.filter((t) => !isDone(t) || showDone);
+  const visiblePoolTotal = showDone ? pool.length : poolOpenForQuickFilter.length;
 
   const openMatching = useMemo(() => matching.filter((t) => !isDone(t)), [matching, isDone]);
   const focusGroup = useMemo(() => buildFocusTodayGroup(openMatching), [openMatching]);
@@ -454,6 +478,7 @@ export default function TaskOverview({
   const openCreate = (status?: string) => window.dispatchEvent(new CustomEvent('sh:open-create-task', status ? { detail: { status } } : undefined));
   const setGroup = (g: OverviewGroup) => { setScopedGroupBy(groupScopeKey, g as GroupBy); setMenu(null); };
   const setFilters = (next: TaskFilterState) => setScopeFilters(scopeKey, next);
+  const setQuickFilters = (next: QuickFilterState) => setScopeQuickFilter(scopeKey, next);
   const filterCount = (filters.priorities?.length ?? 0) + (filters.assigneeIds?.length ? 1 : 0) + (filters.hasDueDate ? 1 : 0);
 
   const listsInScope = listFilter === 'all' ? `${visibleLists.length} ${visibleLists.length === 1 ? 'list' : 'lists'}` : (lists.find((l) => l.id === listFilter)?.name || 'this list');
@@ -837,6 +862,19 @@ export default function TaskOverview({
                   </div>
                 )}
               </div>
+              <QuickFilterControl
+                open={menu === 'quick'}
+                onToggle={() => setMenu(menu === 'quick' ? null : 'quick')}
+                onClose={() => setMenu(null)}
+                filters={quickFilters}
+                onChange={setQuickFilters}
+                priorityCounts={quickPriorityCounts}
+                stageOptions={quickOptionSet.stages}
+                taskTypeOptions={quickOptionSet.taskTypes}
+                labelOptions={quickOptionSet.labels}
+                matchCount={visible.length}
+                totalCount={visiblePoolTotal}
+              />
               <div className="tov-menu-root" data-tov-menu>
                 <button type="button" className="tov-ctl" data-on={filterCount > 0 || undefined} onClick={() => setMenu(menu === 'filter' ? null : 'filter')}>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
@@ -882,6 +920,15 @@ export default function TaskOverview({
                 </button>
               </div>
             </div>
+            <QuickFilterActiveBar
+              filters={quickFilters}
+              onChange={setQuickFilters}
+              stageOptions={quickOptionSet.stages}
+              taskTypeOptions={quickOptionSet.taskTypes}
+              labelOptions={quickOptionSet.labels}
+              matchCount={visible.length}
+              totalCount={visiblePoolTotal}
+            />
           </div>
         </TaskOverviewHeader>
 
@@ -1011,7 +1058,7 @@ export default function TaskOverview({
               );
             })}
             {view === 'list' && cards.length === 0 && !loading && (
-              <div className="tov-card tov-empty">{q || filterCount || tile !== 'all' ? 'No tasks match.' : 'No open tasks here.'}</div>
+              <div className="tov-card tov-empty">{q || filterCount || quickFilterCount || tile !== 'all' ? 'No tasks match.' : 'No open tasks here.'}</div>
             )}
             {view === 'board' && (
               renderColumns(cards.flatMap((c) => c.subs.map((s) => ({ key: `${c.key}:${s.key}`, name: s.name, color: s.color, tasks: s.tasks }))))
