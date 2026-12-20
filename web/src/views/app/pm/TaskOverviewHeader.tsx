@@ -47,7 +47,7 @@ export default function TaskOverviewHeader({
       </div>
       <div className="tov-tiles" role="group" aria-label="Task shortcuts">
         {OVERVIEW_TILES.map((x) => (
-          <button key={x.key} type="button" className="tov-tile" data-on={tile === x.key || undefined}
+          <button key={x.key} type="button" className="tov-tile" data-compact={x.compact || undefined} data-on={tile === x.key || undefined}
             aria-pressed={tile === x.key} onClick={() => onTileChange(tile === x.key ? 'all' : x.key)}>
             <span className="tov-tile-top">
               <span className="tov-dot" style={{ background: x.dot }} />
