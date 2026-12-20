@@ -2007,10 +2007,16 @@ async function handleTaskCompletionDependencies(taskId: string, userId: string, 
         if (allOtherBlockersDone && (depTask as any).status === 'waiting_on_dependency') {
           const oldStatus = (depTask as any).status;
           const next = await unblockedPatch(depTask as any);
-          await supabaseAdmin
+          next.metadata.dependency_unblocked_at = new Date().toISOString();
+          const { data: updated, error } = await supabaseAdmin
             .from('tasks')
             .update({ status: next.status, metadata: next.metadata, last_modified_by: userId })
-            .eq('id', targetId);
+            .eq('id', targetId)
+            .eq('status', oldStatus)
+            .select('id')
+            .maybeSingle();
+          if (error) throw error;
+          if (!updated) continue;
 
           await logTaskActivity(targetId, userId, [
             {
@@ -2039,6 +2045,7 @@ async function handleTaskCompletionDependencies(taskId: string, userId: string, 
         if (depMeta.auto_unblocked_stage && (depTask as any).status === depMeta.auto_unblocked_stage) {
           const nextMeta = { ...depMeta, original_status: depMeta.auto_unblocked_stage };
           delete nextMeta.auto_unblocked_stage;
+          delete nextMeta.dependency_unblocked_at;
           await supabaseAdmin
             .from('tasks')
             .update({ status: 'waiting_on_dependency', metadata: nextMeta, last_modified_by: userId })
@@ -2050,9 +2057,11 @@ async function handleTaskCompletionDependencies(taskId: string, userId: string, 
         }
 
         if ((depTask as any).status === 'unblocked') {
+          const nextMeta = { ...depMeta };
+          delete nextMeta.dependency_unblocked_at;
           await supabaseAdmin
             .from('tasks')
-            .update({ status: 'waiting_on_dependency', last_modified_by: userId })
+            .update({ status: 'waiting_on_dependency', metadata: nextMeta, last_modified_by: userId })
             .eq('id', targetId);
 
           await logTaskActivity(targetId, userId, [
@@ -2228,7 +2237,10 @@ router.post('/tasks/:id/relationships', async (req: Request, res: Response) => {
       const parked = { ...meta };
       if (task.status && !info.placeholders.has(task.status)) parked.original_status = task.status;
       delete parked.auto_unblocked_stage;
-      if (!blockerDone) return { status: 'waiting_on_dependency', metadata: parked };
+      if (!blockerDone) {
+        delete parked.dependency_unblocked_at;
+        return { status: 'waiting_on_dependency', metadata: parked };
+      }
       return unblockedPatch({ status: task.status, list_id: listIdT, metadata: parked });
     };
     if (body.type === 'waiting_on') {

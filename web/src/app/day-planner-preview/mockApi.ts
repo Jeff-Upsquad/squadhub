@@ -156,6 +156,8 @@ function ok(config: InternalAxiosRequestConfig, data: unknown, status = 200): Ax
   return { data: { data: structuredClone(data) }, status, statusText: 'OK', headers: {}, config };
 }
 
+const extraHomeTasks = new Map<string, MockTask>();
+
 const adapter: AxiosAdapter = async (config) => {
   const method = (config.method ?? 'get').toLowerCase();
   const url = new URL(config.url ?? '/', 'http://preview.local');
@@ -174,7 +176,9 @@ const adapter: AxiosAdapter = async (config) => {
       overdue: [],
       today: plannerTasks,
       tomorrow: [],
-      later: [],
+      later: [...extraHomeTasks.values()],
+      in_progress_today: [],
+      worked_at_by_task: {},
       focused: [...allTasks.values()].filter((t) => t.focused_at),
       day_planner: plannerTasks.filter(live),
       unscheduled: unscheduledTasks.filter(live),
@@ -215,7 +219,8 @@ const adapter: AxiosAdapter = async (config) => {
     // at the space status row.
     const done = t.status === 'closed';
     const statusId = STATUSES.find((st) => (done ? st.category === 'closed' : st.is_default))!.id;
-    return ok(config, { ...t, status_id: statusId, status: done ? 'closed' : 'todo', assignees: [ME], tags: [], subtasks: [], comment_count: 0 });
+    const status = extraHomeTasks.has(t.id) ? t.status : done ? 'closed' : 'todo';
+    return ok(config, { ...t, status_id: statusId, status, assignees: [ME], tags: [], subtasks: [], comment_count: 0 });
   }
   const getList = path.match(/^\/pm\/lists\/([^/]+)$/);
   if (method === 'get' && getList) {
@@ -270,10 +275,11 @@ const adapter: AxiosAdapter = async (config) => {
 };
 
 let installed = false;
-export function installPreviewApi(extraTasks: MockTask[] = []) {
+export function installPreviewApi(extraTasks: MockTask[] = [], options: { includeExtraTasksOnHome?: boolean } = {}) {
   for (const extra of extraTasks) {
     const sample = task(extra.title, { list: LISTS.web, space: SPACES.product, ...extra });
     allTasks.set(sample.id, sample);
+    if (options.includeExtraTasksOnHome) extraHomeTasks.set(sample.id, sample);
   }
   if (installed) return;
   installed = true;

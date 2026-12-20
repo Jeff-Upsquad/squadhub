@@ -1,5 +1,5 @@
 import type { MyTasksSummary } from '../../../hooks/useMyTasksSummary';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { usePMStore } from '../../../stores/pmStore';
 import { useSecondaryCards, type SecondaryCardData } from '../../../hooks/useSecondaryCards';
 import SecondaryCardPanel from './SecondaryCardPanel';
@@ -25,6 +25,9 @@ const GoArrow = () => (
 // Icons (12px, stroke) — one per card type.
 const UrgentIcon = () => (
   <svg {...icoProps}><path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" /></svg>
+);
+const UnblockedIcon = () => (
+  <svg {...icoProps}><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 7.5-2" /></svg>
 );
 const RecordingIcon = () => (
   <svg {...icoProps}><path d="m22 8-6 4 6 4V8Z" /><rect x="2" y="6" width="14" height="12" rx="2" /></svg>
@@ -66,12 +69,13 @@ export interface SecondaryCardConfig {
 // card appears only once it has at least one qualifying task and the whole row
 // stays hidden until something lands in it. Clicking a card opens a slide-in
 // list panel (SecondaryCardPanel).
-export default function SecondaryCardRow(summary: MyTasksSummary) {
+export default function SecondaryCardRow({ unblocked, ...summary }: MyTasksSummary & { unblocked: SecondaryCardData }) {
   const setActiveSecondaryCard = usePMStore((s) => s.setActiveSecondaryCard);
   const activeSecondaryCard = usePMStore((s) => s.activeSecondaryCard);
   const { urgent, recordings, meetings, calls, courses, sops, posts, knowledge, workOverdue } = useSecondaryCards(summary);
 
   const cards: SecondaryCardConfig[] = [
+    { key: 'unblocked', name: 'Unblocked Tasks', eyebrow: 'Needs your review', icon: <UnblockedIcon />, data: unblocked },
     { key: 'urgent', name: 'Urgent', eyebrow: 'Priority: urgent', icon: <UrgentIcon />, data: urgent },
     { key: 'work_overdue', name: 'Work Overdue', eyebrow: 'Work date overdue', icon: <WorkOverdueIcon />, data: workOverdue },
     { key: 'recordings', name: 'Recordings', eyebrow: 'Label: recording', icon: <RecordingIcon />, data: recordings },
@@ -84,7 +88,16 @@ export default function SecondaryCardRow(summary: MyTasksSummary) {
   ];
 
   const visible = cards.filter((c) => c.data.items.length > 0);
-  const activeCard = cards.find((c) => c.key === activeSecondaryCard) || null;
+  const hasUnblocked = unblocked.items.length > 0;
+  useEffect(() => {
+    if (activeSecondaryCard === 'unblocked' && !hasUnblocked && !unblocked.isLoading) {
+      setActiveSecondaryCard(null);
+    }
+  }, [activeSecondaryCard, hasUnblocked, unblocked.isLoading, setActiveSecondaryCard]);
+
+  const activeCard = activeSecondaryCard === 'unblocked' && !hasUnblocked
+    ? null
+    : cards.find((c) => c.key === activeSecondaryCard) || null;
   // Goals join the row while at least one goal has started and isn't done.
   const goalsInMotion = useGoalsInMotion();
   const [goalsOpen, setGoalsOpen] = useState(false);

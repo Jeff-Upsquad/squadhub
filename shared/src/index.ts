@@ -1183,6 +1183,7 @@ export interface TaskMetadata {
   relationships?: TaskRelationship[];
   /** Preserved status prior to moving into waiting_on_dependency or unblocked */
   original_status?: string | null;
+  dependency_unblocked_at?: string;
   /** @deprecated File attachments now live in the `task_attachments` table — see TaskAttachment. */
   attachments?: { name: string; size: string }[];
   custom?: Record<string, unknown>;

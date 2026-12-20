@@ -18,6 +18,7 @@ export interface SecondaryCardItem {
   kind: string;
   task: Task;             // raw task, so the panel can group by space/list/etc.
   open?: () => void;      // row click (opens the task)
+  acknowledge?: () => void;
   toggleDone?: () => void;// inline "complete" affordance
 }
 
