@@ -31,13 +31,15 @@ describe('taskOverviewTiles', () => {
   const tz = 'Asia/Kolkata';
   const now = new Date('2026-10-17T10:00:00.000Z'); // 2026-10-17 in Asia/Kolkata
 
-  it('exposes the 6 design shortcut tiles', () => {
+  it('exposes the 8 shortcut tiles', () => {
     expect(OVERVIEW_TILES.map((t) => t.key)).toEqual([
       'all',
       'urgent',
       'today',
       'due',
-      'tomorrow',
+      'high',
+      'normal',
+      'low',
       'attention',
     ]);
     // The 'today' tile includes overdue work dates (work_date <= today), so
@@ -77,7 +79,7 @@ describe('taskOverviewTiles', () => {
       const doneToday = makeTask({ status: 'closed', work_date: '2026-10-17' });
       const doneAttention = makeTask({ status: 'closed', priority: 'normal' });
 
-      const filteredKeys: OverviewTile[] = ['urgent', 'today', 'due', 'tomorrow', 'attention'];
+      const filteredKeys: OverviewTile[] = ['urgent', 'today', 'due', 'high', 'normal', 'low', 'attention'];
       for (const key of filteredKeys) {
         expect(matchesOverviewTile(doneUrgent, key, tz, now)).toBe(false);
         expect(matchesOverviewTile(doneToday, key, tz, now)).toBe(false);
@@ -108,11 +110,13 @@ describe('taskOverviewTiles', () => {
       expect(matchesOverviewTile(makeTask({ due_date: null }), 'due', tz, now)).toBe(false);
     });
 
-    it('matches tomorrow work_date, due_date, or start_date under "tomorrow"', () => {
-      expect(matchesOverviewTile(makeTask({ work_date: '2026-10-18' }), 'tomorrow', tz, now)).toBe(true);
-      expect(matchesOverviewTile(makeTask({ due_date: '2026-10-18' }), 'tomorrow', tz, now)).toBe(true);
-      expect(matchesOverviewTile(makeTask({ start_date: '2026-10-18' }), 'tomorrow', tz, now)).toBe(true);
-      expect(matchesOverviewTile(makeTask({ work_date: '2026-10-17' }), 'tomorrow', tz, now)).toBe(false);
+    it('matches high, normal, and low priority tasks under their own tiles', () => {
+      expect(matchesOverviewTile(makeTask({ priority: 'high' }), 'high', tz, now)).toBe(true);
+      expect(matchesOverviewTile(makeTask({ priority: 'normal' }), 'high', tz, now)).toBe(false);
+      expect(matchesOverviewTile(makeTask({ priority: 'normal' }), 'normal', tz, now)).toBe(true);
+      expect(matchesOverviewTile(makeTask({ priority: 'low' }), 'normal', tz, now)).toBe(false);
+      expect(matchesOverviewTile(makeTask({ priority: 'low' }), 'low', tz, now)).toBe(true);
+      expect(matchesOverviewTile(makeTask({ priority: 'high' }), 'low', tz, now)).toBe(false);
     });
 
     it('matches help or unblocked statuses under "attention"', () => {

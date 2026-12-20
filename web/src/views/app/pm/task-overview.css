@@ -67,7 +67,8 @@
   padding: 6px;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), inset 0 1px 0 rgba(255, 255, 255, .14), 0 10px 28px rgba(0, 0, 0, .17), 0 2px 6px rgba(0, 0, 0, .12);
   display: grid;
-  grid-template-columns: minmax(0, .65fr) repeat(5, minmax(0, 1fr));
+  /* All stays compact; Urgent / Today / Due get more room; High / Normal / Low / Attention are narrower. */
+  grid-template-columns: minmax(0, .55fr) repeat(3, minmax(0, 1fr)) repeat(4, minmax(0, .64fr));
   gap: 6px;
 }
 .tov-tile {
@@ -81,6 +82,7 @@
 .tov-tile-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; font-weight: 600; letter-spacing: -0.01em; color: rgba(255, 255, 255, .52); }
 .tov-tile-val { display: flex; align-items: baseline; gap: 6px; }
 .tov-tile-num { font-size: 22px; line-height: 1; font-weight: 700; letter-spacing: -0.05em; font-variant-numeric: tabular-nums; color: #FFFFFF; }
+.tov-tile[data-compact] .tov-tile-num { font-size: 16px; letter-spacing: -0.04em; }
 .tov-tile-sub { font-size: 11.5px; color: rgba(255, 255, 255, .52); }
 .tov-tile[data-on] .tov-tile-name,
 .tov-tile[data-on] .tov-tile-sub { color: #6A6A6A; }
