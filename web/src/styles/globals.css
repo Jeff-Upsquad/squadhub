@@ -9433,6 +9433,27 @@ ol.sqc-list {
 .hm-home .hmp-task .hmp-move { position: relative; flex: none; display: flex; align-items: center; }
 .hm-home .hmp-task .hmp-timer-btn,
 .hm-home .hmp-task .hmp-move-btn { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--sh-ink-4); cursor: pointer; flex: none; opacity: 0; transition: opacity 0.13s ease, background 0.13s ease, color 0.13s ease; }
+.hm-home .hmp-review-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #087347;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hm-home .hmp-review-btn:hover { background: #065d39; }
+@media (hover: hover) {
+  .hm-home .hmp-review-btn { opacity: 0; pointer-events: none; transition: opacity .15s ease; }
+  .hm-home .hmp-task:hover .hmp-review-btn,
+  .hm-home .hmp-task:focus-visible .hmp-review-btn,
+  .hm-home .hmp-review-btn:focus-visible { opacity: 1; pointer-events: auto; }
+}
 .hm-home .hmp-task:hover .hmp-timer-btn,
 .hm-home .hmp-task:hover .hmp-move-btn,
 .hm-home .hmp-task .hmp-timer-btn[data-active],

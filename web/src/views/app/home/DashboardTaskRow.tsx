@@ -45,9 +45,10 @@ const PRIORITY_LABEL: Record<string, string | null> = {
   none: null,
 };
 
-export default function DashboardTaskRow({ task, onOpen: openOverride, completeInResource = false, showBucketMove = false }: {
+export default function DashboardTaskRow({ task, onOpen: openOverride, onAcknowledge, completeInResource = false, showBucketMove = false }: {
   task: Task;
   onOpen?: () => void;
+  onAcknowledge?: () => void;
   completeInResource?: boolean;
   // Top Priority rows offer the Evening / Night placement so a task can be
   // deferred to a time of day without leaving the card. The gate then holds
@@ -142,6 +143,7 @@ export default function DashboardTaskRow({ task, onOpen: openOverride, completeI
         isOverdue={isOverdue}
         onOpen={onOpen}
         onToggleDone={onToggleDone}
+        onAcknowledge={onAcknowledge}
         completeInResource={completeInResource}
         onRowTransitionEnd={onRowTransitionEnd}
         isFadingOut={isFadingOut}
@@ -199,6 +201,7 @@ function DashboardTaskRowInner({
   isOverdue,
   onOpen,
   onToggleDone,
+  onAcknowledge,
   completeInResource,
   onRowTransitionEnd,
   isFadingOut,
@@ -217,6 +220,7 @@ function DashboardTaskRowInner({
   isOverdue: boolean;
   onOpen: () => void;
   onToggleDone: (e: React.MouseEvent) => void;
+  onAcknowledge?: () => void;
   completeInResource: boolean;
   onRowTransitionEnd: (e: React.TransitionEvent<HTMLDivElement>) => void;
   isFadingOut: boolean;
@@ -345,6 +349,7 @@ function DashboardTaskRowInner({
       onClick={onOpen}
       onTransitionEnd={onRowTransitionEnd}
       role="button"
+      aria-label={onAcknowledge ? `Open ${task.title}` : undefined}
       tabIndex={0}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } }}
       style={isSubtask ? { paddingLeft: 24 } : undefined}
@@ -387,6 +392,20 @@ function DashboardTaskRowInner({
 
         </div>
       </div>
+      {onAcknowledge && (
+        <button
+          type="button"
+          className="hmp-review-btn"
+          aria-label={`Reviewed: ${task.title}`}
+          onKeyDown={(e) => e.stopPropagation()}
+          onClick={(e) => { e.stopPropagation(); onAcknowledge(); }}
+        >
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m5 12 4 4L19 6" />
+          </svg>
+          Reviewed
+        </button>
+      )}
       <button
         type="button"
         className="hmp-timer-btn"

@@ -90,6 +90,7 @@ export default function SecondaryCardPanel({ card }: { card: SecondaryCardConfig
               key={t.id}
               task={t}
               onOpen={itemsById.get(t.id)?.open}
+              onAcknowledge={itemsById.get(t.id)?.acknowledge}
               completeInResource={t.source_kind === 'sop' || t.source_kind === 'knowledge'}
             />
           )}
@@ -99,6 +100,7 @@ export default function SecondaryCardPanel({ card }: { card: SecondaryCardConfig
           key={item.id}
           task={item}
           onOpen={itemsById.get(item.id)?.open}
+          onAcknowledge={itemsById.get(item.id)?.acknowledge}
           completeInResource={item.source_kind === 'sop' || item.source_kind === 'knowledge'}
         />
       ),

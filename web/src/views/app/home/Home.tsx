@@ -7,6 +7,7 @@ import DashboardStatRow from './DashboardStatRow';
 import DashboardListPanel from './DashboardListPanel';
 import NewTasksPanel from './NewTasksPanel';
 import SecondaryCardRow from './SecondaryCardRow';
+import { useUnblockedTasks } from '../../../hooks/useUnblockedTasks';
 
 // The single home view shown to every non-client user (internal staff and
 // partners alike). Clients/client-staff get ClientDashboard instead — see
@@ -29,6 +30,7 @@ export default function Home({ onOpenInbox: _onOpenInbox }: { onOpenInbox: () =>
 
 function HomeCards({ listedTaskIds }: { listedTaskIds: ReadonlySet<string> }) {
   const { data, isLoading } = useMyTasksSummary();
+  const unblocked = useUnblockedTasks({ data, isLoading });
   const buckets = useMemo(() => {
     if (!data) return undefined;
     const isUnlisted = (task: { id: string }) => !listedTaskIds.has(task.id);
@@ -47,7 +49,7 @@ function HomeCards({ listedTaskIds }: { listedTaskIds: ReadonlySet<string> }) {
       <DashboardStatRow data={buckets} isLoading={isLoading} />
       <DashboardListPanel data={buckets} isLoading={isLoading} />
       <NewTasksPanel />
-      <SecondaryCardRow data={buckets} isLoading={isLoading} />
+      <SecondaryCardRow data={buckets} isLoading={isLoading} unblocked={unblocked} />
     </>
   );
 }
