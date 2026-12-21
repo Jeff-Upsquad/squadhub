@@ -15,6 +15,7 @@ import TaskItem from '@tiptap/extension-task-item';
 import { useQueryClient } from '@tanstack/react-query';
 import { EditorView } from '@tiptap/pm/view';
 import api from '../../../services/api';
+import { openExternalUrl } from '../../../lib/openExternal';
 import { useNotesStore } from '../../../stores/notesStore';
 import type { NotePatch } from './types';
 import { isUrl } from './clip';
@@ -74,7 +75,7 @@ export default function NoteEditor({ noteId, initialContent, editable, workspace
         TableKit.configure({ table: { resizable: true, renderWrapper: true } }),
         ToggleSection,
         BarChart,
-        Link.configure({ openOnClick: true, autolink: false, HTMLAttributes: { class: 'sh-note-link' } }),
+        Link.configure({ openOnClick: false, autolink: false, HTMLAttributes: { class: 'sh-note-link' } }),
         Placeholder.configure({
           includeChildren: true,
           placeholder: ({ node }) => (node.type.name === 'heading' ? 'Heading' : "Type '/' for commands…"),
@@ -95,6 +96,21 @@ export default function NoteEditor({ noteId, initialContent, editable, workspace
       editorProps: {
         attributes: { class: 'sh-note-prose', 'aria-label': 'Note editor' },
         handlePaste: (view, event) => pasteRef.current(view, event as unknown as ClipboardEvent),
+        handleDOMEvents: {
+          // Open links with the shared external-URL helper (Tauri/native
+          // wrappers hand off to the OS browser) and make them work in
+          // read-only notes too. Works on editable and non-editable views.
+          click: (_view, event) => {
+            const target = event.target as Element | null;
+            const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null | undefined;
+            if (!anchor) return false;
+            const href = anchor.getAttribute('href');
+            if (!href || href.startsWith('#')) return false;
+            event.preventDefault();
+            openExternalUrl(anchor.href || href);
+            return true;
+          },
+        },
       },
       onUpdate: ({ editor: ed }) => save({ content: ed.getJSON() }),
     },
