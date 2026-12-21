@@ -1,5 +1,5 @@
 import TaskLocation from '../../../components/pm/TaskLocation';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Task } from '@squadhub/shared';
 import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
@@ -31,7 +31,7 @@ import { isCollapsibleFocusSectionCollapsed } from '../../../lib/focusBuckets';
 // Full group-by set shared with Home tabs + Space/Folder views (None, Work
 // date, Due date, Priority, Status, Space, Folder, List) so the Focus list
 // groups exactly like every other surface.
-const GROUP_OPTIONS = GROUP_BY_OPTIONS;
+const SECONDARY_GROUP_SCOPE = 'home:focus-list:secondary';
 
 // Hold rows that are mid-completion-animation in the list until their slide-out
 // finishes. The My Home task lists come from a query that DROPS done tasks, and
@@ -339,10 +339,14 @@ export default function TodayList({
 
   const groupBy = usePMStore((s) => s.todayListGroupBy);
   const setTodayListGroupBy = usePMStore((s) => s.setTodayListGroupBy);
+  const secondaryGroup = usePMStore((s) => s.groupByScope[SECONDARY_GROUP_SCOPE] ?? 'none');
+  const setScopedGroupBy = usePMStore((s) => s.setScopedGroupBy);
+  const secondaryGroupBy = groupBy === 'none' || groupBy === secondaryGroup ? 'none' : secondaryGroup;
   const view = usePMStore((s) => s.todayListView);
   const setTodayListView = usePMStore((s) => s.setTodayListView);
   const { data: taskTypes } = useTaskTypes();
   const [menuOpen, setMenuOpen] = useState(false);
+  const groupingId = useId();
   const [mobileFocusExpanded, setMobileFocusExpanded] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
 
@@ -401,7 +405,8 @@ export default function TodayList({
     return () => clearInterval(id);
   }, [rolloverFocusBuckets, rolloverDismissedInProgress]);
 
-  const currentLabel = GROUP_OPTIONS.find((o) => o.value === groupBy)?.label ?? 'None';
+  const currentLabel = GROUP_BY_OPTIONS.find((o) => o.value === groupBy)?.label ?? 'None';
+  const secondaryLabel = GROUP_BY_OPTIONS.find((o) => o.value === secondaryGroupBy)?.label;
 
   // Render a section's rows, collapsing any tasks whose container has Group Tasks
   // ON into one expandable "Grouped tasks under {name}" row. Plain tasks render
@@ -425,25 +430,28 @@ export default function TodayList({
       ),
     );
 
-  const renderTaskCollection = (list: Task[]) => {
-    if (groupBy === 'none') {
-      return <div className="hm-list">{renderTaskRows(list)}</div>;
-    }
-    return groupTasks(list, groupBy, tz, fadingTaskIds, taskTypes).map((g) => (
-      <div key={g.key} className="hm-group">
+  const renderTaskGroups = (list: Task[], by: typeof groupBy, secondary = false): ReactNode =>
+    groupTasks(list, by, tz, fadingTaskIds, taskTypes).map((group) => (
+      <div key={group.key} className={secondary ? 'hm-group hm-subgroup' : 'hm-group'}>
         <div className="hm-group-head">
-          {g.color && (
-            <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: g.color, flex: 'none' }} />
+          {group.color && (
+            <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: group.color, flex: 'none' }} />
           )}
-          <span>{g.label}</span>
-          <span className="count">· {g.tasks.length}</span>
+          <span>{group.label}</span>
+          <span className="count">· {group.tasks.length}</span>
         </div>
-        <div className="hm-list" style={{ paddingTop: 0 }}>
-          {renderTaskRows(g.tasks)}
-        </div>
+        {!secondary && secondaryGroupBy !== 'none' ? (
+          renderTaskGroups(group.tasks, secondaryGroupBy, true)
+        ) : (
+          <div className="hm-list" style={{ paddingTop: 0 }}>
+            {renderTaskRows(group.tasks)}
+          </div>
+        )}
       </div>
     ));
-  };
+
+  const renderTaskCollection = (list: Task[]) =>
+    groupBy === 'none' ? <div className="hm-list">{renderTaskRows(list)}</div> : renderTaskGroups(list, groupBy);
 
   const listedTaskIds = useMemo(() => new Set([
     ...snoozedFocusTasks.map((task) => task.id),
@@ -493,34 +501,39 @@ export default function TodayList({
                 type="button"
                 className="hm-pill"
                 onClick={() => setMenuOpen((v) => !v)}
-                aria-haspopup="menu"
                 aria-expanded={menuOpen}
               >
                 <span className="dim">Group:</span>
                 {currentLabel}
+                {secondaryGroupBy !== 'none' && ` / ${secondaryLabel}`}
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M6 9l6 6 6-6" />
                 </svg>
               </button>
               {menuOpen && (
-                <div className="hm-menu" role="menu">
-                  {GROUP_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="menuitem"
-                      className="hm-menu-item"
-                      data-active={groupBy === opt.value}
-                      onClick={() => { setTodayListGroupBy(opt.value); setMenuOpen(false); }}
-                    >
-                      <span>{opt.label}</span>
-                      {groupBy === opt.value && (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M5 13l4 4L19 7" />
-                        </svg>
-                      )}
-                    </button>
-                  ))}
+                <div className="hm-menu hm-group-settings" role="group" aria-label="Task grouping">
+                  <div>
+                    <label htmlFor={groupingId + '-primary'}>Group by</label>
+                    <select id={groupingId + '-primary'} value={groupBy} onChange={(e) => {
+                      const option = GROUP_BY_OPTIONS.find(({ value }) => value === e.target.value);
+                      if (!option) return;
+                      setTodayListGroupBy(option.value);
+                      if (option.value === secondaryGroup) setScopedGroupBy(SECONDARY_GROUP_SCOPE, 'none');
+                    }}>
+                      {GROUP_BY_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor={groupingId + '-secondary'}>Then group by</label>
+                    <select id={groupingId + '-secondary'} value={secondaryGroupBy} disabled={groupBy === 'none'} onChange={(e) => {
+                      const option = GROUP_BY_OPTIONS.find(({ value }) => value === e.target.value);
+                      if (option) setScopedGroupBy(SECONDARY_GROUP_SCOPE, option.value);
+                    }}>
+                      {GROUP_BY_OPTIONS.filter(({ value }) => value === 'none' || value !== groupBy).map(({ value, label }) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               )}
             </div>
