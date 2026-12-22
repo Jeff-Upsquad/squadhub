@@ -11,6 +11,7 @@ const TYPE_LABELS: Record<string, string> = {
   task_reminder: 'Reminder',
   mention: 'Mention',
   message_mention: 'Mention',
+  channel_message: 'New Post',
   thread_reply: 'Thread Reply',
   dm_received: 'Direct Message',
   reaction_added: 'Reaction',
@@ -19,6 +20,15 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 const recentlyShownIds = new Set<string>();
+
+/** Phone/tablet or computer — picks which "push" preference applies here. */
+export function currentDevice(): 'mobile' | 'desktop' {
+  if (typeof navigator === 'undefined') return 'desktop';
+  const ua = navigator.userAgent;
+  // iPadOS Safari reports itself as a Mac; only the touch points give it away.
+  const iPad = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+  return iPad || /Mobi|Android|iPhone|iPad/i.test(ua) ? 'mobile' : 'desktop';
+}
 
 export function isBrowserNotificationsSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window;
@@ -91,8 +101,9 @@ function shouldShowOsNotification(): boolean {
 }
 
 /** Show a native OS notification (deduped by notification id). */
-export function showBrowserNotification(n: Pick<Notification, 'id' | 'title' | 'body' | 'type' | 'metadata'>): void {
+export function showBrowserNotification(n: Pick<Notification, 'id' | 'title' | 'body' | 'type' | 'metadata' | 'push_mobile' | 'push_desktop'>): void {
   if (!shouldShowOsNotification()) return;
+  if ((currentDevice() === 'mobile' ? n.push_mobile : n.push_desktop) === false) return;
   if (recentlyShownIds.has(n.id)) return;
   recentlyShownIds.add(n.id);
   if (recentlyShownIds.size > 100) {

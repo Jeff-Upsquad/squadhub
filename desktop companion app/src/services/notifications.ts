@@ -14,6 +14,7 @@ interface Notification {
   metadata: Record<string, unknown>;
   is_read: boolean;
   created_at: string;
+  push_desktop?: boolean;
 }
 
 function getNotificationUrl(n: Notification): string {
@@ -32,6 +33,7 @@ function getNotificationSubtitle(type: string): string {
     task_reminder: 'Reminder',
     mention: 'Mention',
     message_mention: 'Mention',
+    channel_message: 'New Post',
     thread_reply: 'Thread Reply',
     dm_received: 'Direct Message',
     reaction_added: 'Reaction',
@@ -40,6 +42,8 @@ function getNotificationSubtitle(type: string): string {
 }
 
 export async function showNotification(n: Notification) {
+  // Turned off in the user's notification settings; it is still in the inbox.
+  if (n.push_desktop === false) return;
   const url = getNotificationUrl(n);
 
   await invoke('send_notification', {

@@ -6,6 +6,7 @@ import { useCloseCrmChat, useCrmChatGroup, useReopenCrmChat } from '../../../hoo
 import { useChannelMembers } from '../../../hooks/useChannelMembers';
 import { openCrmEntity } from '../../../utils/crmLinks';
 import ChatPanel from './ChatPanel';
+import { ConversationNotificationsButton } from '../../../components/NotificationSettings';
 
 // Same gradient hash as MessageBubble / ChatPanel — stable color when no avatar.
 function hashGradient(id: string) {
@@ -250,6 +251,12 @@ export default function ChatSidePanel() {
               {crmClosed ? 'Closed' : 'Close chat'}
             </button>
           )}
+          <ConversationNotificationsButton
+            kind="channel"
+            id={channelId}
+            title={containerLabel}
+            className="rounded p-1 text-foreground-muted transition hover:bg-surface-alt hover:text-foreground"
+          />
           <button
             onClick={close}
             aria-label="Close panel"

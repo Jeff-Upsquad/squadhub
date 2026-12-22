@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { ConversationNotificationsButton } from '../../../components/NotificationSettings';
 import ChatPanel from '../chat/ChatPanel';
 import {
   useCloseCrmTeamChat,
@@ -287,6 +288,12 @@ export default function CrmTeamChatView({ source }: { source: CrmTeamChatSource 
               >
                 {closed ? 'Closed' : 'Close chat'}
               </button>
+              <ConversationNotificationsButton
+                kind="channel"
+                id={selected.channel_id}
+                title={selected.label}
+                className="shrink-0 rounded p-1 text-[var(--sh-ink-3)] transition hover:bg-[var(--sh-hair-3)] hover:text-[var(--sh-ink)]"
+              />
               <button
                 type="button"
                 onClick={() => setSelectedId(null)}

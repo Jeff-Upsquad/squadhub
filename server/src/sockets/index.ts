@@ -251,13 +251,15 @@ export function setupSocketIO(httpServer: HttpServer) {
     io.to(room).emit('new_notification', notification as any);
     // Mirror to the native partner app via FCM (fire-and-forget; no-ops if FCM
     // is unconfigured or the user has no registered partner tokens).
-    sendPartnerPush(notification as any).catch((e) => console.error('[socket] partner push error:', e));
+    // push_mobile / push_desktop carry the user's notification preferences.
+    const allowMobile = (notification as any).push_mobile !== false;
+    if (allowMobile) sendPartnerPush(notification as any).catch((e) => console.error('[socket] partner push error:', e));
     // Fan out Web Push to every subscribed device. A live socket on the desktop
     // must not suppress the alert on a separate mobile PWA. Each device's
     // service worker suppresses its own duplicate when that device already has
     // a focused SquadHub window.
     sendWebPush(notification as any).catch((e) => console.error('[socket] web push error:', e));
-    if ((notification as any).type === 'task_reminder') {
+    if (allowMobile && (notification as any).type === 'task_reminder') {
       const n = notification as any;
       for (const appVariant of ['team', 'clients'] as const) {
         void sendChatPush(n.user_id, { title: n.title, body: n.body || 'Reminder due now', appVariant,

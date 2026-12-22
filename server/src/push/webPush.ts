@@ -13,6 +13,9 @@ export interface WebPushNotification {
   reference_id: string | null;
   // Carries routing ids (e.g. workspace_id) so the SW can deep-link the click.
   metadata?: Record<string, unknown> | null;
+  // The user's preferences for this row (missing = allowed).
+  push_mobile?: boolean;
+  push_desktop?: boolean;
 }
 
 // Configure VAPID lazily on first send so the server boots without keys (dev),
@@ -47,10 +50,16 @@ function deepLink(n: WebPushNotification): string {
 export async function sendWebPush(notification: WebPushNotification): Promise<void> {
   if (!ensureConfigured()) return;
 
+  const devices: string[] = [];
+  if (notification.push_mobile !== false) devices.push('mobile');
+  if (notification.push_desktop !== false) devices.push('desktop');
+  if (devices.length === 0) return;
+
   const { data: subs } = await supabaseAdmin
     .from('web_push_subscriptions')
     .select('id, endpoint, p256dh, auth')
-    .eq('user_id', notification.user_id);
+    .eq('user_id', notification.user_id)
+    .in('device', devices);
 
   if (!subs || subs.length === 0) return;
 

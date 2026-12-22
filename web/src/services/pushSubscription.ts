@@ -1,4 +1,5 @@
 import api from './api';
+import { currentDevice } from './browserNotifications';
 
 // VAPID public keys are base64url; PushManager.subscribe wants a BufferSource.
 // Build on an explicit ArrayBuffer so the result is Uint8Array<ArrayBuffer>
@@ -83,7 +84,7 @@ export async function subscribeToWebPush(): Promise<boolean> {
   if (!p256dh || !auth) return false;
 
   try {
-    await api.post('/push/web-register', { endpoint: sub.endpoint, p256dh, auth });
+    await api.post('/push/web-register', { endpoint: sub.endpoint, p256dh, auth, device: currentDevice() });
     return true;
   } catch (e) {
     console.warn('[push] web-register failed', e);

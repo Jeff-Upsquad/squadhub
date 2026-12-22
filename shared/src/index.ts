@@ -1809,6 +1809,7 @@ export interface SopBreachSummary {
 export type NotificationType =
   | 'announcement'
   | 'message_mention'
+  | 'channel_message'
   | 'thread_reply'
   | 'dm_received'
   | 'task_assigned'
@@ -1847,6 +1848,58 @@ export interface Notification {
   metadata: Record<string, unknown>;
   is_read: boolean;
   created_at: string;
+  // Whether the user's preferences let this row alert phones / computers.
+  // Absent on rows from an older server, which means "allowed".
+  push_mobile?: boolean;
+  push_desktop?: boolean;
+}
+
+// ---- Notification preferences ----
+// all: every new post · mentions: @you and @all · mute: only a personal @you
+export const NOTIFICATION_LEVELS = ['all', 'mentions', 'mute'] as const;
+export type NotificationLevel = (typeof NOTIFICATION_LEVELS)[number];
+
+// Categories a user can silence. They still arrive in the inbox.
+export const NOTIFICATION_CATEGORIES = ['tasks', 'reminders', 'meetings', 'learning', 'support'] as const;
+export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
+
+export interface NotificationDefaults {
+  channel_level: NotificationLevel;
+  dm_level: NotificationLevel;
+  thread_replies: boolean;
+  mobile_push: boolean;
+  desktop_push: boolean;
+  silenced_categories: NotificationCategory[];
+}
+
+// Mirrors the column defaults of public.notification_defaults.
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationDefaults = {
+  channel_level: 'mentions',
+  dm_level: 'all',
+  thread_replies: true,
+  mobile_push: true,
+  desktop_push: true,
+  silenced_categories: [],
+};
+
+/** One conversation's own choices; null follows the user's default. */
+export interface ConversationNotificationOverrides {
+  level: NotificationLevel | null;
+  thread_replies: boolean | null;
+  mobile_push: boolean | null;
+  desktop_push: boolean | null;
+}
+
+export interface ConversationNotificationSettings {
+  kind: 'channel' | 'dm';
+  id: string;
+  customized: boolean;
+  effective: {
+    level: NotificationLevel;
+    thread_replies: boolean;
+    mobile_push: boolean;
+    desktop_push: boolean;
+  };
 }
 
 // Broadcast to a user's socket room whenever any of their devices marks
