@@ -25,6 +25,7 @@ export type Notification = {
     | 'task_reminder'
     | 'mention'
     | 'message_mention'
+    | 'channel_message'
     | 'thread_reply'
     | 'dm_received'
     | 'reaction_added'
@@ -127,6 +128,7 @@ function ctxLine(n: Notification): string {
     case 'announcement': return 'Announcement';
     case 'dm_received': return 'Thread in a direct message';
     case 'message_mention': return chat?.kind === 'dm' ? 'Mention in a direct message' : 'Thread in a channel';
+    case 'channel_message': return 'New post in a channel';
     case 'thread_reply': return chat?.kind === 'dm' ? 'Reply in a direct message' : 'Reply in a channel thread';
     case 'mention': return 'Mention in a task';
     case 'task_assigned': return 'Task';

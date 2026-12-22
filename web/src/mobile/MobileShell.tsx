@@ -44,6 +44,9 @@ import AppVersionsFooter from './AppVersions';
 import type { OpenTarget } from './useMobileSpaces';
 import api from '../services/api';
 import TalentShell from './TalentShell';
+import { ConversationNotificationsButton } from '../components/NotificationSettings';
+
+type Conversation = { id: string; kind: 'channel' | 'dm' };
 
 type MTab = 'home' | 'chat' | 'inbox' | 'discover' | 'more';
 
@@ -160,7 +163,13 @@ export default function MobileShell({
   // is what the create sheet pre-selects when you tap + inside that screen.
   // `bare` drops the app-bar title: the screen paints the app's large in-body
   // header instead (TasksScreen.kt has no top bar, just back + 28sp title).
-  const [section, setSection] = useState<{ title: string; target: OpenTarget | null; bare?: boolean } | null>(null);
+  const [section, setSection] = useState<{
+    title: string;
+    target: OpenTarget | null;
+    bare?: boolean;
+    /** Set when the section is a chat, so the app bar can offer its notifications. */
+    conversation?: Conversation;
+  } | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   // null = closed; otherwise the space the sheet should pre-target (undefined
   // for the FAB, which starts with no space chosen).
@@ -202,8 +211,8 @@ export default function MobileShell({
   // ---- Drilling in / out ----------------------------------------------
   // Entering a screen pushes a history entry so the browser's Back button (and
   // Android's system back) pops it, exactly like the native app's back stack.
-  const openSection = useCallback((title: string, target: OpenTarget | null = null, bare = false) => {
-    setSection({ title, target, bare });
+  const openSection = useCallback((title: string, target: OpenTarget | null = null, bare = false, conversation?: Conversation) => {
+    setSection({ title, target, bare, conversation });
     window.history.pushState({ mshSection: true }, '');
   }, []);
 
@@ -253,7 +262,8 @@ export default function MobileShell({
     setActiveChannel(id, kind);
     setActiveSection('home');
     setHomeView('chat');
-    openSection(title);
+    // Support is a ticket desk, not a channel feed — its alerts are a default.
+    openSection(title, null, false, id === supportChannelId ? undefined : { id, kind });
   };
 
   const openMore = (t: MoreTarget) => {
@@ -478,6 +488,9 @@ export default function MobileShell({
                 </button>
                 {!section?.bare && <h1 className="msh-appbar-title">{title}</h1>}
                 {section?.bare && <span style={{ flex: 1 }} />}
+                {section?.conversation && (
+                  <ConversationNotificationsButton {...section.conversation} title={title} className="msh-appbar-btn" />
+                )}
               </div>
             )}
 

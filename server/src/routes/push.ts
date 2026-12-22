@@ -28,6 +28,8 @@ const webRegisterSchema = z.object({
   endpoint: z.string().url(),
   p256dh: z.string().min(1),
   auth: z.string().min(1),
+  // Phone or computer, so per-device preferences reach the right browser.
+  device: z.enum(['mobile', 'desktop']).optional(),
 });
 
 const webUnregisterSchema = z.object({
@@ -125,6 +127,8 @@ router.post('/web-register', async (req: Request, res: Response) => {
           endpoint: body.endpoint,
           p256dh: body.p256dh,
           auth: body.auth,
+          device:
+            body.device ?? (/Mobi|Android|iPhone|iPad/i.test(req.headers['user-agent'] || '') ? 'mobile' : 'desktop'),
           last_seen_at: new Date().toISOString(),
         },
         { onConflict: 'user_id,endpoint' },

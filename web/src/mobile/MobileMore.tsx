@@ -13,6 +13,7 @@ import { useHasMiniApp } from '../hooks/useMiniApps';
 import { useIsClient, useIsPartner } from '../hooks/useUserType';
 import { useAuthStore } from '../stores/authStore';
 import { useThemeStore } from '../stores/themeStore';
+import { useNotificationSettingsStore } from '../stores/notificationSettingsStore';
 import { MAvatar, MGroupHead, MIcon, MRow } from './MobileKit';
 import AppVersionsFooter from './AppVersions';
 
@@ -55,8 +56,8 @@ export default function MobileMore({
       <MRow
         icon={MIcon.bell}
         title="Notifications"
-        subtitle="Manage browser alerts in your browser settings"
-        onClick={onOpenAccount}
+        subtitle="Choose what alerts you, and where"
+        onClick={() => useNotificationSettingsStore.getState().open(null)}
       />
       <MRow
         icon={MIcon.resources}

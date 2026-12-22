@@ -104,6 +104,8 @@ import { useAppBadge } from '../hooks/useAppBadge';
 import { useNotificationFreshness } from '../hooks/useNotificationFreshness';
 import { useBrowserNotifications } from '../hooks/useBrowserNotifications';
 import BrowserNotificationsToggle from '../components/BrowserNotificationsToggle';
+import { ConversationNotificationsButton } from '../components/NotificationSettings';
+import { useNotificationSettingsStore } from '../stores/notificationSettingsStore';
 import { useIsMobile } from '../hooks/useIsMobile';
 import FeatureTipOverlay from '../components/FeatureTipOverlay';
 import { usePendingTips } from '../hooks/usePendingTips';
@@ -1462,6 +1464,12 @@ export default function MainLayout() {
                 </span>
               )}
               {!isDm && <ChannelContainerLink channel={channel} onOpen={openLinkedContainer} />}
+              <ConversationNotificationsButton
+                kind={isDm ? 'dm' : 'channel'}
+                id={channelId}
+                title={headerName || 'Conversation'}
+                className="sqc-pill text-[var(--sh-text-2)]"
+              />
               <button
                 type="button"
                 onClick={() => setShowChannelSettings(!showChannelSettings)}
@@ -1963,6 +1971,16 @@ export default function MainLayout() {
                 </div>
                 <div className="py-1">
                   <BrowserNotificationsToggle onCloseMenu={() => setProfileOpen(false)} />
+                  <button
+                    type="button"
+                    onClick={() => { setProfileOpen(false); useNotificationSettingsStore.getState().open(null); }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-[var(--foreground)] hover:bg-[var(--sh-hair-3)] transition"
+                  >
+                    <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+                      <path d="M18 8.6a6 6 0 1 0-12 0c0 6.4-2.4 8.2-2.4 8.2h16.8S18 15 18 8.6M13.7 20.4a2 2 0 0 1-3.4 0" />
+                    </svg>
+                    Notification settings
+                  </button>
                   <a
                     href="/download-app"
                     className="flex items-center gap-2 px-3 py-2 text-[13px] text-[var(--foreground)] hover:bg-[var(--sh-hair-3)] transition"
