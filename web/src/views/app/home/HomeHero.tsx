@@ -20,7 +20,7 @@ export default function HomeHero({ greetingPrefix, aside }: { greetingPrefix?: s
     const quarter = Math.floor(now.getMonth() / 3) + 1;
     const name = (user?.display_name || user?.email || 'there').split(/[@ ]/)[0];
     return {
-      eyebrow: `${day}, ${dt}  ·  Week ${weekNum}  ·  Q${quarter}`,
+      eyebrow: `${day}, ${dt} · Week ${weekNum} · Q${quarter}`,
       firstName: name.charAt(0).toUpperCase() + name.slice(1),
     };
   }, [user]);
@@ -36,19 +36,13 @@ export default function HomeHero({ greetingPrefix, aside }: { greetingPrefix?: s
   const quote = useMemo(() => getDailyQuote(), []);
 
   return (
-    <div className="hm-hero">
-      <div className="hm-hero-row">
-        <div className="hm-hero-lede">
-          <div className="hm-eyebrow-row">
-            <span className="hm-eyebrow">{eyebrow}</span>
-          </div>
-          <h1 className="hm-greet">
-            {greeting}, {firstName}<span className="dot">.</span>
-          </h1>
-          <p className="hm-sub">{quote}</p>
-        </div>
-        {aside ? <div className="hm-hero-aside">{aside}</div> : null}
+    <header className="hh">
+      <div className="hh-lede">
+        <span className="hh-date"><i aria-hidden="true" />{eyebrow}</span>
+        <h1 className="t-h2">{greeting}, {firstName}<span aria-hidden="true">.</span></h1>
+        <p className="t-body">{quote}</p>
       </div>
-    </div>
+      {aside}
+    </header>
   );
 }

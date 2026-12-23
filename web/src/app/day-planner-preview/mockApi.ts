@@ -158,6 +158,11 @@ function ok(config: InternalAxiosRequestConfig, data: unknown, status = 200): Ax
 
 const extraHomeTasks = new Map<string, MockTask>();
 
+// A preview can answer any request itself; `undefined` falls through to the
+// planner's own answers below.
+export type PreviewResponder = (method: string, path: string, body: any, tasks: Map<string, MockTask>) => unknown;
+let respond: PreviewResponder | undefined;
+
 const adapter: AxiosAdapter = async (config) => {
   const method = (config.method ?? 'get').toLowerCase();
   const url = new URL(config.url ?? '/', 'http://preview.local');
@@ -166,6 +171,9 @@ const adapter: AxiosAdapter = async (config) => {
   const body = typeof config.data === 'string' && config.data ? JSON.parse(config.data) : config.data ?? {};
   // A small delay keeps loading/optimistic states honest.
   await new Promise((r) => setTimeout(r, 120));
+
+  const custom = respond?.(method, path, body, allTasks);
+  if (custom !== undefined) return ok(config, custom);
 
   if (method === 'get' && path === '/pm/goals') return ok(config, { projects: [], goals: [] });
 
@@ -275,7 +283,8 @@ const adapter: AxiosAdapter = async (config) => {
 };
 
 let installed = false;
-export function installPreviewApi(extraTasks: MockTask[] = [], options: { includeExtraTasksOnHome?: boolean } = {}) {
+export function installPreviewApi(extraTasks: MockTask[] = [], options: { includeExtraTasksOnHome?: boolean; respond?: PreviewResponder } = {}) {
+  respond = options.respond;
   for (const extra of extraTasks) {
     const sample = task(extra.title, { list: LISTS.web, space: SPACES.product, ...extra });
     allTasks.set(sample.id, sample);

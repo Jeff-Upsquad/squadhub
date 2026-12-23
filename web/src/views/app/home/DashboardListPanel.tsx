@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Task } from '@squadhub/shared';
 import { usePMStore } from '../../../stores/pmStore';
+import { useSlidePresence } from '../../../hooks/useSlidePresence';
 import type { MyTasksSummary } from '../../../hooks/useMyTasksSummary';
-import { useTaskTypes } from '../../../hooks/useTaskTypes';
-import { GROUP_BY_OPTIONS, groupTasks, collapseGroupedTasks, isGroupedRow, type GroupBy } from '../../../lib/taskGrouping';
-import DashboardTaskRow from './DashboardTaskRow';
-import GroupedTaskRow from './GroupedTaskRow';
+import { useIsMobile } from '../../../hooks/useIsMobile';
+import { HomeDayHero } from './HomeTaskRow';
+import HomeSlider, { GroupMenu, SliderEmpty, SliderLoading, TileList } from './HomeSlider';
 
 const TAB_LABELS: Record<'today' | 'overdue' | 'tomorrow' | 'all', string> = {
   today: 'Today',
@@ -15,10 +14,10 @@ const TAB_LABELS: Record<'today' | 'overdue' | 'tomorrow' | 'all', string> = {
 };
 
 const EMPTY_COPY: Record<'today' | 'overdue' | 'tomorrow' | 'all', string> = {
-  today: 'Nothing scheduled for today. Enjoy the quiet.',
-  overdue: 'All clear — no overdue tasks.',
-  tomorrow: 'Tomorrow is wide open.',
-  all: 'No tasks assigned to you.',
+  today: 'Nothing scheduled for today',
+  overdue: 'All clear',
+  tomorrow: 'Tomorrow is wide open',
+  all: 'No tasks assigned to you',
 };
 
 const EMPTY_SUB: Record<'today' | 'overdue' | 'tomorrow' | 'all', string> = {
@@ -29,16 +28,11 @@ const EMPTY_SUB: Record<'today' | 'overdue' | 'tomorrow' | 'all', string> = {
 };
 
 export default function DashboardListPanel({ data, isLoading }: MyTasksSummary) {
-  const activeDashboardTab = usePMStore((s) => s.activeDashboardTab);
+  const openTab = usePMStore((s) => s.activeDashboardTab);
+  const { shown: activeDashboardTab, closing } = useSlidePresence(openTab);
   const setActiveDashboardTab = usePMStore((s) => s.setActiveDashboardTab);
-  const { data: taskTypes } = useTaskTypes();
-  const [mounted, setMounted] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
   const groupByScope = usePMStore((s) => s.groupByScope);
   const setScopedGroupBy = usePMStore((s) => s.setScopedGroupBy);
-  const fadingTaskIds = usePMStore((s) => s.fadingTaskIds);
-  const groupedExpanded = usePMStore((s) => s.groupedExpanded);
-  const toggleGroupedExpanded = usePMStore((s) => s.toggleGroupedExpanded);
   const setActiveSpace = usePMStore((s) => s.setActiveSpace);
   const setActiveSpacePage = usePMStore((s) => s.setActiveSpacePage);
   const setActiveList = usePMStore((s) => s.setActiveList);
@@ -53,47 +47,25 @@ export default function DashboardListPanel({ data, isLoading }: MyTasksSummary) 
     else { setActiveSpace(c.id); setActiveSpacePage(c.id); }
   };
 
-  const renderTaskRows = (list: Task[]) =>
-    collapseGroupedTasks(list).map((item) =>
-      isGroupedRow(item) ? (
-        <GroupedTaskRow
-          key={`grp:${item.key}`}
-          row={item}
-          expanded={!!groupedExpanded[item.key]}
-          onToggle={() => toggleGroupedExpanded(item.key)}
-          onOpenContainer={openContainer}
-          renderChild={(t) => <DashboardTaskRow key={t.id} task={t} />}
-        />
-      ) : (
-        <DashboardTaskRow key={item.id} task={item} />
-      ),
-    );
   const todayListGroupBy = usePMStore((s) => s.todayListGroupBy);
   const dashScopeKey = activeDashboardTab ? `dashboard:${activeDashboardTab}` : '';
   const groupBy = (dashScopeKey && groupByScope[dashScopeKey]) || todayListGroupBy || 'none';
 
   useEffect(() => {
-    if (activeDashboardTab) {
-      const id = requestAnimationFrame(() => setMounted(true));
-      return () => cancelAnimationFrame(id);
-    }
-    setMounted(false);
-    setScrolled(false);
-    return undefined;
-  }, [activeDashboardTab]);
-
-  useEffect(() => {
-    if (!activeDashboardTab) return undefined;
+    if (!openTab) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       const el = document.activeElement as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+      // A task opened from the slider sits on top; it closes first.
+      const st = usePMStore.getState();
+      if (st.peekTaskId || st.activeTaskId || st.groupRunPanel) return;
       setActiveDashboardTab(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeDashboardTab, setActiveDashboardTab]);
+  }, [openTab, setActiveDashboardTab]);
 
   const tasks = useMemo(() => {
     if (!data || !activeDashboardTab) return [];
@@ -103,19 +75,12 @@ export default function DashboardListPanel({ data, isLoading }: MyTasksSummary) 
     return data[activeDashboardTab] || [];
   }, [data, activeDashboardTab]);
 
-  const tz = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
-
-  const groups = useMemo(() => {
-    if (groupBy === 'none') return [];
-    return groupTasks(tasks, groupBy, tz, fadingTaskIds, taskTypes);
-  }, [tasks, groupBy, tz, fadingTaskIds, taskTypes]);
-
-  // Bucket context for the header eyebrow — a date for day buckets,
+  // Bucket context under the title — a date for day buckets,
   // a plain-words scope for the rest.
   const eyebrow = useMemo(() => {
     if (!activeDashboardTab) return '';
     const fmt = (d: Date) =>
-      d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', ' ·');
+      d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
     const now = new Date();
     if (activeDashboardTab === 'today') return fmt(now);
     if (activeDashboardTab === 'tomorrow') {
@@ -149,115 +114,41 @@ export default function DashboardListPanel({ data, isLoading }: MyTasksSummary) 
     return { count: tasks.length, urgent, oldest };
   }, [activeDashboardTab, isLoading, tasks]);
 
+  // Today puts one task first: the one being timed (or last timed while the
+  // slider was open), else the first urgent one, else the first on the list.
+  const isMobile = useIsMobile();
+  const setActiveTask = usePMStore((s) => s.setActiveTask);
+  const setPeekTask = usePMStore((s) => s.setPeekTask);
+  const timedId = usePMStore((s) => s.timers[0]?.taskId ?? null);
+  const [lastTimedId, setLastTimedId] = useState<string | null>(null);
+  useEffect(() => { if (timedId) setLastTimedId(timedId); }, [timedId]);
+  const hero = activeDashboardTab === 'today'
+    ? tasks.find((t) => t.id === timedId) ?? tasks.find((t) => t.id === lastTimedId) ?? tasks.find((t) => t.priority === 'urgent') ?? tasks[0]
+    : undefined;
+  const rest = useMemo(() => (hero ? tasks.filter((t) => t.id !== hero.id) : tasks), [tasks, hero]);
+
   if (!activeDashboardTab) return null;
 
-  const label = TAB_LABELS[activeDashboardTab];
-  const count = tasks.length;
+  const close = () => setActiveDashboardTab(null);
+  const menu = <GroupMenu value={groupBy} onChange={(next) => setScopedGroupBy(dashScopeKey, next)} />;
+  const sub = summary
+    ? `${eyebrow} · ${summary.count} ${summary.count === 1 ? 'task' : 'tasks'}${summary.oldest > 0 ? ` · oldest ${summary.oldest}d` : ''}`
+    : eyebrow;
 
   return (
-    <div className="fixed inset-0 z-[90]">
-      <div
-        className="hmp-backdrop"
-        style={{ opacity: mounted ? 1 : 0 }}
-        onClick={() => setActiveDashboardTab(null)}
-      />
-
-      <aside
-        onClick={(e) => e.stopPropagation()}
-        className="hmp"
-        style={{
-          transform: mounted ? 'translateX(0)' : 'translateX(calc(100% + 24px))',
-          transition: 'transform .42s cubic-bezier(0.23, 1, 0.32, 1), opacity .3s ease',
-          opacity: mounted ? 1 : 0,
-        }}
-      >
-        <div className="hmp-head">
-          <button
-            type="button"
-            onClick={() => setActiveDashboardTab(null)}
-            className="hmp-close"
-            title="Close"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M13 17l5-5-5-5M6 17l5-5-5-5" />
-            </svg>
-          </button>
-          <div className="hmp-head-text">
-            <div className="hmp-eyebrow">{eyebrow}</div>
-            <h3 className="hmp-title">{label}</h3>
-            {summary && (
-              <div className="hmp-summary">
-                {summary.count} {summary.count === 1 ? 'task' : 'tasks'}
-                {summary.urgent > 0 && (
-                  <>
-                    {' · '}
-                    <span className="urgent">{summary.urgent} urgent</span>
-                  </>
-                )}
-                {summary.oldest > 0 && ` · oldest ${summary.oldest}d`}
-              </div>
-            )}
-          </div>
-          <div className="hmp-head-actions">
-            <kbd className="hmp-kbd" title="Press Escape to close">esc</kbd>
-          </div>
-        </div>
-
-        <div className="hmp-groupby" data-scrolled={scrolled}>
-          <span className="glbl">Group by</span>
-          {GROUP_BY_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              className="hm-pill"
-              data-active={groupBy === opt.value}
-              onClick={() => dashScopeKey && setScopedGroupBy(dashScopeKey, opt.value)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        <div
-          className="hmp-scroll sh-view"
-          onScroll={(e) => setScrolled((e.currentTarget as HTMLDivElement).scrollTop > 2)}
-        >
-          {isLoading ? (
-            <div className="hmp-list" aria-hidden="true">
-              <div className="hm-skel" />
-              <div className="hm-skel" style={{ animationDelay: '0.15s' }} />
-              <div className="hm-skel" style={{ animationDelay: '0.3s' }} />
-            </div>
-          ) : count === 0 ? (
-            <div className="hmp-center">
-              <div className="hm-empty">
-                <div className="rule" />
-                <div className="h">{EMPTY_COPY[activeDashboardTab]}</div>
-                <div className="p">{EMPTY_SUB[activeDashboardTab]}</div>
-              </div>
-            </div>
-          ) : groupBy === 'none' ? (
-            <div className="hmp-list">
-              {renderTaskRows(tasks)}
-            </div>
-          ) : (
-            groups.map((g) => (
-              <div key={g.key} className="hm-group">
-                <div className="hm-group-head">
-                  {g.color && (
-                    <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: g.color, flex: 'none' }} />
-                  )}
-                  <span>{g.label}</span>
-                  <span className="count">· {g.tasks.length}</span>
-                </div>
-                <div className="hmp-list" style={{ paddingTop: 0 }}>
-                  {renderTaskRows(g.tasks)}
-                </div>
-              </div>
-            ))
+    <HomeSlider key={activeDashboardTab} title={TAB_LABELS[activeDashboardTab]} sub={sub} alert={summary?.urgent ? `${summary.urgent} urgent` : undefined}
+      actions={!hero && tasks.length > 0 && menu} closing={closing} onClose={close}>
+      {isLoading ? <SliderLoading /> : tasks.length === 0 ? (
+        <SliderEmpty title={EMPTY_COPY[activeDashboardTab]} sub={EMPTY_SUB[activeDashboardTab]} />
+      ) : (
+        <>
+          {hero && <HomeDayHero key={hero.id} task={hero} moves="today" onOpen={() => (isMobile ? setActiveTask(hero.id) : setPeekTask(hero.id))} />}
+          {hero && rest.length > 0 && (
+            <div className="dy-after"><h3>After that</h3><span className="t-num">{rest.length}</span>{menu}</div>
           )}
-        </div>
-      </aside>
-    </div>
+          {rest.length > 0 && <TileList tasks={rest} groupBy={groupBy} moves={activeDashboardTab === 'today' ? 'today' : 'dates'} onOpenContainer={openContainer} />}
+        </>
+      )}
+    </HomeSlider>
   );
 }

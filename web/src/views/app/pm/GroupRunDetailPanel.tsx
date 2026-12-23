@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { usePMStore } from '../../../stores/pmStore';
+import { useSlidePresence } from '../../../hooks/useSlidePresence';
 import {
   useActiveGroupRun,
   useStartGroupRun,
@@ -25,26 +26,20 @@ function formatWorkDate(value: string | null): string {
 // sections: a Start/Stop focus session with a live timer, live activity, the
 // tasks in the group, and run history.
 export default function GroupRunDetailPanel() {
-  const target = usePMStore((s) => s.groupRunPanel);
+  const openTarget = usePMStore((s) => s.groupRunPanel);
+  const { shown: target, closing } = useSlidePresence(openTarget);
   const setGroupRunPanel = usePMStore((s) => s.setGroupRunPanel);
   const setPeekTask = usePMStore((s) => s.setPeekTask);
 
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    if (!target) { setMounted(false); return undefined; }
-    const id = window.setTimeout(() => setMounted(true), 10);
-    return () => window.clearTimeout(id);
-  }, [target]);
-
-  const close = () => { setMounted(false); window.setTimeout(() => setGroupRunPanel(null), 280); };
+  const close = () => setGroupRunPanel(null);
 
   useEffect(() => {
-    if (!target) return undefined;
+    if (!openTarget) return undefined;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target]);
+  }, [openTarget]);
 
   const { data: active } = useActiveGroupRun();
   const start = useStartGroupRun();
@@ -105,20 +100,18 @@ export default function GroupRunDetailPanel() {
   };
 
   return (
-    <div className="fixed inset-0 z-[90]">
+    <div className="slide-root fixed inset-0 z-[90]" data-closing={closing || undefined}>
       <div
-        className="absolute inset-0 transition-opacity duration-300"
-        style={{ opacity: mounted ? 1 : 0, background: 'rgba(10,10,10,0.18)' }}
+        className="slide-backdrop absolute inset-0"
+        style={{ background: 'rgba(10,10,10,0.18)' }}
         onClick={close}
       />
       <aside
         onClick={(e) => e.stopPropagation()}
-        className="td-panel td-panel-luma apple td-shell absolute flex flex-col"
+        className="slide-panel td-panel td-panel-luma apple td-shell absolute flex flex-col"
         style={{
           background: 'var(--surface)',
-          transform: mounted ? 'translateX(0)' : 'translateX(calc(100% + 24px))',
-          transition: 'transform .42s cubic-bezier(0.23, 1, 0.32, 1), opacity .3s ease',
-          opacity: mounted ? 1 : 0,
+          transform: 'translateX(0)',
         }}
       >
         {/* Top bar */}

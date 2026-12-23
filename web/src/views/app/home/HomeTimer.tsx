@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { TimerType } from '@squadhub/shared';
+import { useSlidePresence } from '../../../hooks/useSlidePresence';
 import { useActiveTimer, useTimeStats, useStartTimer, useStopTimer } from '../../../hooks/useTimer';
 import { useWorkspaceStore } from '../../../stores/workspaceStore';
 import { useIsPartner } from '../../../hooks/useUserType';
+import { BreakIcon, NoWorkIcon, PlayIcon, StopIcon } from './homeUi';
 import TimeActivityPanel from '../../../components/time-activity/TimeActivityPanel';
 
 /**
@@ -50,20 +52,15 @@ function fmtDur(total: number): string {
   return `${m}m`;
 }
 
-function CtrlIcon({ running }: { running: boolean }) {
-  return running ? (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <rect x="6.5" y="6.5" width="11" height="11" rx="2.5" />
-    </svg>
-  ) : (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path d="M8 5.4v13.2a1 1 0 0 0 1.52.85l10.5-6.6a1 1 0 0 0 0-1.7L9.52 4.55A1 1 0 0 0 8 5.4z" />
-    </svg>
-  );
+function CtrlIcon({ type, running }: { type: TimerType; running: boolean }) {
+  if (running) return <StopIcon size={16} />;
+  if (type === 'work') return <PlayIcon size={17} />;
+  return type === 'break' ? <BreakIcon /> : <NoWorkIcon />;
 }
 
 export default function HomeTimer() {
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const calendar = useSlidePresence(calendarOpen || null);
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace?.id);
   // Match the context the user's own Daily Check-In uses (MainLayout passes
   // 'partners'/'teammates'), so the home clock and the Check-In Time-Tracking
@@ -132,46 +129,36 @@ export default function HomeTimer() {
 
   return (
     <>
-    <div className="hm-timer" data-state={activeType || 'idle'} style={{ '--tmr-pct': ringPct } as React.CSSProperties}>
-      <button type="button" className="hm-timer-ring" onClick={() => setCalendarOpen(true)} title="View tracked time calendar" aria-label="View tracked time calendar" aria-haspopup="dialog" aria-expanded={calendarOpen}>
-        <span className="pct">{ringPct}<small>%</small></span>
+    <div className="wc" data-state={activeType || 'idle'} style={{ '--pct': `${ringPct}%` } as React.CSSProperties}>
+      <button type="button" className="wc-ring" onClick={() => setCalendarOpen(true)} title="View tracked time calendar" aria-label="View tracked time calendar" aria-haspopup="dialog" aria-expanded={calendarOpen}>
+        <span className="t-num">{ringPct}<small>%</small></span>
       </button>
 
-      <div className="hm-timer-body">
-        {/* Readout — worked total · commitment + status · segmented day bar */}
-        <div className="hm-timer-meter">
-          <span className="worked">
-            {fmtDur(work)}
-            <em>worked</em>
-          </span>
-        </div>
-        <div className="hm-timer-readout">
+      <div className="wc-body">
+        <span className="wc-worked t-num">{fmtDur(work)}<em>worked</em></span>
+        <div className="wc-readout">
           {hasCommitment && (
-            <span className="commit">
+            <span className="t-num">
               of {fmtDur(commitment)}
               {workOfCommit !== null && ` · ${workOfCommit}%`}
             </span>
           )}
-          <span className="hm-timer-status" data-running={!!activeSession}>
-            <span className="hm-timer-dot" />
-            {activeSession ? STATUS_TEXT[activeType as TimerType] : 'Not tracking'}
-          </span>
+          <span className="wc-status" data-running={!!activeSession}><i aria-hidden="true" />{activeSession ? STATUS_TEXT[activeType as TimerType] : 'Not tracking'}</span>
         </div>
-        <div className="hm-timer-bar" data-running={!!activeSession}>
-          <div className="seg work" data-live={activeType === 'work'} style={{ width: `${workPct}%` }} />
-          <div className="seg break" data-live={activeType === 'break'} style={{ width: `${breakPct}%` }} />
-          <div className="seg nowork" data-live={activeType === 'no_work'} style={{ width: `${noWorkPct}%` }} />
+        <div className="wc-bar" aria-hidden="true">
+          <div data-seg="work" style={{ width: `${workPct}%` }} />
+          <div data-seg="break" style={{ width: `${breakPct}%` }} />
+          <div data-seg="no_work" style={{ width: `${noWorkPct}%` }} />
         </div>
       </div>
 
-      <div className="hm-timer-ctrls">
+      <div className="wc-ctrls">
         {TIMERS.map((cfg) => {
           const on = activeType === cfg.type;
           return (
             <button
               key={cfg.type}
               type="button"
-              className="hm-timer-btn"
               data-type={cfg.type}
               data-on={on}
               disabled={busy}
@@ -179,16 +166,14 @@ export default function HomeTimer() {
               title={on ? `Stop ${cfg.label.toLowerCase()}` : `Start ${cfg.label.toLowerCase()}`}
               aria-label={on ? `Stop ${cfg.label.toLowerCase()} (${fmtClock(elapsed)})` : `Start ${cfg.label.toLowerCase()}`}
             >
-              <span className="ic">
-                <CtrlIcon running={on} />
-              </span>
-              <span className="lb">{on ? fmtClock(elapsed) : cfg.label}</span>
+              <CtrlIcon type={cfg.type} running={on} />
+              <span className="t-num">{on ? fmtClock(elapsed) : cfg.label}</span>
             </button>
           );
         })}
       </div>
     </div>
-    {calendarOpen && <TimeActivityPanel workspaceId={workspaceId} context={scope.context} onClose={() => setCalendarOpen(false)} />}
+    {calendar.shown && <TimeActivityPanel closing={calendar.closing} workspaceId={workspaceId} context={scope.context} onClose={() => setCalendarOpen(false)} />}
     </>
   );
 }

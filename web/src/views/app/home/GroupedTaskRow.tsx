@@ -1,3 +1,4 @@
+import { justStarted } from '../../../hooks/justStarted';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Task } from '@squadhub/shared';
@@ -7,6 +8,9 @@ import { useUpdateTask } from '../../../hooks/useTasks';
 import { computeSnoozeTargets, useFocusTask } from '../../../hooks/useDayPlanner';
 import { useActiveGroupRun, useStartGroupRun, useStopGroupRun } from '../../../hooks/useGroupRuns';
 import DatePicker from '../pm/DatePicker';
+import { DayTiles, type DayTile } from './HomeDays';
+import { openProps } from './useHomeTask';
+import { ChevronIcon, MoveIcon, OpenIcon, PlayIcon, StopIcon } from './homeUi';
 import {
   DND_GROUP_CONTAINER_ID,
   DND_GROUP_CONTAINER_TYPE,
@@ -34,6 +38,7 @@ export default function GroupedTaskRow({
   onOpenContainer,
   renderChild,
   draggable = false,
+  variant,
 }: {
   row: GroupedRow;
   expanded: boolean;
@@ -43,7 +48,11 @@ export default function GroupedTaskRow({
   // When true (Day Planner), the collapsed header is draggable onto the
   // calendar, where it becomes ONE combined block sized to the summed estimate.
   draggable?: boolean;
+  // My Home looks: a list row, a row in the dark In progress tray, or a slider
+  // tile. Left out, the row keeps the compact Day Planner look.
+  variant?: 'row' | 'tray' | 'tile';
 }) {
+  const [moveOpen, setMoveOpen] = useState(false);
   const setGroupRunPanel = usePMStore((s) => s.setGroupRunPanel);
   const setFocusBucket = usePMStore((s) => s.setFocusBucket);
   const focusBuckets = usePMStore((s) => s.focusBuckets);
@@ -62,6 +71,7 @@ export default function GroupedTaskRow({
   const { data: activeRun } = useActiveGroupRun();
   const startRun = useStartGroupRun();
   const stopRun = useStopGroupRun();
+  const isFresh = (!!activeRun?.run && activeRun.run.group_key === groupKey && !activeRun.run.ended_at && justStarted(new Date(activeRun.run.started_at).getTime())) || undefined;
   const isRunningHere = !!activeRun?.run && activeRun.run.group_key === groupKey && !activeRun.run.ended_at;
 
   // All tasks in a rendered group share a focus bucket (collapseGroupedTasks
@@ -188,6 +198,97 @@ export default function GroupedTaskRow({
       } as any);
     }
   };
+
+  if (variant) {
+    const run = (action: (e: React.MouseEvent) => void) => (e: React.MouseEvent) => { action(e); setMoveOpen(false); };
+    const day = (label: string, target: { iso: string }): DayTile => ({
+      label,
+      dim: new Date(target.iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      onPick: run((e) => moveWorkDate(e, target.iso)),
+    });
+    const tiles: DayTile[] = [
+      ...(groupBucket ? [{ label: 'Focus list', dim: 'section', onPick: run((e) => moveTo(e, null)) }] : []),
+      ...(groupBucket !== 'evening' ? [{ label: 'Evening', dim: 'after 3 PM', onPick: run((e) => moveTo(e, 'evening')) }] : []),
+      ...(groupBucket !== 'night' ? [{ label: 'Night', dim: 'after 7 PM', onPick: run((e) => moveTo(e, 'night')) }] : []),
+      day('Today', snoozeTargets.today),
+      day('Tomorrow', snoozeTargets.tomorrow),
+      day('Weekend', snoozeTargets.saturday),
+      day('Next week', snoozeTargets.nextMonday),
+      { label: 'Pick a date', dim: `all ${row.count} tasks`, onPick: (e) => { e.stopPropagation(); setDateAnchor(e.currentTarget.getBoundingClientRect()); } },
+      { label: 'Remove', dim: 'from focus list', onPick: run(removeFromFocus) },
+    ];
+    const name = row.container.name;
+    const count = `${row.count} ${row.count === 1 ? 'task' : 'tasks'}`;
+    const chevron = (className: string) => (
+      <button type="button" className={className} aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Expand'} ${name}`}
+        onClick={(e) => { e.stopPropagation(); onToggle(); }}><ChevronIcon className="hr-turn" /></button>
+    );
+    const open = (className: string) => onOpenContainer && (
+      <button type="button" className={className} title={`Open ${name}`} aria-label={`Open ${row.container.type} ${name}`}
+        onClick={(e) => { e.stopPropagation(); onOpenContainer(row.container); }}><OpenIcon /></button>
+    );
+    const move = (className: string) => (
+      <button type="button" className={className} title="Move group" aria-label={`Move group ${name}`} aria-expanded={moveOpen}
+        onClick={(e) => { e.stopPropagation(); setMoveOpen((v) => !v); }}><MoveIcon /></button>
+    );
+    const play = (className: string) => (
+      <button type="button" className={className} title={isRunningHere ? 'Stop group session' : 'Start group session'}
+        aria-label={`${isRunningHere ? 'Stop' : 'Start'} group session for ${name}`} onClick={toggleTimer}>{isRunningHere ? <StopIcon /> : <PlayIcon />}</button>
+    );
+    const days = moveOpen && <DayTiles tiles={tiles} label={`Move group ${name}`} />;
+    const opens = openProps(openPanel, `${name} group session`);
+    return (
+      <>
+        {variant === 'row' && (
+          <div className="hs-item" data-open={moveOpen}>
+            <div className="hs-row" data-live={isRunningHere} data-fresh={isFresh} {...opens}>
+              {chevron('hr-check')}
+              <div className="tl-main">
+                <div className="hr-text hr-line"><span className="hr-title" data-group>{name}</span><span className="hr-parent t-num">{count}</span></div>
+                <span className="tl-acts">{move('tl-act')}</span>
+              </div>
+              <div /><span className="hs-when" /><span className="hs-time" />
+              {play('tl-play')}
+              {open('tl-act hs-open')}
+            </div>
+            {days && <div className="hs-days">{days}</div>}
+          </div>
+        )}
+        {variant === 'tray' && (
+          <div className="op-item op-host" data-live={isRunningHere} data-fresh={isFresh} data-open={moveOpen}>
+            <div className="op-r" {...opens}>
+              {chevron('op-box op-chev')}
+              <span className="hr-line op-line"><span className="hr-title" data-group>{name}</span><span className="hr-parent t-num">{count}</span></span>
+              <span className="op-swap" />
+              <span className="op-hov">{open('op-ic')}{move('op-ic')}</span>
+              {play('op-play')}
+              <span className="hr-ava-gap" />
+            </div>
+            {days}
+          </div>
+        )}
+        {variant === 'tile' && (
+          <div className={expanded ? 'tp-wrap' : 'tp-wrap tp-stack'}>
+            <div className="tp-tile" data-live={isRunningHere} data-fresh={isFresh} data-open={moveOpen}>
+              <div className="tp-row" {...opens}>
+                {chevron('nw-ok tp-chev')}
+                <div className="tp-main"><span className="tp-title hr-ell">{name}</span><div className="tp-by t-num">{count} grouped</div></div>
+                <span className="tp-acts">{open('tp-act')}{move('tp-act')}</span>
+                {play('tp-play')}
+              </div>
+              {days}
+            </div>
+          </div>
+        )}
+        {dateAnchor && createPortal(
+          <DatePicker anchorRect={dateAnchor} value={row.tasks[0]?.work_date ?? null} mode="datetime" onChange={applyWorkDate}
+            onClose={() => { setDateAnchor(null); setMoveOpen(false); }} />,
+          document.body,
+        )}
+        {expanded && row.tasks.map((t) => renderChild(t))}
+      </>
+    );
+  }
 
   return (
     <>

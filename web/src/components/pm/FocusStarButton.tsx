@@ -10,12 +10,15 @@ export default function FocusStarButton({
   variant,
   className = '',
   stopPropagation = false,
+  tip = false,
 }: {
   active: boolean;
   onToggle: (focused: boolean) => void;
   variant: FocusStarVariant;
   className?: string;
   stopPropagation?: boolean;
+  /** The surrounding toolbar draws its own tooltip from `data-tip`. */
+  tip?: boolean;
 }) {
   const [motion, setMotion] = useState<{ key: number; direction: 'on' | 'off' } | null>(null);
   const label = active ? 'Remove from Focus Today' : 'Add to Focus Today';
@@ -43,7 +46,8 @@ export default function FocusStarButton({
       }}
       aria-label={label}
       aria-pressed={active}
-      title={label}
+      title={tip ? undefined : label}
+      data-tip={tip ? label : undefined}
     >
       <span key={`glyph-${motion?.key ?? 0}`} className="focus-star-glyph" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill={active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

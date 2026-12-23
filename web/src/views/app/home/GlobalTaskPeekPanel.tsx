@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { usePMStore } from '../../../stores/pmStore';
 import { useTask } from '../../../hooks/useTasks';
+import { useSlidePresence } from '../../../hooks/useSlidePresence';
 import { useIsAdmin } from '../../../hooks/usePermissions';
 import { canAtLeast } from '../../../lib/access';
 import api from '../../../services/api';
@@ -12,7 +13,8 @@ import TaskDetailPanel from '../pm/TaskDetailPanel';
 // positions itself on the left via the .td-shell[data-peek="true"] CSS rules.
 export default function GlobalTaskPeekPanel() {
   const peekTaskId = usePMStore((s) => s.peekTaskId);
-  const { data: task } = useTask(peekTaskId);
+  const { shown: shownTaskId, closing } = useSlidePresence(peekTaskId);
+  const { data: task } = useTask(shownTaskId);
   const listId = (task as any)?.list_id as string | undefined;
 
   const { data: listData } = useQuery({
@@ -47,7 +49,7 @@ export default function GlobalTaskPeekPanel() {
 
   const isAdmin = useIsAdmin();
 
-  if (!peekTaskId || !listId) return null;
+  if (!shownTaskId || !listId) return null;
 
   const statuses: SpaceStatus[] =
     spaceData?.space_statuses || spaceData?.statuses || listData?.space_statuses || [];
@@ -65,7 +67,8 @@ export default function GlobalTaskPeekPanel() {
       folderId={folderId ?? null}
       folderName={folderData?.name || null}
       listName={listData?.name || null}
-      taskIdOverride={peekTaskId}
+      taskIdOverride={shownTaskId}
+      closing={closing}
       isPeek
     />
   );

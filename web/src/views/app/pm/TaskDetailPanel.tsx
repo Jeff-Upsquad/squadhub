@@ -39,7 +39,7 @@ import ListPickerCombobox from './ListPickerCombobox';
 import LabelPicker from './LabelPicker';
 import { useDetachLabel } from '../../../hooks/useLabels';
 import TaskAttachments, { type TaskAttachmentsHandle } from './TaskAttachments';
-import { useTaskAttachments, useDeleteTaskAttachment } from '../../../hooks/useTaskAttachments';
+import { useTaskAttachments } from '../../../hooks/useTaskAttachments';
 import { usePanelFileDrop } from './usePanelFileDrop';
 import { linkifyText } from '../../../lib/linkify';
 import { URL_PATTERN, splitTrailingPunct, toHref } from '../../../lib/urlPattern';
@@ -68,10 +68,16 @@ import EstimatePopover from '../../../components/pm/EstimatePopover';
 import RecurrenceDurationConfirm from '../../../components/pm/RecurrenceDurationConfirm';
 import LogTimePopover from '../../../components/pm/LogTimePopover';
 import { formatDuration } from '../../../lib/timeDuration';
+import { justStarted } from '../../../hooks/justStarted';
+import { formatClock } from '../../../lib/formatDuration';
 import AddEntrySplitButton from './AddEntrySplitButton';
 import TaskDetailMoreMenu from './TaskDetailMoreMenu';
 import { TaskSnoozeButton } from './TaskSnooze';
 import TaskRelationshipsModal from '../../../components/pm/TaskRelationshipsModal';
+import { AudioAttachmentPlayer, VoiceNoteRecorder } from './TaskVoiceNotes';
+import { avatarColor, initialOf } from './taskPeople';
+import TaskPanelComments from './TaskPanelComments';
+import { PanelIcon, PanelSection } from './taskPanelUi';
 
 // Build-agent ⚡ "Build now" button — PAUSED (user instruction, 2026-10-18).
 // Flip to true to re-show it in both panel headers. The server-side agent
@@ -97,20 +103,6 @@ function formatPlanDate(iso: string | null | undefined): string {
     : new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-}
-
-/** "Just now" / "5m ago" / "3h ago" / "Yesterday" / "Sep 24" for comment stamps. */
-function formatCommentTime(iso: string): string {
-  const d = new Date(iso);
-  const mins = Math.floor((Date.now() - d.getTime()) / 60000);
-  if (mins < 1) return 'Just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
 }
 
 function formatCreatedAt(iso: string): string {
@@ -154,23 +146,6 @@ const PRIORITY_NAME: Record<TaskPriority, string> = {
   none: 'None',
 };
 
-function hashHue(input: string): number {
-  let h = 0;
-  for (let i = 0; i < input.length; i++) h = (h * 31 + input.charCodeAt(i)) | 0;
-  return Math.abs(h) % 360;
-}
-
-function avatarColor(seed: string | undefined | null): string {
-  if (!seed) return 'oklch(0.6 0.1 260)';
-  return `oklch(0.6 0.12 ${hashHue(seed)})`;
-}
-
-function initialOf(name: string | undefined | null): string {
-  if (!name) return '?';
-  const parts = name.trim().split(/\s+/).slice(0, 2);
-  return parts.map(p => p[0]?.toUpperCase() || '').join('') || '?';
-}
-
 function formatDueRelative(iso: string | null | undefined): { text: string; accent: boolean } {
   if (!iso) return { text: 'No due date', accent: false };
   // Date-only strings ("YYYY-MM-DD") must be parsed as LOCAL dates — otherwise
@@ -195,6 +170,22 @@ function formatDueRelative(iso: string | null | undefined): { text: string; acce
   else if (delta === -1) prefix = 'Yesterday';
   const text = time ? `${prefix} · ${time}` : prefix;
   return { text, accent: delta <= 0 };
+}
+
+/** A date as the desktop panel shows it: the day, and how far off it is. A range
+ *  is only late once its `end` has passed. */
+function dateFact(iso: string | null | undefined, done = false, end?: string | null): { main: string; sub: string; late: boolean } {
+  if (!iso) return { main: '', sub: '', late: false };
+  const day = (v: string) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(v);
+    return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date().setHours(0, 0, 0, 0)) / 86_400_000);
+  };
+  const delta = day(iso);
+  const [label, time = ''] = formatDueRelative(iso).text.split(' · ');
+  const past = end ? day(end) : delta;
+  if (past < 0) return { main: label, sub: done ? '' : `${-past} day${past === -1 ? '' : 's'} late`, late: !done };
+  return { main: label, sub: delta > 1 ? `in ${delta} days` : delta >= 0 ? time : '', late: false };
 }
 
 // ── Activity feed rendering ────────────────────────────────────────────────
@@ -391,6 +382,7 @@ export default function TaskDetailPanel({
   listName,
   taskIdOverride,
   isPeek = false,
+  closing = false,
 }: {
   statuses: SpaceStatus[];
   listId: string;
@@ -408,6 +400,8 @@ export default function TaskDetailPanel({
    *  data-peek="true" for CSS, and routes close + subtask-open through the
    *  peek slot rather than the global active slot. */
   isPeek?: boolean;
+  /** Sliding out: still on screen, no longer interactive. */
+  closing?: boolean;
 }) {
   const pmStore = usePMStore();
   const { activeTaskId, timers, timerSegmentStart } = pmStore;
@@ -554,24 +548,23 @@ export default function TaskDetailPanel({
   // Activity is fetched only once its (collapsed-by-default) section is opened.
   const { data: activityFeed } = useTaskActivity(effectiveTaskId, showActivity);
   const [commentFocus, setCommentFocus] = useState(false);
-  // Comment composer toolbar: @ inserts a mention trigger, the clip attaches
-  // files to the task, the mic starts the voice-note recorder below.
-  const commentFieldRef = useRef<HTMLDivElement | null>(null);
-  const commentFileRef = useRef<HTMLInputElement | null>(null);
-  const voiceStartRef = useRef<(() => void) | null>(null);
-  const insertMention = () => {
-    const el = commentFieldRef.current?.querySelector('textarea, input') as HTMLTextAreaElement | HTMLInputElement | null;
-    if (!el) return;
-    el.focus();
-    const needsSpace = el.value.length > 0 && !/\s$/.test(el.value.slice(0, el.selectionStart ?? el.value.length));
-    // execCommand keeps React's onChange + the picker's @-detection in the loop.
-    document.execCommand('insertText', false, needsSpace ? ' @' : '@');
-  };
   const [estimateAnchor, setEstimateAnchor] = useState<DOMRect | null>(null);
   const [recurConfirm, setRecurConfirm] = useState<{ anchor: DOMRect | null; minutes: number | null } | null>(null);
   const [logTimeAnchor, setLogTimeAnchor] = useState<DOMRect | null>(null);
   const [timerElapsed, setTimerElapsed] = useState(0);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  // The desktop panel clamps long descriptions; measured so "Show more" only
+  // appears when something is hidden.
+  const descRef = useRef<HTMLSpanElement | null>(null);
+  const [descOpen, setDescOpen] = useState(false);
+  const [descLong, setDescLong] = useState(false);
+  useEffect(() => { setDescOpen(false); }, [effectiveTaskId]);
+  useEffect(() => {
+    const el = descRef.current;
+    if (!task?.description) setDescLong(false);
+    else if (el && !descOpen) setDescLong(el.scrollHeight > el.clientHeight + 2);
+  }, [task?.description, editing, descOpen, isMobile]);
 
   // "Build now" — dispatches the task into the build-agent pipeline
   // (workflows/agent-build.md). Flashes the bolt green for a few seconds so
@@ -593,21 +586,7 @@ export default function TaskDetailPanel({
   const [detailsCollapsed, setDetailsCollapsed] = useState(false);
   const [collapsedSecs, setCollapsedSecs] = useState<Record<string, boolean>>({});
   const toggleSec = (key: string) => setCollapsedSecs((prev) => ({ ...prev, [key]: !prev[key] }));
-  const secOpen = (key: string) => isMobile || !collapsedSecs[key];
-  const secToggle = (key: string, title: string) => (
-    <button
-      type="button"
-      className="td-sec-toggle"
-      data-open={secOpen(key) ? 'true' : undefined}
-      aria-expanded={secOpen(key)}
-      onClick={() => toggleSec(key)}
-    >
-      <svg className="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        <path d="m6 9 6 6 6-6" />
-      </svg>
-      <span className="title">{title}</span>
-    </button>
-  );
+  const secOpen = (key: string) => !collapsedSecs[key];
   const [addPickerOpen, setAddPickerOpen] = useState(false);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [priorityMenuOpen, setPriorityMenuOpen] = useState(false);
@@ -640,7 +619,6 @@ export default function TaskDetailPanel({
   const justOpenedSubtaskSectionRef = useRef(false);
   const checklistTitleInputRef = useRef<HTMLInputElement | null>(null);
   const justOpenedChecklistTitleRef = useRef(false);
-  const [mounted, setMounted] = useState(false);
   const [mainCelebrating, setMainCelebrating] = useState(false);
   const [celebratingSubtaskId, setCelebratingSubtaskId] = useState<string | null>(null);
   // Completion-time prompts. `subtaskId` set = the prompt targets a subtask row
@@ -655,16 +633,12 @@ export default function TaskDetailPanel({
   const [flagDetail, setFlagDetail] = useState<any>(null);
 
   useEffect(() => {
-    if (!effectiveTaskId) { setMounted(false); return undefined; }
+    if (!effectiveTaskId) return;
     setNewSubtaskTitle(null);
     setNewSubtaskSectionTitle(null);
     setNewSubtaskSectionId(null);
     setNewChecklistTitle(null);
     setChecklistFocusId(null);
-    // Defer one tick so the initial off-screen transform paints before the
-    // mounted state flips — keeps the slide-in animation visible.
-    const id = window.setTimeout(() => setMounted(true), 0);
-    return () => window.clearTimeout(id);
   }, [effectiveTaskId]);
 
   useEffect(() => {
@@ -731,6 +705,31 @@ export default function TaskDetailPanel({
     justOpenedChecklistTitleRef.current = false;
   }, [newChecklistTitle !== null]);
 
+  // Escape first closes whatever is open on top of the panel. Returns false
+  // when nothing was.
+  const closeTopPopup = useRef((): boolean => false);
+  closeTopPopup.current = () => {
+    if (document.querySelector('.td-entry-split-menu')) return true; // closes itself
+    const popups: [boolean, () => void][] = [
+      [moreMenuOpen, () => setMoreMenuOpen(false)],
+      [movePickerOpen, () => setMovePickerOpen(false)],
+      [addPickerOpen, () => setAddPickerOpen(false)],
+      [priorityMenuOpen, () => setPriorityMenuOpen(false)],
+      [assigneePickerOpen, () => setAssigneePickerOpen(false)],
+      [labelPickerOpen, () => setLabelPickerOpen(false)],
+      [workDateOpen, () => setWorkDateOpen(false)],
+      [workEndDateOpen, () => setWorkEndDateOpen(false)],
+      [startDateOpen, () => setStartDateOpen(false)],
+      [dueDateOpen, () => setDueDateOpen(false)],
+      [repeatOpen, () => setRepeatOpen(false)],
+      [relationshipsOpen, () => setRelationshipsOpen(false)],
+      [!!estimateAnchor, () => setEstimateAnchor(null)],
+      [!!logTimeAnchor, () => setLogTimeAnchor(null)],
+    ];
+    const open = popups.filter(([isOpen]) => isOpen);
+    open.forEach(([, close]) => close());
+    return open.length > 0;
+  };
   useEffect(() => {
     if (!effectiveTaskId) return undefined;
     const onKey = (e: KeyboardEvent) => {
@@ -748,6 +747,7 @@ export default function TaskDetailPanel({
       const el = document.activeElement as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+      if (closeTopPopup.current()) return;
       setActiveTask(null);
     };
     window.addEventListener('keydown', onKey);
@@ -1278,6 +1278,8 @@ export default function TaskDetailPanel({
       await navigator.clipboard.writeText(
         `${window.location.origin}${window.location.pathname}?task=${task.id}`
       );
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 1400);
     } catch { /* noop */ }
   };
 
@@ -1323,7 +1325,6 @@ export default function TaskDetailPanel({
     setActiveTask(null);
   };
 
-  const priorityLabel = task ? PRIORITY_LABEL[(task.priority || 'none') as TaskPriority] : null;
   const assignees = task?.assignees || [];
   const due = formatDueRelative(task?.due_date);
   const { data: attachmentsData = [], refetch: refetchAttachments } = useTaskAttachments(task?.id || null);
@@ -1341,8 +1342,9 @@ export default function TaskDetailPanel({
   const subtaskSectionIds = new Set(subtaskSections.map((section) => section.id));
   const subtaskDone = subtasks.filter((s: any) => s.status === 'done' || s.status === 'closed' || s.status === 'cancelled').length;
   const checklistItems = (checklists || []).flatMap((c) => c.items || []);
+  const checklistDone = checklistItems.filter((i) => i.is_done).length;
   const progressTotal = subtasks.length + checklistItems.length;
-  const progressDone = subtaskDone + checklistItems.filter((i) => i.is_done).length;
+  const progressDone = subtaskDone + checklistDone;
 
   const renderSubtaskRow = (st: any) => {
     const stDone = st.status === 'done' || st.status === 'closed' || st.status === 'cancelled';
@@ -1407,33 +1409,693 @@ export default function TaskDetailPanel({
       return { icon, body, t: e.created_at };
     });
 
+  // ── Desktop panel ────────────────────────────────────────────────────────
+  const anchorOf = (e: React.MouseEvent) => (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const startEditing = (field: 'title' | 'description') => {
+    if (!task || !canEdit) return;
+    setEditing(field);
+    setEditValue(task[field] || '');
+  };
+  const chevronDown = <PanelIcon d="m6 9 6 6 6-6" size={13} weight={2.2} />;
+  const crumbArrow = <PanelIcon d="m9 6 6 6-6 6" size={11} />;
+
+  // Two-step title links: plain titles keep click-to-edit; titles containing a
+  // URL render links inert until armed (1st click arms + reveals Edit, 2nd
+  // click opens via openExternalUrl).
+  const titleSegments = (title: string): ReactNode[] | null => {
+    const matches = [...title.matchAll(new RegExp(URL_PATTERN, 'gi'))];
+    if (!matches.length) return null;
+    const segs: ReactNode[] = [];
+    let last = 0;
+    const plain = (text: string) => {
+      if (text) segs.push(<span key={`t${segs.length}`} onClick={() => startEditing('title')}>{text}</span>);
+    };
+    for (const m of matches) {
+      const start = m.index ?? 0;
+      plain(title.slice(last, start));
+      const { url, tail } = splitTrailingPunct(m[0]);
+      const href = toHref(url);
+      segs.push(
+        <a
+          key={`l${segs.length}`}
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-armed={titleLinksArmed || undefined}
+          title={titleLinksArmed ? `Open link: ${href}` : 'Click once to enable this link, again to open'}
+          onClick={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            if (titleLinksArmed) openExternalUrl(href);
+            else setTitleLinksArmed(true);
+          }}
+        >
+          {url}
+        </a>,
+      );
+      if (tail) segs.push(<span key={`p${segs.length}`}>{tail}</span>);
+      last = start + m[0].length;
+    }
+    plain(title.slice(last));
+    return segs;
+  };
+
+  const renderPanelSubtask = (st: any) => {
+    const stDone = st.status === 'done' || st.status === 'closed' || st.status === 'cancelled' || celebratingSubtaskId === st.id;
+    const person = st.assignees?.[0];
+    const isTracking =
+      timers.some((t) => t.taskId === st.id) ||
+      (activeWorkBlock.data?.task.id === st.id && !activeWorkBlock.data?.run.ended_at);
+    return (
+      <div key={st.id} className="tx-tr" data-done={stDone || undefined} data-live={isTracking || undefined}>
+        <button type="button" className="tx-ok" data-done={stDone || undefined} disabled={!canEdit} aria-label={stDone ? `Reopen ${st.title}` : `Complete ${st.title}`} onClick={(e) => void handleSubtaskToggle(st, e)}>
+          <PanelIcon d="m5 12.5 4.5 4.5L19 7" size={13} weight={2.6} />
+        </button>
+        <button type="button" className="tx-t" onClick={() => setActiveTask(st.id)}>{st.title}</button>
+        {st.display_number != null && <span className="tx-c">SQ-{String(st.display_number).padStart(3, '0')}</span>}
+        <span className="tx-c tx-date">{st.due_date ? formatPlanDate(st.due_date) : '—'}</span>
+        {person ? (
+          <span className="tx-av" style={{ background: avatarColor(person.id || person.email) }} title={person.display_name || person.email}>{initialOf(person.display_name || person.email)}</span>
+        ) : <span className="tx-av tx-no" title="Not assigned" />}
+      </div>
+    );
+  };
+
+  const startedAt = isWorkBlockRunForThisTask
+    ? new Date(activeWorkBlock.data!.run.started_at).getTime()
+    : timers.find((t) => t.taskId === task?.id)?.startedAt;
+  const isFresh = (isAnyRunningForThisTask && justStarted(startedAt)) || undefined;
+  const timeSoFar = (task?.time_tracked || 0) + (isAnyRunningForThisTask ? timerElapsed : 0);
+  const dueFact = dateFact(task?.due_date, isDone);
+  const workEnd = task?.metadata?.work_end_date as string | null | undefined;
+  const workFact = dateFact(task?.work_date, isDone, workEnd);
+  const titleParts = task ? titleSegments(task.title) : null;
+  const hasPlace = !!task?.parent_task || secondaryLists.length > 0;
+
+  const renderDesktopPanel = () => (
+    <aside
+      onClick={(e) => e.stopPropagation()}
+      {...(canEdit && task ? panelHandlers : {})}
+      className="slide-panel tdx"
+      aria-label="Task"
+      data-peek={isPeek ? 'true' : undefined}
+      // The resting transform keeps fixed-position children anchored to the panel.
+      style={{ transform: 'translateX(0)' }}
+    >
+      {panelDragActive && canEdit && task && <div aria-hidden className="tx-drop">Drop files to attach</div>}
+
+      <header className="tx-hd">
+        <button type="button" className="tx-ib" title="Close" aria-label="Close" onClick={() => setActiveTask(null)}>
+          <PanelIcon d="M13 17l5-5-5-5M6 17l5-5-5-5" size={17} />
+        </button>
+        {spaceName && (
+          <nav className="tx-cr" aria-label="Where this task lives">
+            <button type="button" onClick={goToSpace} title={`Go to ${spaceName}`}>
+              <span className="tx-em" style={{ background: spaceColor || 'var(--solid)', color: spaceColor ? undefined : 'var(--onsolid)' }}>{initialOf(spaceName)[0]}</span>
+              {spaceName}
+            </button>
+            {folderName && <>{crumbArrow}<button type="button" onClick={goToFolder} title={`Go to ${folderName}`}>{folderName}</button></>}
+            {listName && <>{crumbArrow}<button type="button" className="tx-here" onClick={goToList} title={`Go to ${listName}`}>{listName}</button></>}
+          </nav>
+        )}
+        {/* "+" links the task into another list, the arrow moves it. Both pickers
+            also open from the ⋮ menu and hang from these buttons. */}
+        {spaceName && workspaceId && canEdit && (
+          <span className="tx-lists">
+            <ListPickerCombobox
+              workspaceId={workspaceId}
+              selectedListId={null}
+              selectedListName={null}
+              initialSpaceId={spaceId ?? null}
+              open={addPickerOpen}
+              onOpenChange={setAddPickerOpen}
+              onChange={(newListId) => {
+                if (!task || newListId === listId) return; // already its primary list
+                if (secondaryLists.some((p) => p.list_id === newListId)) return; // already added
+                addToLists.mutate([newListId]);
+              }}
+              renderTrigger={({ toggle }) => (
+                <button type="button" className="tx-ib" onClick={toggle} title="Add to another list" aria-label="Add to another list"><PanelIcon d="M12 5v14M5 12h14" /></button>
+              )}
+            />
+            <ListPickerCombobox
+              workspaceId={workspaceId}
+              selectedListId={listId}
+              selectedListName={listName ?? null}
+              initialSpaceId={spaceId ?? null}
+              open={movePickerOpen}
+              onOpenChange={setMovePickerOpen}
+              onChange={(newListId) => {
+                if (task && newListId !== listId) updateTask.mutate({ id: task.id, list_id: newListId });
+              }}
+              renderTrigger={({ toggle }) => (
+                <button type="button" className="tx-ib" onClick={toggle} title="Move to another list" aria-label="Move to another list"><PanelIcon d="M13 4H6.5A2.5 2.5 0 004 6.5v11A2.5 2.5 0 006.5 20H13M9.5 12H20M16.5 8.5 20 12l-3.5 3.5" weight={1.8} /></button>
+              )}
+            />
+          </span>
+        )}
+        <span className="tx-gap" />
+        <div className="tx-tb" role="toolbar" aria-label="Task actions">
+          {task && (
+            <>
+              <FocusStarButton active={isFocused} variant="panel" className="tx-ib" tip onToggle={(focused) => focusTask.mutate({ id: task.id, focused })} />
+              <GoalTaskFlag taskId={task.id} size={18} className="tx-ib" tip />
+              {canEdit && !isDone && <TaskSnoozeButton task={task} className="tx-ib" tip />}
+              {BUILD_AGENT_UI_ENABLED && canEdit && !isDone && (
+                <button type="button" className="tx-ib" onClick={handleDispatchBuild} disabled={dispatchBuild.isPending} data-c={dispatchFlash || undefined} data-tip={dispatchFlash ? 'Sent to the build agent' : 'Build now'} aria-label="Build now">
+                  <PanelIcon d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" size={18} weight={1.7} />
+                </button>
+              )}
+              <i />
+              <button type="button" className="tx-ib" data-tip="Relationships" aria-label="Relationships" onClick={() => setRelationshipsOpen(true)}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="6" cy="17.5" r="2.75" /><circle cx="18" cy="6.5" r="2.75" /><path d="M8.75 17.5H10a2.5 2.5 0 0 0 2.5-2.5V9A2.5 2.5 0 0 1 15 6.5h.25" /></svg>
+              </button>
+            </>
+          )}
+          <button type="button" className="tx-ib" data-c={linkCopied || undefined} data-tip={linkCopied ? 'Link copied' : 'Copy link'} aria-label={linkCopied ? 'Link copied' : 'Copy link'} onClick={handleCopyLink}>
+            {linkCopied
+              ? <PanelIcon d="m5 12.5 4.5 4.5L19 7" size={18} weight={2.2} />
+              : <PanelIcon d="M9.5 7.75H7.25a4.25 4.25 0 0 0 0 8.5H9.5M14.5 7.75h2.25a4.25 4.25 0 0 1 0 8.5H14.5M9 12h6" size={18} weight={1.6} />}
+          </button>
+          <i />
+          <div className="relative">
+            <button type="button" className="tx-ib" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded={moreMenuOpen} onClick={() => setMoreMenuOpen((v) => !v)}>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden><circle cx="12" cy="5" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="12" cy="19" r="1.7" /></svg>
+            </button>
+            <TaskDetailMoreMenu
+              open={moreMenuOpen}
+              onClose={() => setMoreMenuOpen(false)}
+              canEdit={canEdit}
+              workspaceId={workspaceId}
+              taskId={task?.id}
+              onMoveToList={() => setMovePickerOpen(true)}
+              onAddToList={() => setAddPickerOpen(true)}
+              onDelete={handleDelete}
+              onAddToGoal={() => task && useGoalsUI.getState().pickGoalFor(task.id)}
+              onRelationships={() => setRelationshipsOpen(true)}
+              onReportSop={() => setShowReport(true)}
+            />
+          </div>
+        </div>
+        {task && canEdit && (isAnyRunningForThisTask ? (
+          <button type="button" className="tx-bt tx-y t-num" data-fresh={isFresh} title="Stop timer" onClick={handleStopTimer}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden><rect x="5" y="5" width="14" height="14" rx="3" /></svg>
+            {/* A time block shows this run; a task shows everything logged so far. */}
+            Stop · {formatClock(isWorkBlockRunForThisTask ? timerElapsed : timeSoFar)}
+          </button>
+        ) : (
+          <button type="button" className="tx-bt tx-s" onClick={handleStartTimer}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M7 4.6c0-1.2 1.3-1.9 2.3-1.3l11 7.4c.9.6.9 2 0 2.6l-11 7.4c-1 .6-2.3-.1-2.3-1.3z" /></svg>
+            Start timer
+          </button>
+        ))}
+      </header>
+
+      {(!task || isLoading) ? <p className="tx-none">Loading…</p> : (
+        <div className="tx-body">
+          <div className="tx-scr tx-main">
+            <div className="tx-hw">
+              {hasPlace && (
+                <>
+                  <span className="tx-ln" aria-hidden />
+                  <div className="tx-cx">
+                    {task.parent_task && (
+                      <button type="button" className="tx-pa" title={`Open parent task: ${task.parent_task.title}`} onClick={() => setActiveTask(task.parent_task!.id)}>
+                        <span>Subtask of</span><b>{task.parent_task.title}</b><PanelIcon d="m9 6 6 6-6 6" size={12} weight={2.2} />
+                      </button>
+                    )}
+                    {secondaryLists.map((p, i) => (
+                      <span key={p.list_id} className="tx-al" data-first={(!task.parent_task && i === 0) || undefined}>
+                        {i === 0 && <span>Also in</span>}
+                        <span className="tx-path">
+                          {p.space_name && (
+                            <button type="button" className="tx-pa" title={`Go to ${p.space_name}`} onClick={() => goToPathSpace(p)}>
+                              <i className="tx-em" style={{ background: p.space_color || 'var(--solid)', color: p.space_color ? undefined : 'var(--onsolid)' }}>{initialOf(p.space_name)[0]}</i>{p.space_name}
+                            </button>
+                          )}
+                          {p.folder_name && <>{crumbArrow}<button type="button" className="tx-pa" title={`Go to ${p.folder_name}`} onClick={() => goToPathFolder(p)}>{p.folder_name}</button></>}
+                          {crumbArrow}
+                          <button type="button" className="tx-pa" title={`Go to ${p.list_name}`} onClick={() => goToPathList(p)}><b>{p.list_name}</b></button>
+                          {canEdit && (
+                            <button type="button" className="tx-ib" title="Remove from this list" aria-label={`Remove from ${p.list_name}`} onClick={() => removeFromList.mutate(p.list_id)}><PanelIcon d="M18 6L6 18M6 6l12 12" size={12} weight={2.2} /></button>
+                          )}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
+              <button type="button" className="tx-tk" title={isDone ? 'Reopen' : 'Complete'} aria-label={isDone ? 'Mark incomplete' : 'Mark complete'} disabled={!canEdit} onClick={handleToggleDone}>
+                <span className="tx-ok" data-done={isDone || mainCelebrating || undefined}><PanelIcon d="m5 12.5 4.5 4.5L19 7" size={16} weight={2.6} /></span>
+              </button>
+              <div className="tx-name">
+                {editing === 'title' ? (
+                  <textarea
+                    ref={titleEditRef}
+                    autoFocus
+                    rows={1}
+                    className="tx-ed tx-tt"
+                    aria-label="Task name"
+                    value={editValue}
+                    onChange={(e) => { setEditValue(e.target.value); autoGrow(e.target); }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSave('title'); }
+                      if (e.key === 'Escape') { e.stopPropagation(); setEditing(null); }
+                    }}
+                    onBlur={() => handleSave('title')}
+                  />
+                ) : titleParts ? (
+                  <div ref={titleWrapRef}>
+                    <h2 className="tx-ed tx-tt" data-done={isDone || undefined}>{titleParts}</h2>
+                    <p className="tx-hint">
+                      {titleLinksArmed ? 'Link ready: click it again to open. Click elsewhere or Esc to cancel.' : 'Title contains a link: click it once to enable, again to open.'}
+                      {titleLinksArmed && canEdit && <button type="button" className="tx-ch" onClick={() => startEditing('title')}>Edit title</button>}
+                    </p>
+                  </div>
+                ) : (
+                  <h2><button type="button" className="tx-ed tx-tt" title={canEdit ? 'Click to edit the name' : undefined} disabled={!canEdit} data-done={isDone || undefined} onClick={() => startEditing('title')}>{task.title}</button></h2>
+                )}
+                {editing === 'description' ? (
+                  <textarea
+                    ref={descEditRef}
+                    autoFocus
+                    rows={4}
+                    className="tx-ed tx-dd"
+                    aria-label="Description"
+                    placeholder="Add a description"
+                    value={editValue}
+                    onChange={(e) => { setEditValue(e.target.value); autoGrow(e.target); }}
+                    onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setEditing(null); } }}
+                    onBlur={() => handleSave('description')}
+                  />
+                ) : (canEdit || task.description) && (
+                  // Not a <button>: the text can hold links of its own.
+                  <div
+                    className="tx-ed tx-dd"
+                    role={canEdit ? 'button' : undefined}
+                    tabIndex={canEdit ? 0 : undefined}
+                    title={canEdit ? 'Click to edit the description' : undefined}
+                    onClick={() => startEditing('description')}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); startEditing('description'); } }}
+                  >
+                    {task.description ? <span className={descOpen ? 'tx-ds tx-all' : 'tx-ds'} ref={descRef}>{linkifyText(task.description)}</span> : 'Add a description'}
+                  </div>
+                )}
+                {editing !== 'description' && descLong && (
+                  <button type="button" className="tx-more" onClick={() => setDescOpen((v) => !v)}>{descOpen ? 'Show less' : 'Show more'}</button>
+                )}
+              </div>
+            </div>
+
+            <div className="tx-card tx-mt tx-fx" data-live={isAnyRunningForThisTask || undefined}>
+              <div className="tx-f1" data-fresh={isFresh}>
+                <div className="tx-l">Time logged</div>
+                {/* Opens for everyone; the popover itself is read-only below member access. */}
+                <button type="button" className="tx-b t-num" title="Time logged" onClick={(e) => setLogTimeAnchor(anchorOf(e))}>
+                  {isAnyRunningForThisTask ? formatClock(timeSoFar) : formatTracked(task.time_tracked) || <span className="tx-mut">Add time</span>}
+                </button>
+                <button type="button" className="tx-s" title="Change estimate" disabled={!canEdit} onClick={(e) => setEstimateAnchor(anchorOf(e))}>
+                  {task.time_estimate ? `of ${formatDuration(task.time_estimate)}` : canEdit && 'Estimate'}
+                </button>
+              </div>
+              <div>
+                <div className="tx-l">Due
+                  <button type="button" title={task.start_date ? 'Change start date' : 'Set start date'} disabled={!canEdit} onClick={(e) => { setStartDateAnchor(anchorOf(e)); setStartDateOpen((v) => !v); }}>
+                    {task.start_date ? `from ${dateFact(task.start_date).main}` : canEdit && 'Add start'}
+                  </button>
+                </div>
+                <button type="button" className="tx-b" data-late={dueFact.late || undefined} title={task.due_date ? `Due ${due.text}` : 'Set due date'} disabled={!canEdit} onClick={(e) => { setDueDateAnchor(anchorOf(e)); setDueDateOpen((v) => !v); }}>
+                  {dueFact.main || <span className="tx-mut">{canEdit ? 'Set date' : 'None'}</span>}
+                </button>
+                {dueFact.sub && <span className="tx-s">{dueFact.sub}</span>}
+              </div>
+              <div>
+                <div className="tx-l">Work date
+                  <button type="button" title={workEnd ? 'Change work end date' : 'Set work end date'} disabled={!canEdit} onClick={(e) => { setWorkEndDateAnchor(anchorOf(e)); setWorkEndDateOpen((v) => !v); }}>
+                    {workEnd ? `to ${dateFact(workEnd).main}` : canEdit && 'Add end'}
+                  </button>
+                </div>
+                <button type="button" className="tx-b" data-late={workFact.late || undefined} title={task.work_date ? 'Change work date' : 'Set work date'} disabled={!canEdit} onClick={(e) => { setWorkDateAnchor(anchorOf(e)); setWorkDateOpen((v) => !v); }}>
+                  {workFact.main || <span className="tx-mut">{canEdit ? 'Set date' : 'None'}</span>}
+                </button>
+                {workFact.sub && <span className="tx-s">{workFact.sub}</span>}
+              </div>
+              <div>
+                <div className="tx-l">Priority</div>
+                <button type="button" className="tx-b tx-pri" data-late={task.priority === 'emergency' || undefined} disabled={!canEdit} title="Change priority" onClick={(e) => { setPriorityAnchor(anchorOf(e)); setPriorityMenuOpen((v) => !v); }}>
+                  {task.priority && task.priority !== 'none' ? PRIORITY_NAME[task.priority as TaskPriority].replace(' Priority', '') : <span className="tx-mut">None</span>}
+                  {canEdit && <span className="tx-mut">{chevronDown}</span>}
+                </button>
+              </div>
+            </div>
+
+            <StageStatusRow
+              defs={taskCatalog}
+              value={taskStatusCategory || null}
+              originalStatus={(task.metadata as any)?.original_status}
+              canEdit={canEdit}
+              groupName={catalogGroup?.name}
+              onChange={(key: TaskStatusKey) => updateTask.mutate({ id: task.id, status: key } as any)}
+            />
+
+            {/* One mounted card whether or not there are files, so uploads in
+                flight survive the first one landing; CSS order moves it to the
+                end while it is empty. */}
+            <PanelSection title="Files" compact count={attachmentCount || 'None yet'} order={attachmentCount ? undefined : 9} open={secOpen('files')} onToggle={() => toggleSec('files')}>
+              <div hidden={!secOpen('files')}>
+                <TaskAttachments key={task.id} ref={attachmentsRef} taskId={task.id} canEdit={canEdit} excludeAudio variant="tiles" />
+              </div>
+            </PanelSection>
+
+            <PanelSection title="Details" compact open={!detailsCollapsed} onToggle={() => setDetailsCollapsed((v) => !v)}>
+              {!detailsCollapsed && (
+                <div className="tx-kv">
+                  <div>
+                    <span className="tx-k">Assignee</span>
+                    <div className="tx-val">
+                      {assignees.length > 0 ? (
+                        <button type="button" className="tx-vb" disabled={!canEdit} onClick={(e) => { setAssigneeAnchorRect(anchorOf(e)); setAssigneePickerOpen((v) => !v); }}>
+                          <span className="tx-avs">
+                            {assignees.slice(0, 3).map((u) => (
+                              <span key={u.id} className="tx-av" style={{ background: avatarColor(u.id || u.email) }} title={u.display_name || u.email}>{initialOf(u.display_name || u.email)}</span>
+                            ))}
+                          </span>
+                          <span className="tx-ell">{assignees.length === 1 ? (assignees[0].display_name || assignees[0].email) : `${assignees.length} assignees`}</span>
+                        </button>
+                      ) : <span className="tx-mut">Unassigned</span>}
+                      {canEdit && (
+                        <button type="button" className="tx-ib" title={assignees.length ? 'Change assignees' : 'Assign someone'} aria-label={assignees.length ? 'Change assignees' : 'Assign someone'} onClick={(e) => { setAssigneeAnchorRect(anchorOf(e)); setAssigneePickerOpen((v) => !v); }}>
+                          <PanelIcon d="M12 5v14M5 12h14" size={14} />
+                        </button>
+                      )}
+                      {canEdit && assignees.length === 0 && currentUser?.id && (
+                        <button type="button" className="tx-ch" onClick={() => updateTask.mutate({ id: task.id, assignee_ids: [currentUser.id] })}>Assign to me</button>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="tx-k">Type</span>
+                    <div className="tx-val">
+                      {canChangeType && selectableTypes.length > 1
+                        ? <TaskTypePicker taskTypes={selectableTypes} current={displayType} canEdit={canEdit} onChange={handleTypeChange} />
+                        : displayType?.name || <span className="tx-mut">—</span>}
+                    </div>
+                  </div>
+                  {/* A routine shows its rule, a copy links back to its routine,
+                      and a plain task can become a routine here. */}
+                  <div className={elapsedTodaySeconds > 0 ? undefined : 'tx-w'}>
+                    <span className="tx-k">Repeat</span>
+                    <div className="tx-val">
+                      {task.recurring_parent_id ? (
+                        <button type="button" className="tx-vb" title="Open the routine this task came from" onClick={() => setActiveTask(task.recurring_parent_id!)}>Part of a routine<PanelIcon d="M7 17L17 7M9 7h8v8" size={13} /></button>
+                      ) : (
+                        <button type="button" className="tx-vb" disabled={!canEdit} onClick={(e) => { setRepeatAnchor(anchorOf(e)); setRepeatOpen((v) => !v); }}>
+                          {task.recurrence
+                            ? `${describeTaskRecurrence(task.recurrence as TaskRecurrence)}${task.recurrence_paused ? ' · Paused' : ''}`
+                            : <span className="tx-mut">Does not repeat</span>}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {elapsedTodaySeconds > 0 && (
+                    <div>
+                      <span className="tx-k">Elapsed (idle)</span>
+                      <div className="tx-val"><span title="Idle-day time elapsed for this space today. Edit it in the space's Reports tab.">{formatTracked(elapsedTodaySeconds) || '0m'}</span></div>
+                    </div>
+                  )}
+                  <div className="tx-w">
+                    <span className="tx-k">Labels</span>
+                    <div className="tx-val">
+                      {(task.tags || []).map((t) => (
+                        <span key={t.id} className="tx-ch">
+                          <i className="tx-dot" style={{ background: t.color || '#6b7280' }} />{t.name}
+                          {canEdit && <button type="button" aria-label={`Remove ${t.name}`} onClick={() => detachLabel.mutate(t.id)}><PanelIcon d="M18 6L6 18M6 6l12 12" size={11} weight={2.4} /></button>}
+                        </span>
+                      ))}
+                      {canEdit
+                        ? <button type="button" className="tx-ib" title="Add label" aria-label="Add label" onClick={(e) => { setLabelAnchorRect(anchorOf(e)); setLabelPickerOpen((v) => !v); }}><PanelIcon d="M12 5v14M5 12h14" size={14} /></button>
+                        : !task.tags?.length && <span className="tx-mut">None</span>}
+                    </div>
+                  </div>
+                  {(task.source_kind === 'course' || task.source_kind === 'sop' || task.source_kind === 'post' || task.source_kind === 'knowledge') && (
+                    <div className="tx-w">
+                      <span className="tx-k">Resource</span>
+                      <div className="tx-val">
+                        <button type="button" className="tx-ch" onClick={openLearning}>
+                          Open {task.source_kind === 'sop' ? 'SOP' : task.source_kind === 'course' ? 'Course' : task.source_kind === 'knowledge' ? 'Knowledge Doc' : 'Post'}
+                          <PanelIcon d="M7 17L17 7M9 7h8v8" size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <div className="tx-w">
+                    <span className="tx-k">Created by</span>
+                    <div className="tx-val">
+                      {task.creator ? (
+                        <>
+                          <span className="tx-av" style={{ background: avatarColor(task.creator.id || task.creator.email) }}>{initialOf(task.creator.display_name || task.creator.email)}</span>
+                          {task.creator.display_name || task.creator.email}
+                          <span className="tx-mut">
+                            {task.created_at && formatCreatedAt(task.created_at)}
+                            {task.created_via && task.created_via !== 'unknown' && ` · via ${CLIENT_SOURCE_LABELS[task.created_via as TaskClientSource] ?? task.created_via}`}
+                          </span>
+                        </>
+                      ) : <span className="tx-mut">—</span>}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </PanelSection>
+
+            {customFields.length > 0 && (
+              <PanelSection title={currentType?.key === 'video_edit_task' ? 'Video Editing Brief' : currentType?.key === 'design_task' ? 'Design Details' : `${currentType?.name} details`}>
+                <div className="td-design-form">
+                  {(isSpecializedType ? groupDesignFields(customFields) : customFields.map((f) => [f])).map((group) => {
+                    const fields = group.map((field) => (
+                      <CustomFieldRow
+                        key={field.id}
+                        field={field}
+                        value={customValues[field.key]}
+                        onChange={(v) => updateCustomField(field.key, v)}
+                        otherValue={customValues[field.key + '_other']}
+                        onOtherChange={(v) => updateCustomField(field.key + '_other', v)}
+                        canEdit={canEdit}
+                      />
+                    ));
+                    return group.length === 2 ? <div className="td-field-pair" key={group[0].id}>{fields}</div> : fields;
+                  })}
+                </div>
+              </PanelSection>
+            )}
+
+            {isWorkBlock && (
+              <PanelSection title="Time block"><WorkBlockSections task={task} canEdit={!!canEdit} /></PanelSection>
+            )}
+
+            <PanelSection
+              title="Subtasks"
+              count={subtasks.length ? `${subtaskDone}/${subtasks.length}` : undefined}
+              progress={subtasks.length ? subtaskDone / subtasks.length : undefined}
+              open={secOpen('subtasks')}
+              onToggle={() => toggleSec('subtasks')}
+              action={canEdit && (
+                <AddEntrySplitButton
+                  label="Add subtask"
+                  sectionLabel="Create subtask section"
+                  onAdd={startSubtask}
+                  onAddSection={() => {
+                    setCollapsedSecs((prev) => ({ ...prev, subtasks: false }));
+                    setNewSubtaskTitle(null);
+                    justOpenedSubtaskSectionRef.current = true;
+                    setNewSubtaskSectionTitle('');
+                  }}
+                  disabled={newSubtaskTitle !== null || newSubtaskSectionTitle !== null}
+                />
+              )}
+            >
+              {secOpen('subtasks') && (subtasks.length > 0 || subtaskSections.length > 0 || canEdit) && (
+                <div className="tx-rows">
+                  {subtasks.filter((st: any) => !subtaskSectionIds.has(st.metadata?.subtask_section_id)).map(renderPanelSubtask)}
+                  {subtaskSections.map((section) => (
+                    <div key={section.id} className="contents">
+                      <div className="tx-sc">{section.title}</div>
+                      {subtasks.filter((st: any) => st.metadata?.subtask_section_id === section.id).map(renderPanelSubtask)}
+                    </div>
+                  ))}
+                  {canEdit && newSubtaskSectionTitle !== null && (
+                    <label className="tx-in">
+                      <PanelIcon d="M5 7h14M5 12h10M5 17h14" weight={1.8} />
+                      <input
+                        ref={subtaskSectionInputRef}
+                        autoFocus
+                        aria-label="Section name"
+                        placeholder="Section name, Enter to create"
+                        value={newSubtaskSectionTitle}
+                        onChange={(e) => setNewSubtaskSectionTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+                          else if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.dataset.cancel = 'true'; e.currentTarget.blur(); }
+                        }}
+                        onBlur={(e) => {
+                          if (e.currentTarget.dataset.cancel === 'true') { setNewSubtaskSectionTitle(null); return; }
+                          if (justOpenedSubtaskSectionRef.current) return;
+                          addSubtaskSection(newSubtaskSectionTitle);
+                        }}
+                      />
+                    </label>
+                  )}
+                  {canEdit && (newSubtaskTitle !== null ? (
+                    <label className="tx-in">
+                      <PanelIcon d="M12 5v14M5 12h14" />
+                      <input
+                        ref={subtaskInputRef}
+                        autoFocus
+                        aria-label="New subtask"
+                        placeholder="New subtask, Enter to add"
+                        value={newSubtaskTitle}
+                        onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') { e.preventDefault(); addSubtask(newSubtaskTitle, true); }
+                          else if (e.key === 'Escape') { e.stopPropagation(); setNewSubtaskTitle(null); }
+                        }}
+                        onBlur={() => { if (!justOpenedSubtaskRef.current) addSubtask(newSubtaskTitle, false); }}
+                      />
+                    </label>
+                  ) : (
+                    <button type="button" className="tx-in" onPointerDown={(e) => { e.preventDefault(); startSubtask(e); }} onClick={startSubtask}><PanelIcon d="M12 5v14M5 12h14" />New subtask, Enter to add</button>
+                  ))}
+                </div>
+              )}
+            </PanelSection>
+
+            <PanelSection
+              title="Checklist"
+              count={checklistItems.length ? `${checklistDone}/${checklistItems.length}` : undefined}
+              progress={checklistItems.length ? checklistDone / checklistItems.length : undefined}
+              open={secOpen('checklist')}
+              onToggle={() => toggleSec('checklist')}
+              action={canEdit && (
+                <AddEntrySplitButton
+                  label="Add checklist"
+                  sectionLabel="Create checklist section"
+                  onAdd={startChecklistItem}
+                  onAddSection={() => {
+                    setCollapsedSecs((prev) => ({ ...prev, checklist: false }));
+                    justOpenedChecklistTitleRef.current = true;
+                    setNewChecklistTitle('');
+                  }}
+                  disabled={newChecklistTitle !== null}
+                />
+              )}
+            >
+              {secOpen('checklist') && (
+                <div className="tx-rows">
+                  {canEdit && newChecklistTitle !== null && (
+                    <label className="tx-in">
+                      <PanelIcon d="M5 7h14M5 12h10M5 17h14" weight={1.8} />
+                      <input
+                        ref={checklistTitleInputRef}
+                        autoFocus
+                        aria-label="Checklist name"
+                        placeholder="Checklist name, Enter to create"
+                        value={newChecklistTitle}
+                        onChange={(e) => setNewChecklistTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') submitNewChecklistTitle(newChecklistTitle);
+                          else if (e.key === 'Escape') { e.stopPropagation(); setNewChecklistTitle(null); }
+                        }}
+                        onBlur={() => { if (!justOpenedChecklistTitleRef.current) submitNewChecklistTitle(newChecklistTitle); }}
+                      />
+                    </label>
+                  )}
+                  {(checklists || []).map((cl) => (
+                    <div key={cl.id} className="contents">
+                      <div className="tx-sc tx-cl">
+                        {cl.title}
+                        {canEdit && <button type="button" title="Delete checklist" aria-label={`Delete ${cl.title}`} onClick={() => { if (confirm(`Delete checklist "${cl.title}"?`)) deleteChecklist.mutate(cl.id); }}><PanelIcon d="M18 6L6 18M6 6l12 12" size={13} weight={2.2} /></button>}
+                      </div>
+                      {(cl.items || []).map((item) => (
+                        <div key={item.id} className="tx-tr tx-item" data-done={item.is_done || undefined}>
+                          <button type="button" className="tx-ok" data-done={item.is_done || undefined} disabled={!canEdit} aria-label={`${item.is_done ? 'Untick' : 'Tick'} ${item.content}`} onClick={() => updateChecklistItem.mutate({ id: item.id, is_done: !item.is_done })}>
+                            <PanelIcon d="m5 12.5 4.5 4.5L19 7" size={13} weight={2.6} />
+                          </button>
+                          <span className="tx-t">{item.content}</span>
+                          {canEdit && <button type="button" className="tx-ib tx-x" title="Delete item" aria-label={`Delete ${item.content}`} onClick={() => deleteChecklistItem.mutate(item.id)}><PanelIcon d="M18 6L6 18M6 6l12 12" size={12} weight={2.2} /></button>}
+                        </div>
+                      ))}
+                      {canEdit && (
+                        <label className="tx-in">
+                          <PanelIcon d="M12 5v14M5 12h14" />
+                          <input
+                            ref={(node) => { checklistInputRefs.current[cl.id] = node; }}
+                            aria-label={`Add item to ${cl.title}`}
+                            placeholder="Add item"
+                            value={newItemDrafts[cl.id] || ''}
+                            onChange={(e) => setNewItemDrafts((prev) => ({ ...prev, [cl.id]: e.target.value }))}
+                            onKeyDown={(e) => {
+                              if (e.key !== 'Enter') return;
+                              const val = (newItemDrafts[cl.id] || '').trim();
+                              if (!val) return;
+                              createChecklistItem.mutate({ checklistId: cl.id, content: val });
+                              setNewItemDrafts((prev) => ({ ...prev, [cl.id]: '' }));
+                            }}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  ))}
+                  {!checklists?.length && newChecklistTitle === null && (canEdit
+                    ? <button type="button" className="tx-in" onClick={startChecklistItem}><PanelIcon d="M12 5v14M5 12h14" />Add item</button>
+                    : <p className="tx-none">No checklists.</p>)}
+                </div>
+              )}
+            </PanelSection>
+          </div>
+
+          <TaskPanelComments
+            task={task}
+            spaceId={spaceId}
+            canEdit={canEdit}
+            comments={comments || []}
+            voiceNotes={audioAttachments}
+            highlightId={highlightCommentId}
+            activity={activityItems}
+            showActivity={showActivity}
+            onToggleActivity={() => setShowActivity((v) => !v)}
+            text={commentText}
+            mentions={commentMentions}
+            onText={(t, m) => { setCommentText(t); setCommentMentions(m); }}
+            onSend={handleAddComment}
+            sending={addComment.isPending}
+            onAttach={(files) => attachmentsRef.current?.addFiles(files)}
+            onVoiceSaved={() => refetchAttachments()}
+          />
+        </div>
+      )}
+    </aside>
+  );
+
   return (
-    <div className={`fixed inset-0 z-[90]${isMobile ? ' td-mobile-root' : ''}`}>
-      {/* Backdrop — no blur, subtle dark tint only */}
+    <div className={`slide-root fixed inset-0 z-[90]${isMobile ? ' td-mobile-root' : ''}`} data-closing={closing || undefined}>
+      {/* Backdrop — no blur; a peek only tints, its host has dimmed the page */}
       <div
-        className="absolute inset-0 transition-opacity duration-300"
-        style={{
-          opacity: mounted ? 1 : 0,
-          background: 'rgba(10,10,10,0.18)',
-        }}
+        className="slide-backdrop absolute inset-0"
+        style={{ background: isMobile || isPeek ? 'rgba(10,10,10,0.18)' : 'rgba(6,7,8,.55)' }}
         onClick={() => setActiveTask(null)}
       />
 
-      {/* Floating drawer */}
+      {!isMobile ? renderDesktopPanel() : (
       <aside
         onClick={(e) => e.stopPropagation()}
         {...(canEdit && task ? panelHandlers : {})}
-        className={`td-panel td-panel-luma apple td-shell absolute flex flex-col${isMobile ? '' : ' td-compact'}`}
+        className="slide-panel td-panel td-panel-luma apple td-shell absolute flex flex-col"
         data-peek={isPeek ? 'true' : undefined}
-        data-mobile={isMobile ? 'true' : undefined}
+        data-mobile="true"
         style={{
-          background: isMobile ? '#ffffff' : 'var(--surface)',
-          // Peek slides in from the LEFT; primary slides in from the right.
-          transform: mounted
-            ? 'translateX(0)'
-            : isPeek ? 'translateX(calc(-100% - 24px))' : 'translateX(calc(100% + 24px))',
-          transition: isMobile ? 'none' : 'transform .42s cubic-bezier(0.23, 1, 0.32, 1), opacity .3s ease',
-          opacity: mounted ? 1 : 0,
+          background: '#ffffff',
+          // Slides in via .slide-panel (peek from the left). The resting transform
+          // keeps fixed-position children anchored to the panel.
+          transform: 'translateX(0)',
         }}
       >
         {panelDragActive && canEdit && task && (
@@ -1451,7 +2113,7 @@ export default function TaskDetailPanel({
             </div>
           </div>
         )}
-        {isMobile && task && (
+        {task && (
           <div className="td-m-hero">
             <div className="td-m-hero-nav">
               <button type="button" className="td-m-hero-icon" aria-label="Back" onClick={() => setActiveTask(null)}>
@@ -1672,267 +2334,6 @@ export default function TaskDetailPanel({
           </div>
         )}
 
-        {/* Top bar — task code chip + breadcrumb + actions */}
-        <div className="td-head td-head-luma flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setActiveTask(null)}
-            className="td-nav-btn"
-            title="Close"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M13 17l5-5-5-5M6 17l5-5-5-5" />
-            </svg>
-          </button>
-          <span className="td-head-divider" aria-hidden />
-          {spaceName && (() => {
-            // Clickable breadcrumb — each segment navigates the underlying view
-            // to that space / folder / list (see goToSpace/goToFolder/goToList).
-            const crumb = (
-              <span className="td-bcrumb">
-                <button type="button" className="td-bcrumb-part" onClick={goToSpace} title={`Go to ${spaceName}`}>
-                  <span className="emblem" style={{ background: spaceColor || 'var(--sh-ink)' }}>
-                    {initialOf(spaceName)[0]}
-                  </span>
-                  <span className="name">{spaceName}</span>
-                </button>
-                {folderName && (
-                  <>
-                    <svg className="sep" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m9 6 6 6-6 6" /></svg>
-                    <button type="button" className="td-bcrumb-part" onClick={goToFolder} title={`Go to ${folderName}`}>
-                      <span className="name">{folderName}</span>
-                    </button>
-                  </>
-                )}
-                {listName && (
-                  <>
-                    <svg className="sep" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m9 6 6 6-6 6" /></svg>
-                    <button type="button" className="td-bcrumb-part td-bcrumb-list" onClick={goToList} title={`Go to ${listName}`}>
-                      <span className="name">{listName}</span>
-                    </button>
-                  </>
-                )}
-              </span>
-            );
-            if (!(workspaceId && canEdit)) return crumb;
-            // Editors get two actions right after the path: "+" links the task
-            // into another list (multi-homing), the arrow moves it. Both pickers
-            // are also reachable from the ⋯ menu and anchor on these buttons.
-            return (
-              <span className="td-path">
-                {crumb}
-                <span className="td-path-seg">
-                <ListPickerCombobox
-                  workspaceId={workspaceId}
-                  selectedListId={null}
-                  selectedListName={null}
-                  initialSpaceId={spaceId ?? null}
-                  open={addPickerOpen}
-                  onOpenChange={setAddPickerOpen}
-                  onChange={(newListId) => {
-                    if (!task) return;
-                    if (newListId === listId) return; // already its primary list
-                    if (secondaryLists.some((p) => p.list_id === newListId)) return; // already added
-                    addToLists.mutate([newListId]);
-                  }}
-                  renderTrigger={({ toggle }) => (
-                    <button type="button" className="td-path-btn" onClick={toggle} title="Add to another list" aria-label="Add to another list">
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
-                        <path d="M12 5v14M5 12h14" />
-                      </svg>
-                    </button>
-                  )}
-                />
-                <ListPickerCombobox
-                  workspaceId={workspaceId}
-                  selectedListId={listId}
-                  selectedListName={listName ?? null}
-                  initialSpaceId={spaceId ?? null}
-                  open={movePickerOpen}
-                  onOpenChange={setMovePickerOpen}
-                  onChange={(newListId) => {
-                    if (task && newListId !== listId) {
-                      updateTask.mutate({ id: task.id, list_id: newListId });
-                    }
-                  }}
-                  renderTrigger={({ toggle }) => (
-                    <button type="button" className="td-path-btn" onClick={toggle} title="Move to another list" aria-label="Move to another list">
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                        <path d="M13 4H6.5A2.5 2.5 0 004 6.5v11A2.5 2.5 0 006.5 20H13" />
-                        <path d="M9.5 12H20M16.5 8.5 20 12l-3.5 3.5" />
-                      </svg>
-                    </button>
-                  )}
-                />
-                </span>
-              </span>
-            );
-          })()}
-          <div className="flex-1" />
-          {task && (
-            <>
-              <FocusStarButton
-                active={isFocused}
-                variant="panel"
-                className="td-nav-btn td-focus-star"
-                onToggle={(focused) => focusTask.mutate({ id: task.id, focused })}
-              />
-              <GoalTaskFlag taskId={task.id} size={16} className="td-nav-btn" />
-              {canEdit && !isDone && <TaskSnoozeButton task={task} className="td-nav-btn" />}
-              {BUILD_AGENT_UI_ENABLED && canEdit && !isDone && (
-                <button
-                  type="button"
-                  onClick={handleDispatchBuild}
-                  className="td-nav-btn"
-                  disabled={dispatchBuild.isPending}
-                  title={dispatchFlash ? 'Dispatched — the build agent will pick it up shortly' : 'Build now — dispatch to the build agent'}
-                  aria-label="Build now"
-                  style={dispatchFlash ? { color: 'var(--sh-success, #22c55e)' } : undefined}
-                >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill={dispatchFlash ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                  </svg>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setRelationshipsOpen(true)}
-                className="td-nav-btn"
-                title="Relationships"
-                aria-label="Task relationships"
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                </svg>
-              </button>
-            </>
-          )}
-          <button type="button" onClick={handleCopyLink} className="td-nav-btn" title="Copy link">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" />
-              <path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" />
-            </svg>
-          </button>
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setMoreMenuOpen((v) => !v)}
-              className="td-nav-btn"
-              data-active={moreMenuOpen}
-              title="More actions"
-              aria-label="More actions"
-              aria-haspopup="menu"
-              aria-expanded={moreMenuOpen}
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-                <circle cx="5" cy="12" r="1.5" />
-                <circle cx="12" cy="12" r="1.5" />
-                <circle cx="19" cy="12" r="1.5" />
-              </svg>
-            </button>
-            <TaskDetailMoreMenu
-              open={moreMenuOpen}
-              onClose={() => setMoreMenuOpen(false)}
-              canEdit={canEdit}
-              workspaceId={workspaceId}
-              taskId={task?.id}
-              onMoveToList={() => setMovePickerOpen(true)}
-              onAddToList={() => setAddPickerOpen(true)}
-              onDelete={handleDelete}
-              onAddToGoal={() => task && useGoalsUI.getState().pickGoalFor(task.id)}
-              onRelationships={() => setRelationshipsOpen(true)}
-              onReportSop={() => setShowReport(true)}
-            />
-          </div>
-          {task && canEdit && (
-            isAnyRunningForThisTask ? (
-              <button type="button" onClick={handleStopTimer} className="td-pill-btn" data-running="true" title="Stop timer">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
-                  <rect x="6" y="6" width="12" height="12" rx="1" />
-                </svg>
-                {/* Work-block pill shows current run elapsed; regular task pill
-                    shows total tracked + this session's elapsed (legacy display). */}
-                {formatSeconds(isWorkBlockRunForThisTask ? timerElapsed : (task.time_tracked || 0) + timerElapsed)}
-              </button>
-            ) : (
-              <button type="button" onClick={handleStartTimer} className="td-pill-btn" title="Start timer">
-                <svg className="accent-icon" width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
-                Start timer
-              </button>
-            )
-          )}
-        </div>
-
-        {/* Secondary lists — the task also appears in these lists (multi-homing).
-            Rendered as paths below the primary breadcrumb; each removable. */}
-        {secondaryLists.length > 0 && (
-          <div className="td-also shrink-0">
-            <span className="td-also-label">Also in</span>
-            <div className="td-also-paths">
-              {secondaryLists.map((p) => (
-                <span key={p.list_id} className="td-also-path" title="Also appears in this list — click to open">
-                  {p.space_name && (
-                    <>
-                      <button
-                        type="button"
-                        className="td-also-seg"
-                        onClick={() => goToPathSpace(p)}
-                        title={`Go to ${p.space_name}`}
-                      >
-                        <span
-                          className="td-also-emblem"
-                          style={{ background: p.space_color || 'var(--sh-ink)' }}
-                        >
-                          {initialOf(p.space_name)[0]}
-                        </span>
-                        {p.space_name}
-                      </button>
-                    </>
-                  )}
-                  {p.folder_name && (
-                    <>
-                      <span className="td-also-sep">›</span>
-                      <button
-                        type="button"
-                        className="td-also-seg"
-                        onClick={() => goToPathFolder(p)}
-                        title={`Go to ${p.folder_name}`}
-                      >
-                        {p.folder_name}
-                      </button>
-                    </>
-                  )}
-                  <span className="td-also-sep">›</span>
-                  <button
-                    type="button"
-                    className="td-also-seg td-also-list"
-                    onClick={() => goToPathList(p)}
-                    title={`Go to ${p.list_name}`}
-                  >
-                    {p.list_name}
-                  </button>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      className="td-also-remove"
-                      title="Remove from this list"
-                      aria-label={`Remove from ${p.list_name}`}
-                      onClick={() => removeFromList.mutate(p.list_id)}
-                    >
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                        <path d="M18 6L6 18M6 6l12 12" />
-                      </svg>
-                    </button>
-                  )}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-
         {/* Scrollable body */}
         <div className="td-scroll flex-1 overflow-y-auto px-6 pt-3 pb-8">
           {(!task || isLoading) ? (
@@ -1957,143 +2358,6 @@ export default function TaskDetailPanel({
                 </button>
               )}
 
-              {/* Title row */}
-              <div className="td-title-row flex items-start gap-3" style={{ marginBottom: 14 }}>
-                <button
-                  type="button"
-                  onClick={handleToggleDone}
-                  disabled={!canEdit}
-                  className="mt-[6px] td-checkbox-lg shrink-0 td-focus"
-                  data-done={(isDone || mainCelebrating) ? 'true' : 'false'}
-                  data-celebrating={mainCelebrating ? 'true' : 'false'}
-                  aria-label={isDone ? 'Mark incomplete' : 'Mark complete'}
-                />
-                {editing === 'title' && !isMobile ? (
-                  <textarea
-                    ref={titleEditRef}
-                    autoFocus
-                    value={editValue}
-                    rows={1}
-                    onChange={(e) => {
-                      setEditValue(e.target.value);
-                      autoGrow(e.target);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSave('title'); }
-                      if (e.key === 'Escape') setEditing(null);
-                    }}
-                    onBlur={() => handleSave('title')}
-                    className="td-title-hero td-title-edit flex-1 bg-transparent border-b outline-none m-0"
-                    style={{ borderColor: 'var(--sh-accent)' }}
-                  />
-                ) : (() => {
-                  // Two-step title links: plain titles keep click-to-edit; titles
-                  // containing a URL render links inert until armed (1st click
-                  // arms + reveals Edit, 2nd click opens via openExternalUrl).
-                  let hasLink = false;
-                  try {
-                    hasLink = new RegExp(URL_PATTERN, 'i').test(task.title);
-                  } catch {
-                    hasLink = false;
-                  }
-                  if (!hasLink) {
-                    return (
-                      <h1
-                        onClick={canEdit ? () => { setEditing('title'); setEditValue(task.title); } : undefined}
-                        className={`td-title-hero flex-1 m-0 ${canEdit ? 'cursor-text' : ''} ${isDone ? 'line-through opacity-60' : ''}`}
-                      >
-                        {task.title}
-                      </h1>
-                    );
-                  }
-                  const segs: ReactNode[] = [];
-                  let last = 0;
-                  let ki = 0;
-                  const re = new RegExp(URL_PATTERN, 'gi');
-                  for (const m of task.title.matchAll(re)) {
-                    const start = m.index ?? 0;
-                    if (start > last) {
-                      const text = task.title.slice(last, start);
-                      segs.push(
-                        <span
-                          key={`t${ki++}`}
-                          onClick={canEdit ? () => { setEditing('title'); setEditValue(task.title); } : undefined}
-                          className={canEdit ? 'cursor-text' : undefined}
-                        >
-                          {text}
-                        </span>
-                      );
-                    }
-                    const { url, tail } = splitTrailingPunct(m[0]);
-                    const href = toHref(url);
-                    segs.push(
-                      <a
-                        key={`l${ki++}`}
-                        href={href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          e.preventDefault();
-                          if (!titleLinksArmed) {
-                            setTitleLinksArmed(true);
-                            return;
-                          }
-                          openExternalUrl(href);
-                        }}
-                        title={titleLinksArmed ? `Open link: ${href}` : 'Click once to enable this link, again to open'}
-                        className={titleLinksArmed
-                          ? 'underline text-[var(--sh-accent)] hover:opacity-80 cursor-pointer'
-                          : 'underline decoration-dotted cursor-pointer hover:text-[var(--sh-accent)]'}
-                      >
-                        {url}
-                      </a>
-                    );
-                    if (tail) segs.push(<span key={`p${ki++}`}>{tail}</span>);
-                    last = start + m[0].length;
-                  }
-                  if (last < task.title.length) {
-                    const text = task.title.slice(last);
-                    segs.push(
-                      <span
-                        key={`t${ki++}`}
-                        onClick={canEdit ? () => { setEditing('title'); setEditValue(task.title); } : undefined}
-                        className={canEdit ? 'cursor-text' : undefined}
-                      >
-                        {text}
-                      </span>
-                    );
-                  }
-                  return (
-                    <div ref={titleWrapRef} className="flex-1 min-w-0">
-                      <h1
-                        className={`td-title-hero m-0 ${isDone ? 'line-through opacity-60' : ''}`}
-                      >
-                        {segs}
-                      </h1>
-                      {titleLinksArmed ? (
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] leading-4 text-[var(--sh-ink-3)]">
-                          <span>Link ready — click it again to open. Click elsewhere or Esc to cancel.</span>
-                          {canEdit && (
-                            <button
-                              type="button"
-                              onClick={(e) => { e.stopPropagation(); setEditing('title'); setEditValue(task.title); }}
-                              className="rounded-md border border-[var(--sh-hair)] px-2 py-0.5 font-medium text-[var(--sh-ink-2)] transition hover:bg-[var(--sh-hair-3)] hover:text-[var(--sh-ink)]"
-                            >
-                              Edit title
-                            </button>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="mt-1 text-[11px] leading-4 text-[var(--sh-ink-4)]">
-                          Title contains a link — click it once to enable, again to open.
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-
               {/* Description — boxed right under title */}
               <div
                 className="td-desc-box"
@@ -2113,12 +2377,12 @@ export default function TaskDetailPanel({
                     onKeyDown={(e) => { if (e.key === 'Escape') setEditing(null); }}
                     onClick={(e) => e.stopPropagation()}
                     rows={1}
-                    placeholder="Click to add a description…"
+                    placeholder="Tap to add a description…"
                     className="td-about td-desc-edit w-full bg-transparent outline-none"
                   />
                 ) : (
                   <div className={`td-about ${!task.description ? 'empty' : ''} ${canEdit ? 'cursor-text' : ''}`}>
-                    {task.description ? linkifyText(task.description) : (isMobile ? 'Tap to add a description…' : 'Click to add a description…')}
+                    {task.description ? linkifyText(task.description) : 'Tap to add a description…'}
                   </div>
                 )}
               </div>
@@ -2169,71 +2433,7 @@ export default function TaskDetailPanel({
                 </>
               )}
 
-              {/* Assignee — desktop: property row with a person chip and a
-                  dashed "+" (both open the picker, which also unassigns). */}
-              {!isMobile ? (
-                <div className="td-assignee-row">
-                  <span className="k">{META_ICONS.Assignee}Assignee</span>
-                  <div className="v">
-                    {assignees.length > 0 ? (
-                      <button
-                        type="button"
-                        className="td-assignee-chip"
-                        disabled={!canEdit}
-                        onClick={(e) => {
-                          setAssigneeAnchorRect((e.currentTarget as HTMLElement).getBoundingClientRect());
-                          setAssigneePickerOpen(v => !v);
-                        }}
-                      >
-                        <span className="avs">
-                          {assignees.slice(0, 3).map((u) => (
-                            <span
-                              key={u.id}
-                              className="av"
-                              style={{ background: avatarColor(u.id || u.email) }}
-                              title={u.display_name || u.email}
-                            >
-                              {initialOf(u.display_name || u.email)}
-                            </span>
-                          ))}
-                        </span>
-                        <span className="name">
-                          {assignees.length === 1
-                            ? (assignees[0].display_name || assignees[0].email)
-                            : `${assignees.length} assignees`}
-                        </span>
-                      </button>
-                    ) : (
-                      <span className="td-assignee-none">Unassigned</span>
-                    )}
-                    {canEdit && (
-                      <button
-                        type="button"
-                        className="td-assignee-add"
-                        title={assignees.length > 0 ? 'Change assignees' : 'Assign someone'}
-                        aria-label={assignees.length > 0 ? 'Change assignees' : 'Assign someone'}
-                        onClick={(e) => {
-                          setAssigneeAnchorRect((e.currentTarget as HTMLElement).getBoundingClientRect());
-                          setAssigneePickerOpen(v => !v);
-                        }}
-                      >
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
-                          <path d="M12 5v14M5 12h14" />
-                        </svg>
-                      </button>
-                    )}
-                    {canEdit && assignees.length === 0 && currentUser?.id && (
-                      <button
-                        type="button"
-                        className="td-assignee-me"
-                        onClick={() => updateTask.mutate({ id: task.id, assignee_ids: [currentUser.id] })}
-                      >
-                        Assign to me
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : (
+              {/* Assignee */}
               <div
                 className="td-assignee-bar td-focus w-full text-left"
                 role={canEdit ? 'button' : undefined}
@@ -2315,24 +2515,9 @@ export default function TaskDetailPanel({
                   )
                 )}
               </div>
-              )}
 
-              {/* Details — 2-column property grid (with head bar). Desktop: a
-                  bordered card whose "Details" head collapses it. */}
-              <div className="td-settings-card" data-collapsed={!isMobile && detailsCollapsed ? 'true' : undefined}>
-                {!isMobile && (
-                  <button
-                    type="button"
-                    className="td-details-toggle"
-                    onClick={() => setDetailsCollapsed((v) => !v)}
-                    aria-expanded={!detailsCollapsed}
-                  >
-                    <span className="label">Details</span>
-                    <svg className="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                      <path d="m6 9 6 6 6-6" />
-                    </svg>
-                  </button>
-                )}
+              {/* Details — 2-column property grid (with head bar) */}
+              <div className="td-settings-card">
                 <div className="td-details-head">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                     <circle cx="12" cy="12" r="9" />
@@ -2342,8 +2527,7 @@ export default function TaskDetailPanel({
                 </div>
                 <div
                   className="td-settings-card"
-                  data-twocol={isMobile ? 'true' : undefined}
-                  data-compact={isMobile ? undefined : 'true'}
+                  data-twocol="true"
                   style={{ border: 'none', borderRadius: 0, marginBottom: 0 }}
                 >
                 {/* Stage + status — the full first row (catalog-driven tasks). */}
@@ -2499,47 +2683,6 @@ export default function TaskDetailPanel({
                 </span>
               </div>
 
-                {/* Dates — desktop folds Start + Due into one "Start → Due" row;
-                    each half opens its own picker. Mobile keeps separate rows. */}
-                {!isMobile && (
-                  <div className="td-settings-row td-dates-cell" data-half="true" data-td="dates" style={{ cursor: 'default' }}>
-                    <span className="k">{META_ICONS.StartDate}Dates</span>
-                    <span className="v">
-                      <button
-                        type="button"
-                        className="td-date-half"
-                        data-empty={task.start_date ? undefined : 'true'}
-                        disabled={!canEdit}
-                        onClick={(e) => {
-                          setStartDateAnchor((e.currentTarget as HTMLElement).getBoundingClientRect());
-                          setStartDateOpen(v => !v);
-                        }}
-                        title={task.start_date ? `Start ${formatDueRelative(task.start_date).text}` : (canEdit ? 'Set start date' : undefined)}
-                      >
-                        {META_ICONS.StartDate}
-                        {task.start_date ? formatDueRelative(task.start_date).text.split(' · ')[0] : 'Start'}
-                      </button>
-                      <span className="td-date-arrow" aria-hidden>→</span>
-                      <button
-                        type="button"
-                        className="td-date-half"
-                        data-empty={task.due_date ? undefined : 'true'}
-                        data-overdue={task.due_date && due.accent ? 'true' : undefined}
-                        disabled={!canEdit}
-                        onClick={(e) => {
-                          setDueDateAnchor((e.currentTarget as HTMLElement).getBoundingClientRect());
-                          setDueDateOpen(v => !v);
-                        }}
-                        title={task.due_date ? `Due ${due.text}${due.accent ? ' · Overdue' : ''}` : (canEdit ? 'Set due date' : undefined)}
-                      >
-                        {META_ICONS.Due}
-                        {task.due_date ? due.text.split(' · ')[0] : 'Due'}
-                      </button>
-                    </span>
-                  </div>
-                )}
-
-                {isMobile && (<>
                 {/* Start date */}
                 <div
                   className="td-settings-row td-date-row"
@@ -2555,7 +2698,7 @@ export default function TaskDetailPanel({
                   <span className="v">
                     <span className="td-date-text">
                       {task.start_date ? (
-                        isMobile ? formatPlanDate(task.start_date) : formatDueRelative(task.start_date).text
+                        formatPlanDate(task.start_date)
                       ) : (
                         <span className="td-prop-empty">Set date</span>
                       )}
@@ -2601,18 +2744,7 @@ export default function TaskDetailPanel({
                     <span className="td-date-text">
                       {task.due_date ? (
                         <span style={{ color: due.accent ? 'oklch(0.55 0.18 25)' : 'var(--sh-ink)' }}>
-                          {isMobile ? formatPlanDate(task.due_date) : (() => {
-                            // Date on the first line; time + overdue flag on a second,
-                            // so a full due stamp doesn't spread across the row.
-                            const [day, time] = due.text.split(' · ');
-                            const sub = [time, due.accent ? 'Overdue' : ''].filter(Boolean).join(' · ');
-                            return (
-                              <>
-                                <span className="td-date-main">{day}</span>
-                                {sub && <span className="td-date-sub">{sub}</span>}
-                              </>
-                            );
-                          })()}
+                          {formatPlanDate(task.due_date)}
                         </span>
                       ) : (
                         <span className="td-prop-empty">Set date</span>
@@ -2642,8 +2774,6 @@ export default function TaskDetailPanel({
                     )}
                   </span>
                 </div>
-                </>)}
-
                 {/* Repeat — template shows its rule; a spawned copy links back
                     to its routine; plain tasks can become routines here. */}
                 <div
@@ -2835,26 +2965,16 @@ export default function TaskDetailPanel({
 
               <div className="td-section-rule" />
 
-              {/* Subtasks — prominent. Desktop: grey tray holds the name row,
-                  the list sits on it as a raised card (same for each section). */}
-              <div className="td-tray" data-sec="subtasks" data-open={secOpen('subtasks') ? 'true' : undefined}>
+              {/* Subtasks — prominent */}
+              <div className="td-tray" data-sec="subtasks" data-open="true">
               <div className="td-section-strong">
-                {isMobile ? (
-                  <>
-                    <svg className="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="3" y="4" width="7" height="16" rx="1.5" />
-                      <rect x="14" y="4" width="7" height="10" rx="1.5" />
-                    </svg>
-                    <span className="title">Subtasks</span>
-                  </>
-                ) : secToggle('subtasks', 'Subtasks')}
+                <svg className="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="4" width="7" height="16" rx="1.5" />
+                  <rect x="14" y="4" width="7" height="10" rx="1.5" />
+                </svg>
+                <span className="title">Subtasks</span>
                 {subtasks.length > 0 && (
                   <span className="td-section-count-strong">{subtaskDone}/{subtasks.length}</span>
-                )}
-                {!isMobile && subtasks.length > 0 && (
-                  <span className="td-sec-bar" aria-hidden>
-                    <span style={{ width: `${(subtaskDone / subtasks.length) * 100}%` }} />
-                  </span>
                 )}
                 {canEdit && (
                   <AddEntrySplitButton
@@ -2872,7 +2992,7 @@ export default function TaskDetailPanel({
                 )}
               </div>
               <div className="td-tray-card">
-              {secOpen('subtasks') && (subtasks.length > 0 || canEdit) && (
+              {(subtasks.length > 0 || canEdit) && (
                 <div className="td-subtask-list">
                   {subtasks
                     .filter((st: any) => !subtaskSectionIds.has(st.metadata?.subtask_section_id))
@@ -2957,13 +3077,13 @@ export default function TaskDetailPanel({
               <div className="td-section-rule" />
 
               {/* Checklist — secondary */}
-              <div className="td-tray" data-sec="checklist" data-open={secOpen('checklist') ? 'true' : undefined}>
+              <div className="td-tray" data-sec="checklist" data-open="true">
               <div className="td-eyebrow" style={{ margin: '0 0 8px' }}>
-                {isMobile ? 'Checklist' : secToggle('checklist', 'Checklist')}
+                Checklist
                 {checklists && checklists.length > 0 && (() => {
                   const allItems = checklists.flatMap((c) => c.items || []);
                   const done = allItems.filter((i) => i.is_done).length;
-                  return <span className="muted">{isMobile ? '· ' : ''}{done}/{allItems.length}</span>;
+                  return <span className="muted">· {done}/{allItems.length}</span>;
                 })()}
                 {canEdit && newChecklistTitle === null && (
                   <AddEntrySplitButton
@@ -2980,7 +3100,6 @@ export default function TaskDetailPanel({
                 )}
               </div>
               <div className="td-tray-card">
-              {secOpen('checklist') && (<>
               {canEdit && newChecklistTitle !== null && (
                 <input
                   ref={checklistTitleInputRef}
@@ -3076,7 +3195,6 @@ export default function TaskDetailPanel({
               ) : !newChecklistTitle ? (
                 <div className="text-[12.5px] text-[color:var(--sh-ink-4)]">No checklists.</div>
               ) : null}
-              </>)}
               </div>
               </div>
 
@@ -3090,14 +3208,14 @@ export default function TaskDetailPanel({
               <div className="td-section-rule" />
 
               {/* Files */}
-              <div className="td-tray" data-sec="files" data-open={secOpen('files') ? 'true' : undefined}>
+              <div className="td-tray" data-sec="files" data-open="true">
               <div className="td-eyebrow" style={{ margin: '0 0 8px' }}>
-                {isMobile ? 'Files' : secToggle('files', 'Files')}
-                {attachmentCount > 0 && <span className="muted">{isMobile ? '· ' : ''}{attachmentCount}</span>}
+                Files
+                {attachmentCount > 0 && <span className="muted">· {attachmentCount}</span>}
               </div>
               <div className="td-tray-card">
               {task && (
-                <div className="td-files-wrap" style={secOpen('files') ? undefined : { display: 'none' }}>
+                <div className="td-files-wrap">
                   <TaskAttachments ref={attachmentsRef} taskId={task.id} canEdit={canEdit} excludeAudio />
                 </div>
               )}
@@ -3107,81 +3225,12 @@ export default function TaskDetailPanel({
               <div className="td-section-rule" />
 
               {/* Comments — always visible */}
-              <div className="td-tray" data-sec="comments" data-open={secOpen('comments') ? 'true' : undefined}>
+              <div className="td-tray" data-sec="comments" data-open="true">
               <div className="td-eyebrow" style={{ margin: '0 0 10px' }}>
-                {isMobile ? 'Comments' : secToggle('comments', 'Comments')}
-                {comments && comments.length > 0 && <span className="muted">{isMobile ? '· ' : ''}{comments.length}</span>}
+                Comments
+                {comments && comments.length > 0 && <span className="muted">· {comments.length}</span>}
               </div>
               <div className="td-tray-card">
-              {secOpen('comments') && (<>
-              {!isMobile ? (
-                <>
-                  <div className="td-cmt-composer">
-                    <span className="td-cmt-av" style={{ background: avatarColor(currentUser?.id || currentUser?.email || 'me') }}>
-                      {initialOf(currentUser?.display_name || currentUser?.email || 'You')}
-                    </span>
-                    <div
-                      ref={commentFieldRef}
-                      className="td-cmt-box"
-                      data-focus={commentFocus ? 'true' : undefined}
-                      onFocus={() => setCommentFocus(true)}
-                      onBlur={() => setCommentFocus(false)}
-                    >
-                      <MentionPicker
-                        value={commentText}
-                        mentions={commentMentions}
-                        onChange={(t, m) => { setCommentText(t); setCommentMentions(m); }}
-                        onSubmit={handleAddComment}
-                        multiline
-                        rows={2}
-                        placeholder="Leave a comment… use @ to mention"
-                        className="td-cmt-input"
-                      />
-                      <div className="td-cmt-tools">
-                        <button type="button" className="td-cmt-tool" title="Mention someone" aria-label="Mention someone" onMouseDown={(e) => e.preventDefault()} onClick={insertMention}>
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="3.6" /><path d="M15.6 12v1.4a2.6 2.6 0 005.2 0V12a8.8 8.8 0 10-3.5 7" /></svg>
-                        </button>
-                        {canEdit && (
-                          <>
-                            <button type="button" className="td-cmt-tool" title="Attach file" aria-label="Attach file" onClick={() => commentFileRef.current?.click()}>
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20 11.5l-7.8 7.8a4.6 4.6 0 01-6.5-6.5l8.2-8.2a3 3 0 014.3 4.3l-8.2 8.2a1.5 1.5 0 01-2.1-2.1l7.5-7.5" /></svg>
-                            </button>
-                            <input
-                              ref={commentFileRef}
-                              type="file"
-                              multiple
-                              hidden
-                              onChange={(e) => {
-                                if (e.target.files?.length) attachmentsRef.current?.addFiles(e.target.files);
-                                e.target.value = '';
-                              }}
-                            />
-                            <button type="button" className="td-cmt-tool" title="Record voice note" aria-label="Record voice note" onClick={() => voiceStartRef.current?.()}>
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21" /></svg>
-                            </button>
-                          </>
-                        )}
-                        <span className="td-cmt-hint">⌘↵ to send</span>
-                        <button
-                          type="button"
-                          className="td-cmt-send"
-                          data-ready={commentText.trim() ? 'true' : undefined}
-                          disabled={!commentText.trim() || addComment.isPending}
-                          onClick={handleAddComment}
-                        >
-                          Send
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12h14M13 6l6 6-6 6" /></svg>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                  {canEdit && task && (
-                    <div className="td-cmt-voice">
-                      <VoiceNoteRecorder taskId={task.id} onUploaded={() => refetchAttachments()} startRef={voiceStartRef} hideIdle />
-                    </div>
-                  )}
-                </>
-              ) : (<>
               <div className="td-comment-box" data-focus={commentFocus ? 'true' : undefined}>
                 <span
                   className="td-ava-sm shrink-0"
@@ -3211,7 +3260,6 @@ export default function TaskDetailPanel({
               {canEdit && task && (
                 <VoiceNoteRecorder taskId={task.id} onUploaded={() => refetchAttachments()} />
               )}
-              </>)}
 
               {audioAttachments.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
@@ -3221,41 +3269,7 @@ export default function TaskDetailPanel({
                 </div>
               )}
 
-              {!isMobile && comments && comments.length > 0 ? (
-                <div className="td-cmt-list">
-                  {comments.map((c) => (
-                    <div
-                      key={c.id}
-                      data-comment-id={c.id}
-                      className={`td-cmt${highlightCommentId === c.id ? ' is-linked' : ''}`}
-                    >
-                      <span className="td-cmt-av sm" style={{ background: avatarColor(c.user?.id || c.user?.email) }}>
-                        {initialOf(c.user?.display_name || c.user?.email)}
-                      </span>
-                      <div className="td-cmt-main">
-                        <div className="td-cmt-meta">
-                          <b>{c.user?.display_name || c.user?.email}</b>
-                          <span
-                            className="time"
-                            title={new Date(c.created_at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                          >
-                            {formatCommentTime(c.created_at)}
-                          </span>
-                          <button
-                            type="button"
-                            className="td-cmt-act"
-                            onClick={() => openConvertToTask(sourceFromComment(c, task!, spaceId))}
-                            title="Create a new task from this comment"
-                          >
-                            Convert to task
-                          </button>
-                        </div>
-                        <div className="td-cmt-text">{linkifyText(c.content)}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : comments && comments.length > 0 ? (
+              {comments && comments.length > 0 ? (
                 <div className="flex flex-col gap-3 mt-3">
                   {comments.map((c) => (
                     <div
@@ -3292,7 +3306,6 @@ export default function TaskDetailPanel({
               ) : audioAttachments.length === 0 ? (
                 <div className="text-[12.5px] text-[color:var(--sh-ink-4)] mt-3">No comments yet.</div>
               ) : null}
-              </>)}
               </div>
               </div>
 
@@ -3330,6 +3343,7 @@ export default function TaskDetailPanel({
         </div>
 
       </aside>
+      )}
 
       {assigneePickerOpen && task && (
         <AssigneePicker
@@ -4406,295 +4420,5 @@ function TaskTypePicker({
       canEdit={canEdit}
       onChange={onChange}
     />
-  );
-}
-
-const AUDIO_SPEEDS = [0.5, 1, 1.5, 2] as const;
-
-function AudioAttachmentPlayer({
-  attachment,
-  canEdit,
-  taskId,
-}: {
-  attachment: import('@squadhub/shared').TaskAttachment;
-  canEdit: boolean;
-  taskId: string;
-}) {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const rafRef = useRef<number>(0);
-  const [playing, setPlaying] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [duration, setDuration] = useState(0);
-  const [speed, setSpeed] = useState<number>(1);
-  const [confirming, setConfirming] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const deleteMut = useDeleteTaskAttachment(taskId);
-
-  useEffect(() => {
-    const audio = new Audio(attachment.file_url);
-    audioRef.current = audio;
-    audio.playbackRate = speed;
-    audio.addEventListener('loadedmetadata', () => setDuration(audio.duration));
-    audio.addEventListener('ended', () => { setPlaying(false); setProgress(0); });
-    return () => { audio.pause(); audio.src = ''; cancelAnimationFrame(rafRef.current); };
-  }, [attachment.file_url]);
-
-  useEffect(() => {
-    if (audioRef.current) audioRef.current.playbackRate = speed;
-  }, [speed]);
-
-  const tick = () => {
-    const a = audioRef.current;
-    if (a && a.duration) setProgress(a.currentTime / a.duration);
-    rafRef.current = requestAnimationFrame(tick);
-  };
-
-  const togglePlay = () => {
-    const a = audioRef.current;
-    if (!a) return;
-    if (playing) {
-      a.pause(); setPlaying(false); cancelAnimationFrame(rafRef.current);
-    } else {
-      a.play(); setPlaying(true); rafRef.current = requestAnimationFrame(tick);
-    }
-  };
-
-  const seek = (e: React.MouseEvent<HTMLDivElement>) => {
-    const a = audioRef.current;
-    if (!a || !a.duration) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    a.currentTime = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * a.duration;
-    setProgress(a.currentTime / a.duration);
-  };
-
-  const fmtTime = (s: number) => {
-    const m = Math.floor(s / 60);
-    const sec = Math.floor(s % 60);
-    return `${m}:${sec.toString().padStart(2, '0')}`;
-  };
-
-  const onDelete = async () => {
-    setDeleteError(null);
-    try {
-      await deleteMut.mutateAsync(attachment.id);
-    } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { error?: string } }; message?: string })?.response?.data?.error ||
-        (err as { message?: string })?.message ||
-        'Delete failed';
-      // Inline (not alert()): native dialogs are suppressed in the macOS
-      // WKWebView, so errors there must render in-app. Confirm stays open
-      // so the user can retry.
-      setDeleteError(`Couldn't delete voice note: ${msg}`);
-    }
-  };
-
-  return (
-    <>
-    <div className="td-voice-note">
-      <button type="button" onClick={togglePlay} className="td-voice-play">
-        {playing ? (
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
-        ) : (
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21" /></svg>
-        )}
-      </button>
-      <div className="td-voice-track" onClick={seek}>
-        <div className="td-voice-track-fill" style={{ width: `${progress * 100}%` }} />
-      </div>
-      <span className="td-voice-time">{fmtTime(playing ? (audioRef.current?.currentTime || 0) : duration)}</span>
-      <button type="button" onClick={() => { const i = AUDIO_SPEEDS.indexOf(speed as typeof AUDIO_SPEEDS[number]); setSpeed(AUDIO_SPEEDS[(i + 1) % AUDIO_SPEEDS.length]); }} className="td-voice-speed">{speed}x</button>
-      {canEdit && (confirming ? (
-        <>
-          <span className="td-del-confirm-label">Delete?</span>
-          <button type="button" onClick={() => void onDelete()} disabled={deleteMut.isPending} className="td-del-btn td-del-btn-danger">{deleteMut.isPending ? 'Deleting…' : 'Delete'}</button>
-          <button type="button" onClick={() => { setConfirming(false); setDeleteError(null); }} disabled={deleteMut.isPending} className="td-del-btn">Cancel</button>
-        </>
-      ) : (
-        <button type="button" onClick={() => setConfirming(true)} disabled={deleteMut.isPending} className="td-voice-del" title="Delete">×</button>
-      ))}
-    </div>
-    {deleteError && (
-      <div role="alert" style={{ fontSize: 12, color: 'oklch(0.55 0.22 25)', padding: '2px 10px 6px' }}>{deleteError}</div>
-    )}
-    </>
-  );
-}
-
-type VNRState = 'idle' | 'recording' | 'preview' | 'uploading';
-
-function VoiceNoteRecorder({ taskId, onUploaded, startRef, hideIdle }: {
-  taskId: string;
-  onUploaded: () => void;
-  /** Lets a toolbar mic button start recording (the composer's voice icon). */
-  startRef?: React.MutableRefObject<(() => void) | null>;
-  /** Render nothing while idle — the trigger lives elsewhere. */
-  hideIdle?: boolean;
-}) {
-  const [state, setState] = useState<VNRState>('idle');
-  const [elapsed, setElapsed] = useState(0);
-  const [previewPlaying, setPreviewPlaying] = useState(false);
-  const [previewProgress, setPreviewProgress] = useState(0);
-  const mrRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const blobRef = useRef<Blob | null>(null);
-  const mimeRef = useRef('audio/webm');
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const rafRef = useRef<number>(0);
-
-  const clearTimer = () => { if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; } };
-  const clearPreview = () => {
-    if (audioRef.current) { audioRef.current.pause(); audioRef.current.src = ''; }
-    audioRef.current = null;
-    cancelAnimationFrame(rafRef.current);
-    setPreviewPlaying(false);
-    setPreviewProgress(0);
-  };
-
-  const startRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream, {
-        mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm',
-      });
-      chunksRef.current = [];
-      mimeRef.current = mr.mimeType;
-      mr.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
-      mr.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        clearTimer();
-        const blob = new Blob(chunksRef.current, { type: mr.mimeType });
-        blobRef.current = blob;
-        if (blob.size < 500) { setState('idle'); return; }
-        const audio = new Audio(URL.createObjectURL(blob));
-        audioRef.current = audio;
-        audio.addEventListener('ended', () => { setPreviewPlaying(false); setPreviewProgress(0); });
-        setState('preview');
-      };
-      mr.start();
-      mrRef.current = mr;
-      setElapsed(0);
-      const start = Date.now();
-      timerRef.current = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 200);
-      setState('recording');
-    } catch (err) {
-      console.error('Mic access denied:', err);
-    }
-  };
-
-  const stopRecording = () => { mrRef.current?.stop(); };
-  if (startRef) startRef.current = state === 'idle' ? startRecording : null;
-
-  const togglePreviewPlay = () => {
-    const a = audioRef.current;
-    if (!a) return;
-    if (previewPlaying) {
-      a.pause(); setPreviewPlaying(false); cancelAnimationFrame(rafRef.current);
-    } else {
-      a.play(); setPreviewPlaying(true);
-      const tick = () => {
-        if (a.duration) setPreviewProgress(a.currentTime / a.duration);
-        rafRef.current = requestAnimationFrame(tick);
-      };
-      rafRef.current = requestAnimationFrame(tick);
-    }
-  };
-
-  const discard = () => { clearPreview(); blobRef.current = null; setState('idle'); setElapsed(0); };
-
-  const send = async () => {
-    const blob = blobRef.current;
-    if (!blob) return;
-    clearPreview();
-    setState('uploading');
-    const ext = mimeRef.current.includes('webm') ? 'webm' : 'ogg';
-    const file = new File([blob], `voice-note-${Date.now()}.${ext}`, { type: mimeRef.current });
-    try {
-      const presignRes = await api.post('/pm/task-attachments/presign', {
-        task_id: taskId, filename: file.name, content_type: file.type, file_size: file.size,
-      });
-      const { upload_url, key } = presignRes.data.data;
-      await fetch(upload_url, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
-      await api.post('/pm/task-attachments/confirm', {
-        task_id: taskId, object_key: key, file_name: file.name, mime_type: file.type,
-      });
-      onUploaded();
-    } catch (err) {
-      console.error('Voice note upload failed:', err);
-    }
-    blobRef.current = null;
-    setState('idle');
-    setElapsed(0);
-  };
-
-  const fmtTime = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
-
-  if (state === 'idle') {
-    if (hideIdle) return null;
-    return (
-      <button type="button" onClick={startRecording} className="td-voice-rec-btn" style={{ marginTop: 8 }}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="9" y="1" width="6" height="12" rx="3" />
-          <path d="M19 10v1a7 7 0 01-14 0v-1M12 19v4M8 23h8" />
-        </svg>
-        Record voice note
-      </button>
-    );
-  }
-
-  if (state === 'recording') {
-    return (
-      <div className="td-voice-note" style={{ marginTop: 8, background: 'color-mix(in oklch, oklch(0.55 0.22 25) 6%, var(--surface))' }}>
-        <span className="td-voice-pulse" />
-        <span style={{ color: '#ef4444', fontWeight: 600, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{fmtTime(elapsed)}</span>
-        <span style={{ flex: 1, fontSize: 11, color: 'var(--sh-ink-3)' }}>Recording…</span>
-        <button type="button" onClick={stopRecording} className="td-voice-speed" style={{ color: '#ef4444', borderColor: 'rgba(239,68,68,0.3)' }}>
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2" /></svg>
-          Stop
-        </button>
-      </div>
-    );
-  }
-
-  if (state === 'preview') {
-    return (
-      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div className="td-voice-note">
-          <button type="button" onClick={togglePreviewPlay} className="td-voice-play">
-            {previewPlaying ? (
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
-            ) : (
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21" /></svg>
-            )}
-          </button>
-          <div className="td-voice-track" onClick={(e) => {
-            const a = audioRef.current;
-            if (!a || !a.duration) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            a.currentTime = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * a.duration;
-            setPreviewProgress(a.currentTime / a.duration);
-          }}>
-            <div className="td-voice-track-fill" style={{ width: `${previewProgress * 100}%` }} />
-          </div>
-          <span className="td-voice-time">{fmtTime(elapsed)}</span>
-        </div>
-        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-          <button type="button" onClick={discard} className="td-voice-speed" style={{ color: 'var(--sh-ink-3)' }}>
-            Delete
-          </button>
-          <button type="button" onClick={send} className="td-voice-speed" style={{ background: 'var(--sh-ink)', color: 'var(--surface)', borderColor: 'var(--sh-ink)' }}>
-            Send
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="td-voice-note" style={{ marginTop: 8, opacity: 0.6 }}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="animate-spin"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" /></svg>
-      <span style={{ fontSize: 12, color: 'var(--sh-ink-3)' }}>Uploading voice note…</span>
-    </div>
   );
 }

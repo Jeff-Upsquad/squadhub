@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { usePMStore } from '../../../stores/pmStore';
 import { useTask } from '../../../hooks/useTasks';
+import { useSlidePresence } from '../../../hooks/useSlidePresence';
 import { useIsAdmin } from '../../../hooks/usePermissions';
 import { canAtLeast } from '../../../lib/access';
 import api from '../../../services/api';
@@ -9,7 +10,8 @@ import TaskDetailPanel from '../pm/TaskDetailPanel';
 
 export default function GlobalTaskDetailPanel() {
   const activeTaskId = usePMStore((s) => s.activeTaskId);
-  const { data: task } = useTask(activeTaskId);
+  const { shown: shownTaskId, closing } = useSlidePresence(activeTaskId);
+  const { data: task } = useTask(shownTaskId);
   const listId = (task as any)?.list_id as string | undefined;
 
   const { data: listData } = useQuery({
@@ -44,7 +46,7 @@ export default function GlobalTaskDetailPanel() {
 
   const isAdmin = useIsAdmin();
 
-  if (!activeTaskId || !listId) return null;
+  if (!shownTaskId || !listId) return null;
 
   const statuses: SpaceStatus[] =
     spaceData?.space_statuses || spaceData?.statuses || listData?.space_statuses || [];
@@ -62,6 +64,8 @@ export default function GlobalTaskDetailPanel() {
       folderId={folderId ?? null}
       folderName={folderData?.name || null}
       listName={listData?.name || null}
+      taskIdOverride={shownTaskId}
+      closing={closing}
     />
   );
 }

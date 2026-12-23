@@ -11,17 +11,19 @@ export function SnoozeIcon() {
   );
 }
 
-export function TaskSnoozeButton({ task, className = 'task-snooze-button', text }: {
+export function TaskSnoozeButton({ task, className = 'task-snooze-button', text, tip = false }: {
   task: Pick<Task, 'id' | 'snoozed_until' | 'snooze_notify_user_id'>;
   className?: string;
   text?: string;
+  /** The surrounding toolbar draws its own tooltip from `data-tip`. */
+  tip?: boolean;
 }) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const snoozed = isTaskSnoozed(task);
   const label = text ?? (snoozed ? 'Manage snooze' : 'Snooze task');
   return (
     <>
-      <button type="button" className={className} title={label} aria-label={label} aria-haspopup="dialog"
+      <button type="button" className={className} title={tip ? undefined : label} data-tip={tip ? label : undefined} aria-label={label} aria-haspopup="dialog"
         aria-expanded={!!anchor} onMouseDown={(e) => { if (anchor) e.stopPropagation(); }} onKeyDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();

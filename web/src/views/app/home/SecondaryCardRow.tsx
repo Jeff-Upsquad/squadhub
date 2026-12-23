@@ -2,12 +2,13 @@ import type { MyTasksSummary } from '../../../hooks/useMyTasksSummary';
 import { useEffect, useState } from 'react';
 import { usePMStore } from '../../../stores/pmStore';
 import { useSecondaryCards, type SecondaryCardData } from '../../../hooks/useSecondaryCards';
+import HomeViewControls from './HomeViewControls';
 import SecondaryCardPanel from './SecondaryCardPanel';
 import { HomeGoalsChip, HomeGoalsPanel, useGoalsInMotion } from '../goals/GoalIntegration';
 
 const icoProps = {
-  width: 12,
-  height: 12,
+  width: 14,
+  height: 14,
   fill: 'none',
   stroke: 'currentColor',
   strokeWidth: 1.6,
@@ -16,13 +17,7 @@ const icoProps = {
   viewBox: '0 0 24 24',
 };
 
-const GoArrow = () => (
-  <svg className="go" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M7 17 17 7M7 7h10v10" />
-  </svg>
-);
-
-// Icons (12px, stroke) — one per card type.
+// Icons (14px, stroke) — one per card type.
 const UrgentIcon = () => (
   <svg {...icoProps}><path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" /></svg>
 );
@@ -65,10 +60,9 @@ export interface SecondaryCardConfig {
   data: SecondaryCardData;
 }
 
-// The Home "disappearing cards" row: a second stat-row under the main one. Each
-// card appears only once it has at least one qualifying task and the whole row
-// stays hidden until something lands in it. Clicking a card opens a slide-in
-// list panel (SecondaryCardPanel).
+// The Home chips row. A chip appears only once it has a qualifying task and
+// opens its list in a slider (SecondaryCardPanel). The list / calendar toggle
+// and the grouping menu close the row, so the row itself is always there.
 export default function SecondaryCardRow({ unblocked, ...summary }: MyTasksSummary & { unblocked: SecondaryCardData }) {
   const setActiveSecondaryCard = usePMStore((s) => s.setActiveSecondaryCard);
   const activeSecondaryCard = usePMStore((s) => s.activeSecondaryCard);
@@ -103,39 +97,19 @@ export default function SecondaryCardRow({ unblocked, ...summary }: MyTasksSumma
   const [goalsOpen, setGoalsOpen] = useState(false);
   const goalsPanel = <HomeGoalsPanel goals={goalsInMotion} open={goalsOpen && goalsInMotion.length > 0} onClose={() => setGoalsOpen(false)} />;
 
-  if (visible.length === 0 && goalsInMotion.length === 0) {
-    // Still render the panel so an open card can close cleanly if its last item
-    // was just completed; the panel returns null when nothing is active.
-    return <><SecondaryCardPanel card={activeCard} />{goalsPanel}</>;
-  }
-
   return (
     <>
-      <div className="hm-stats-secondary">
+      <div className="hc-row">
         {visible.map((c) => {
-          const items = c.data.items;
-          const hasOverdue = items.some((i) => i.overdue);
+          const late = c.data.items.some((i) => i.overdue);
           return (
-            <div
-              key={c.key}
-              className="hm-stat"
-              data-alert={hasOverdue}
-              role="button"
-              tabIndex={0}
-              onClick={() => setActiveSecondaryCard(c.key)}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setActiveSecondaryCard(c.key); } }}
-            >
-              <div className="lbl">
-                {c.icon}
-                {c.name}
-                {hasOverdue && <span className="ping" />}
-              </div>
-              <div className="val">{items.length}</div>
-              <GoArrow />
-            </div>
+            <button key={c.key} type="button" className="tl-card" data-late={late || undefined} onClick={() => setActiveSecondaryCard(c.key)}>
+              {c.icon}{c.name}{late && <i role="img" aria-label="Has overdue tasks" />}<b className="t-num">{c.data.items.length}</b>
+            </button>
           );
         })}
         <HomeGoalsChip goals={goalsInMotion} onOpen={() => setGoalsOpen(true)} />
+        <HomeViewControls />
       </div>
 
       <SecondaryCardPanel card={activeCard} />

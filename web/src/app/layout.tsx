@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import { Plus_Jakarta_Sans, Inter } from 'next/font/google';
 import '../styles/globals.css';
+import '../styles/home-redesign.css';
+import '../styles/task-panel.css';
 import '../styles/mobile.css';
 import '../styles/typography.css';
 import Providers from './providers';

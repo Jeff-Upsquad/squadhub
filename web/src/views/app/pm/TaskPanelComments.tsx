@@ -1,0 +1,208 @@
+'use client';
+
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { Task, TaskAttachment } from '@squadhub/shared';
+import MentionPicker from '../../../components/MentionPicker';
+import { useTaskComments } from '../../../hooks/useTasks';
+import { linkifyText } from '../../../lib/linkify';
+import { sourceFromComment, useConvertToTaskStore } from '../../../stores/convertToTaskStore';
+import { useAuthStore } from '../../../stores/authStore';
+import { AudioAttachmentPlayer, VoiceNoteRecorder } from './TaskVoiceNotes';
+import { PanelIcon } from './taskPanelUi';
+import { avatarColor, initialOf } from './taskPeople';
+
+// The right-hand column of the desktop task panel: comments and voice notes by
+// day, oldest first and opened at the newest, with the composer pinned below.
+
+type Person = { id?: string; display_name?: string | null; email?: string | null };
+type TaskComment = NonNullable<ReturnType<typeof useTaskComments>['data']>[number];
+type Entry = { id: string; at: string; who?: Person | null; comment?: TaskComment; audio?: TaskAttachment };
+
+const nameOf = (p?: Person | null) => p?.display_name || p?.email || '';
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const stamp = (iso: string) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+function dayLabel(iso: string) {
+  const d = new Date(iso);
+  const now = new Date();
+  const back = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000);
+  if (back === 0) return 'Today';
+  if (back === 1) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+}
+
+export default function TaskPanelComments({
+  task, spaceId, canEdit, comments, voiceNotes, highlightId,
+  activity, showActivity, onToggleActivity,
+  text, mentions, onText, onSend, sending, onAttach, onVoiceSaved,
+}: {
+  task: Task;
+  spaceId?: string | null;
+  canEdit: boolean;
+  comments: TaskComment[];
+  voiceNotes: TaskAttachment[];
+  highlightId: string | null;
+  activity: { body: ReactNode; t: string }[];
+  showActivity: boolean;
+  onToggleActivity: () => void;
+  text: string;
+  mentions: string[];
+  onText: (text: string, mentions: string[]) => void;
+  onSend: () => void;
+  sending: boolean;
+  onAttach: (files: FileList) => void;
+  onVoiceSaved: () => void;
+}) {
+  const me = useAuthStore((s) => s.user) as Person | null;
+  const openConvertToTask = useConvertToTaskStore((s) => s.open);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const startVoiceRef = useRef<(() => void) | null>(null);
+
+  const days = useMemo(() => {
+    const people = [me, task.creator, ...(task.assignees || []), ...comments.map((c) => c.user)] as (Person | null | undefined)[];
+    const entries: Entry[] = [
+      ...comments.map((c) => ({ id: c.id, at: c.created_at, who: c.user as Person | null, comment: c })),
+      ...voiceNotes.map((a) => ({ id: a.id, at: a.uploaded_at, who: people.find((p) => p?.id && p.id === a.uploaded_by), audio: a })),
+    ].sort((a, b) => a.at.localeCompare(b.at));
+    const groups: { day: string; items: Entry[] }[] = [];
+    for (const e of entries) {
+      const day = dayLabel(e.at);
+      if (groups.at(-1)?.day !== day) groups.push({ day, items: [] });
+      groups.at(-1)!.items.push(e);
+    }
+    return groups;
+  }, [comments, voiceNotes, me, task.creator, task.assignees]);
+  const total = comments.length + voiceNotes.length;
+  const lastId = days.at(-1)?.items.at(-1)?.id;
+
+  // Stay on the newest comment until the reader scrolls up. Only an upward move
+  // counts: content arriving below also leaves the box short of its end.
+  const atEnd = useRef(true);
+  const lastTop = useRef(0);
+  useLayoutEffect(() => { atEnd.current = true; setMenuFor(null); }, [task.id]);
+  useLayoutEffect(() => {
+    if (atEnd.current && !showActivity && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
+  }, [task.id, total, lastId, showActivity]);
+  useLayoutEffect(() => {
+    if (showActivity && boxRef.current) boxRef.current.scrollTop = 0;
+  }, [showActivity]);
+
+  const send = () => {
+    if (!text.trim() || sending) return;
+    atEnd.current = true;
+    onSend();
+  };
+  const insertMention = () => {
+    const el = fieldRef.current?.querySelector('textarea');
+    if (!el) return;
+    el.focus();
+    const needsSpace = el.value.length > 0 && !/\s$/.test(el.value.slice(0, el.selectionStart ?? el.value.length));
+    // execCommand keeps React's onChange + the picker's @-detection in the loop.
+    document.execCommand('insertText', false, needsSpace ? ' @' : '@');
+  };
+
+  return (
+    <section className="tx-card tx-side" aria-label="Comments">
+      <div className="tx-sh">
+        <h3>Comments</h3>
+        {comments.length > 0 && <span className="tx-n">{comments.length}</span>}
+        <button type="button" className="tx-tg tx-act" data-open={showActivity || undefined} aria-expanded={showActivity} onClick={onToggleActivity}>
+          Activity<PanelIcon d="m6 9 6 6 6-6" size={13} weight={2.2} />
+        </button>
+      </div>
+      <div
+        ref={boxRef}
+        className="tx-scr tx-th"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 24) atEnd.current = true;
+          else if (el.scrollTop < lastTop.current) atEnd.current = false;
+          lastTop.current = el.scrollTop;
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && menuFor) { e.stopPropagation(); setMenuFor(null); }
+        }}
+      >
+        {showActivity && (
+          <div className="tx-ac">
+            {activity.length === 0
+              ? <span className="tx-mut">No activity yet.</span>
+              : activity.map((a, i) => <div key={i}><span>{a.body}</span><span className="t-num">{stamp(a.t)}</span></div>)}
+          </div>
+        )}
+        {menuFor && <div className="tx-mb" onClick={() => setMenuFor(null)} />}
+        {total === 0 && <p className="tx-none">No comments yet.</p>}
+        {days.map((g) => (
+          <section key={g.day} className="tx-dg" aria-label={g.day}>
+            <h4><span>{g.day}</span></h4>
+            {g.items.map((e) => (
+              <article key={e.id} className="tx-cm" data-comment-id={e.comment ? e.id : undefined} data-linked={highlightId === e.id || undefined}>
+                <span className="tx-av" style={{ background: avatarColor(e.who?.id || e.who?.email) }} aria-hidden>{initialOf(nameOf(e.who) || 'Voice')}</span>
+                <div className="tx-cm-main">
+                  <div className="tx-h">
+                    <b>{nameOf(e.who) || 'Voice note'}</b>
+                    <span className="t-num" title={new Date(e.at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}>{clock(e.at)}</span>
+                  </div>
+                  {e.comment && <p>{linkifyText(e.comment.content)}</p>}
+                  {e.audio && <AudioAttachmentPlayer attachment={e.audio} canEdit={canEdit} taskId={task.id} />}
+                </div>
+                {e.comment && (
+                  <div className="tx-mo" data-open={menuFor === e.id || undefined}>
+                    <button type="button" className="tx-ib" aria-label="Comment options" aria-haspopup="menu" aria-expanded={menuFor === e.id} onClick={() => setMenuFor(menuFor === e.id ? null : e.id)}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden><circle cx="12" cy="5" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="12" cy="19" r="1.7" /></svg>
+                    </button>
+                    {menuFor === e.id && (
+                      <div className="tx-mn" role="menu" data-up={(e.id === lastId && total > 1) || undefined}>
+                        <button type="button" role="menuitem" onClick={() => { setMenuFor(null); openConvertToTask(sourceFromComment(e.comment!, task, spaceId)); }}>
+                          <PanelIcon d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM9 12l2 2 4-4" size={16} weight={1.8} />Convert to task
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </article>
+            ))}
+          </section>
+        ))}
+      </div>
+      <div className="tx-foot">
+        {canEdit && <VoiceNoteRecorder taskId={task.id} onUploaded={() => { atEnd.current = true; onVoiceSaved(); }} startRef={startVoiceRef} hideIdle />}
+        <div className="tx-cp" ref={fieldRef}>
+          <MentionPicker
+            value={text}
+            mentions={mentions}
+            onChange={onText}
+            onSubmit={send}
+            multiline
+            rows={2}
+            placeholder="Leave a comment, @ to mention"
+            className="tx-cp-field"
+          />
+          <div className="tx-r">
+            <button type="button" className="tx-ib" title="Mention someone" aria-label="Mention someone" onMouseDown={(e) => e.preventDefault()} onClick={insertMention}>
+              <PanelIcon d="M15.6 12a3.6 3.6 0 1 1-7.2 0 3.6 3.6 0 0 1 7.2 0zv1.4a2.6 2.6 0 005.2 0V12a8.8 8.8 0 10-3.5 7" size={17} weight={1.8} />
+            </button>
+            {canEdit && (
+              <>
+                <button type="button" className="tx-ib" title="Attach file" aria-label="Attach file" onClick={() => fileRef.current?.click()}>
+                  <PanelIcon d="M20 11.5l-7.8 7.8a4.6 4.6 0 01-6.5-6.5l8.2-8.2a3 3 0 014.3 4.3l-8.2 8.2a1.5 1.5 0 01-2.1-2.1l7.5-7.5" size={17} weight={1.8} />
+                </button>
+                <input ref={fileRef} type="file" multiple hidden onChange={(e) => { if (e.target.files?.length) onAttach(e.target.files); e.target.value = ''; }} />
+                <button type="button" className="tx-ib" title="Record voice note" aria-label="Record voice note" onClick={() => startVoiceRef.current?.()}>
+                  <PanelIcon d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0013 0M12 17.5V21" size={17} weight={1.8} />
+                </button>
+              </>
+            )}
+            <small>⌘↵</small>
+            <button type="button" className="tx-sd" data-ready={text.trim() ? 'true' : undefined} disabled={!text.trim() || sending} onClick={send}>
+              Send<PanelIcon d="M5 12h14M13 6l6 6-6 6" size={13} weight={2.2} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
