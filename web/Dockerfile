@@ -37,7 +37,8 @@ ARG NEXT_PUBLIC_SQUAD_BOTS_URL=http://localhost:3020
 ENV NEXT_PUBLIC_SQUAD_BOTS_URL=$NEXT_PUBLIC_SQUAD_BOTS_URL
 ARG INTERNAL_API_URL=http://server:4000
 ENV INTERNAL_API_URL=$INTERNAL_API_URL
-RUN npm run build -w shared && npm run build -w web
+# Drop Next's build-only cache here so it never reaches the runtime image.
+RUN npm run build -w shared && npm run build -w web && rm -rf web/.next/cache
 
 # ---- Next.js Runtime ----
 FROM node:22-alpine
@@ -50,7 +51,7 @@ COPY package.json package-lock.json* ./
 COPY web/package.json web/
 
 # Install only production dependencies
-RUN npm install --production --install-links --legacy-peer-deps
+RUN npm install --production --install-links --legacy-peer-deps && rm -rf /root/.npm
 
 # Copy built app and public files from builder
 COPY --from=builder /app/web/.next /app/web/.next
