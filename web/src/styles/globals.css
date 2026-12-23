@@ -5435,6 +5435,29 @@ button.tbn-title:hover { text-decoration: underline; text-underline-offset: 2px;
   color: var(--sh-ink);
 }
 
+/* ── Sliders ── one quick open and close for every side panel: Home sliders, New Tasks,
+ * task details, task peek and group runs. Only `transform` and `opacity` move,
+ * so it stays smooth while the panel's content is still rendering. Closing is
+ * driven by hooks/useSlidePresence, which outlasts --slide-time slightly. */
+:root { --slide-time: .28s; --slide-ease: cubic-bezier(.22, 1, .36, 1); --slide-ease-out: cubic-bezier(.4, 0, .6, 1); }
+.slide-panel { animation: slide-panel-in var(--slide-time) var(--slide-ease); }
+.slide-panel[data-peek="true"] { animation-name: slide-peek-in; }
+.slide-backdrop { animation: slide-backdrop-in var(--slide-time) ease-out; }
+@keyframes slide-panel-in { from { transform: translateX(calc(100% + 24px)); } }
+@keyframes slide-peek-in { from { transform: translateX(calc(-100% - 24px)); } }
+@keyframes slide-backdrop-in { from { opacity: 0; } }
+/* The page underneath is usable again as soon as a close starts. */
+.slide-root[data-closing] { pointer-events: none; }
+.slide-root[data-closing] > .slide-panel { animation: slide-panel-out var(--slide-time) var(--slide-ease-out) forwards; }
+.slide-root[data-closing] > .slide-panel[data-peek="true"] { animation-name: slide-peek-out; }
+.slide-root[data-closing] > .slide-backdrop { animation: slide-backdrop-out var(--slide-time) ease-out forwards; }
+@keyframes slide-panel-out { to { transform: translateX(calc(100% + 24px)); } }
+@keyframes slide-peek-out { to { transform: translateX(calc(-100% - 24px)); } }
+@keyframes slide-backdrop-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  :root { --slide-time: .01s; }
+}
+
 /* ── Task Detail drawer — glass card, SquadHire chrome ─────────────────── */
 .td-panel-luma.apple.td-shell {
   top: 16px !important;

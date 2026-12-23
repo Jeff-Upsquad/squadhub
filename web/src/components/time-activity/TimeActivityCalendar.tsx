@@ -22,8 +22,8 @@ function Glyph({ name }: { name: 'clock' | 'close' | 'left' | 'right' | 'expand'
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{paths[name]}</svg>;
 }
 
-function TimeActivityCalendar({ onClose, renderData, demo = false, initialDate }: {
-  onClose: () => void; renderData: (from: number, to: number, now: number, days: string[]) => ReactNode; demo?: boolean; initialDate?: string;
+function TimeActivityCalendar({ closing, onClose, renderData, demo = false, initialDate }: {
+  closing?: boolean; onClose: () => void; renderData: (from: number, to: number, now: number, days: string[]) => ReactNode; demo?: boolean; initialDate?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [date, setDate] = useState(initialDate || dayKey());
@@ -44,7 +44,7 @@ function TimeActivityCalendar({ onClose, renderData, demo = false, initialDate }
   const from = dayStart(first), to = dayStart(shiftDay(first, days.length));
   if (typeof document === 'undefined') return null;
   return createPortal(
-    <dialog ref={dialog} className={`ta-panel ${expanded ? 'ta-expanded' : ''}`} aria-labelledby="ta-title"
+    <dialog ref={dialog} className={`ta-panel ${expanded ? 'ta-expanded' : ''}`} data-closing={closing || undefined} aria-labelledby="ta-title"
       onCancel={e => { e.preventDefault(); onClose(); }} onClick={e => { if (e.target === e.currentTarget) { const r = e.currentTarget.getBoundingClientRect(); if (e.clientX < r.left || e.clientY < r.top || e.clientX > r.right || e.clientY > r.bottom) onClose(); } }}>
       <div className="ta-header">
         <span className="ta-header-icon"><Glyph name="clock" /></span>

@@ -9,8 +9,8 @@ import { useDayPlansRange } from '../../hooks/useDayPlanner';
 import TimeActivityCalendar from './TimeActivityCalendar';
 import { attendanceActivities, dayPlanActivities, taskActivities } from './activityModel';
 
-export default function TimeActivityPanel({ workspaceId, context, onClose }: { workspaceId: string; context: string; onClose: () => void }) {
-  return <TimeActivityCalendar onClose={onClose} renderData={(from, to, now, days) => <CalendarData workspaceId={workspaceId} context={context} from={from} to={to} now={now} days={days} onClose={onClose} />} />;
+export default function TimeActivityPanel({ workspaceId, context, closing, onClose }: { workspaceId: string; context: string; closing?: boolean; onClose: () => void }) {
+  return <TimeActivityCalendar closing={closing} onClose={onClose} renderData={(from, to, now, days) => <CalendarData workspaceId={workspaceId} context={context} from={from} to={to} now={now} days={days} onClose={onClose} />} />;
 }
 
 function CalendarData({ workspaceId, context, from, to, now, days = [], onClose }: { onClose: () => void; workspaceId: string; context: string; from: number; to: number; now: number; days?: string[] }) {

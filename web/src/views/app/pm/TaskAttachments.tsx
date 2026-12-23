@@ -5,6 +5,7 @@ import api from '../../../services/api';
 import type { TaskAttachment } from '@squadhub/shared';
 import { useTaskAttachments, useDeleteTaskAttachment } from '../../../hooks/useTaskAttachments';
 import AttachmentPreview from './AttachmentPreview';
+import { PanelIcon } from './taskPanelUi';
 
 export type TaskAttachmentsHandle = {
   addFiles: (files: FileList | File[]) => void;
@@ -38,10 +39,12 @@ interface Props {
   taskId: string;
   canEdit: boolean;
   excludeAudio?: boolean;
+  /** `tiles`: the desktop task panel's grid of file tiles. */
+  variant?: 'rows' | 'tiles';
 }
 
 const TaskAttachments = forwardRef<TaskAttachmentsHandle, Props>(function TaskAttachments(
-  { taskId, canEdit, excludeAudio },
+  { taskId, canEdit, excludeAudio, variant = 'rows' },
   ref,
 ) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -180,6 +183,75 @@ const TaskAttachments = forwardRef<TaskAttachmentsHandle, Props>(function TaskAt
     if (item.xhr) item.xhr.abort();
     removeInFlight(item.id);
   };
+
+  if (variant === 'tiles') {
+    const empty = attachments.length === 0 && inFlight.length === 0;
+    const Cross = <PanelIcon d="M18 6L6 18M6 6l12 12" size={13} />;
+    return (
+      <div className="tx-fr" data-empty={empty || undefined}>
+        {attachments.map((f) => (
+          <div key={f.id} className="tx-fl">
+            {f.mime_type?.startsWith('image/')
+              ? <img className="tx-e" src={f.file_url} alt="" loading="lazy" />
+              : <span className="tx-e">{fileExtension(f.file_name)}</span>}
+            {confirmDeleteId === f.id ? (
+              <span className="tx-fl-main">
+                <b>Delete this file?</b>
+                <span className="tx-fl-ask">
+                  <button type="button" onClick={() => void confirmDelete(f)} disabled={deleteMut.isPending}>{deleteMut.isPending ? 'Deleting…' : 'Delete'}</button>
+                  <button type="button" onClick={cancelDelete} disabled={deleteMut.isPending}>Cancel</button>
+                </span>
+              </span>
+            ) : (
+              <>
+                <button type="button" className="tx-fl-main" title={`Preview ${f.file_name}`} onClick={() => setPreviewId(f.id)}>
+                  <b>{f.file_name}</b>
+                  <small>{formatSize(f.file_size)}</small>
+                </button>
+                {canEdit && (
+                  <button type="button" className="tx-ib tx-fl-x" title="Delete file" aria-label={`Delete ${f.file_name}`} onClick={() => requestDelete(f)}>{Cross}</button>
+                )}
+              </>
+            )}
+          </div>
+        ))}
+        {inFlight.map((item) => (
+          <div key={item.id} className="tx-fl">
+            <span className="tx-e">{fileExtension(item.file.name)}</span>
+            <span className="tx-fl-main">
+              <b>{item.file.name}</b>
+              {item.error
+                ? <small role="alert" className="tx-late">{item.error}</small>
+                : <small>Uploading {item.progress}%</small>}
+            </span>
+            <button type="button" className="tx-ib tx-fl-x" title={item.error ? 'Dismiss' : 'Cancel upload'} aria-label={item.error ? 'Dismiss' : 'Cancel upload'} onClick={() => cancelInFlight(item)}>{Cross}</button>
+          </div>
+        ))}
+        {canEdit && (
+          <button
+            type="button"
+            className="tx-dz"
+            data-over={dragOver || undefined}
+            onDragEnter={(e) => { e.preventDefault(); e.stopPropagation(); }}
+            onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setDragOver(true); }}
+            onDragLeave={(e) => { e.stopPropagation(); setDragOver(false); }}
+            onDrop={onDrop}
+            onClick={() => inputRef.current?.click()}
+          >
+            <PanelIcon d="M12 16V4M7 9l5-5 5 5M4 16v3a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-3" size={18} weight={1.8} />
+            {empty
+              ? 'Drop files here or click to upload · max 100 MB'
+              : <span><b>Drop or upload</b>max 100 MB</span>}
+          </button>
+        )}
+        {canEdit && <input ref={inputRef} type="file" multiple hidden onChange={onPick} />}
+        {deleteError && <p role="alert" className="tx-fr-error tx-late">{deleteError}</p>}
+        {previewId && (
+          <AttachmentPreview attachments={attachments} openId={previewId} onNavigate={setPreviewId} onClose={() => setPreviewId(null)} />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2">

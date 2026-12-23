@@ -1540,6 +1540,10 @@
   background: #ffffff;
 }
 .dark .td-mobile-root { background: #121316; }
+/* Stay see-through while the panel slides in, so it moves over the page behind it. */
+.td-mobile-root { animation: td-mobile-root-in var(--slide-time) linear; }
+html .td-mobile-root[data-closing] { background: transparent; animation: none; }
+@keyframes td-mobile-root-in { from, 99% { background: transparent; } }
 
 /* Wrappers are transparent on desktop so the 2-col details grid is unchanged. */
 .td-m-group { display: contents; }

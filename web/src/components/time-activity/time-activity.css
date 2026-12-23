@@ -6,10 +6,12 @@
   border: 1px solid var(--ta-line); border-radius: 20px; background: var(--ta-bg); color: var(--ta-ink);
   box-shadow: -24px 0 100px #0003; font-family: var(--font-inter), 'Inter', sans-serif;
   font-size: 13px; line-height: 1.4;
-  overflow: hidden; animation: ta-enter .25s cubic-bezier(.2,.8,.2,1);
+  overflow: hidden; animation: slide-panel-in var(--slide-time) var(--slide-ease);
 }
 .ta-panel[open] { display: flex; flex-direction: column; }
-.ta-panel::backdrop { background: #03050875; backdrop-filter: blur(3px); }
+.ta-panel::backdrop { background: #03050875; backdrop-filter: blur(3px); animation: slide-backdrop-in .28s ease-out; }
+.ta-panel[data-closing] { pointer-events: none; animation: slide-panel-out var(--slide-time) var(--slide-ease-out) forwards; }
+.ta-panel[data-closing]::backdrop { animation: slide-backdrop-out .28s ease-out forwards; }
 html.dark .ta-panel, html[data-theme="noir"] .ta-panel {
   --ta-bg: #15181d; --ta-raised: #1b1f26; --ta-grid: #13161b; --ta-ink: #f0f1f4;
   --ta-muted: #89909c; --ta-line: #2a2e36; --ta-soft: #22262e;
@@ -173,8 +175,7 @@ html.dark .ta-panel, html[data-theme="noir"] .ta-panel {
 .hm-home button.hm-timer-ring { border: 0; padding: 0; cursor: pointer; }
 .hm-home button.hm-timer-ring:hover { box-shadow: 0 0 0 4px #ffffff12; }
 .hm-home button.hm-timer-ring:focus-visible { outline: 2px solid var(--tmr-cur); outline-offset: 4px; }
-@keyframes ta-enter { from { opacity: 0; transform: translateX(30px); } to { opacity: 1; transform: translateX(0); } }
-@media (prefers-reduced-motion: reduce) { .ta-panel { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ta-panel::backdrop, .ta-panel[data-closing]::backdrop { animation-duration: .01s; } }
 @media (max-width: 640px) {
   .ta-panel, .ta-expanded { inset: 0; border-radius: 0; width: 100%; height: 100dvh; }
   .ta-header { padding: 6px 16px; gap: 8px; }

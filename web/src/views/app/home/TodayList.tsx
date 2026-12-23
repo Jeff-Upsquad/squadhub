@@ -1,37 +1,27 @@
-import TaskLocation from '../../../components/pm/TaskLocation';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Task } from '@squadhub/shared';
 import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
-import { SnoozedTaskList, TaskSnoozeButton } from '../pm/TaskSnooze';
-import { useMyTasks, useUpdateTask } from '../../../hooks/useTasks';
-import { useCompletionGate } from '../../../hooks/useCompletionGate';
-import { useAuthStore } from '../../../stores/authStore';
+import { useMyTasks } from '../../../hooks/useTasks';
 import { useMyTimeEntries } from '../../../hooks/useTaskTimeEntries';
-import { useParallelTimers } from '../../../hooks/useParallelTimers';
 import { useTaskTypes } from '../../../hooks/useTaskTypes';
-import { useActiveWorkBlockRun, useStopWorkBlockRun } from '../../../hooks/useWorkBlocks';
+import { useActiveWorkBlockRun } from '../../../hooks/useWorkBlocks';
 import { usePMStore, todayKey, effectiveFocusBucket, type FocusBucket } from '../../../stores/pmStore';
-import { avatarColor, initialOf, formatTaskDates } from '../pm/taskHelpers';
-import AssigneePicker from '../pm/AssigneePicker';
-import IncompleteItemsDialog from '../pm/IncompleteItemsDialog';
-import NoAssigneeCompleteDialog from '../pm/NoAssigneeCompleteDialog';
 import { formatTracked, toLocalDateKey } from '../../../lib/formatDuration';
-import { groupTasks, isTaskFocused, collapseGroupedTasks, isGroupedRow, GROUP_BY_OPTIONS, isTaskCompleted } from '../../../lib/taskGrouping';
-import GroupedTaskRow from './GroupedTaskRow';
-import { buildFocusTasks, buildInProgressTasks, isDeferredWorkedTask } from '../../../lib/inProgressTasks';
+import { groupTasks, isTaskFocused, collapseGroupedTasks, isGroupedRow, isTaskCompleted } from '../../../lib/taskGrouping';
+import { buildFocusTasks, buildInProgressTasks } from '../../../lib/inProgressTasks';
 import { useTopPriorityTasks } from '../../../hooks/useTopPriorityTasks';
-import DayCalendar from '../day-planner/DayCalendar';
-import { GoalTaskFlag, HomeTopPriorityGoals } from '../goals/GoalIntegration';
-import TaskRelationshipsButton from '../../../components/pm/TaskRelationshipsButton';
-import { planDateKey, computeSnoozeTargets, useFocusTask } from '../../../hooks/useDayPlanner';
+import { planDateKey, useFocusTask, useSnoozeTask } from '../../../hooks/useDayPlanner';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { isCollapsibleFocusSectionCollapsed } from '../../../lib/focusBuckets';
-
-// Full group-by set shared with Home tabs + Space/Folder views (None, Work
-// date, Due date, Priority, Status, Space, Folder, List) so the Focus list
-// groups exactly like every other surface.
-const SECONDARY_GROUP_SCOPE = 'home:focus-list:secondary';
+import { showToast } from '../../../components/Toast';
+import { HomeTopPriorityGoals } from '../goals/GoalIntegration';
+import GroupedTaskRow from './GroupedTaskRow';
+import HomeCalendar from './HomeCalendar';
+import HomeUndoBar from './HomeUndoBar';
+import { HomeLeadTask, HomeListRow, HomeTrayRow } from './HomeTaskRow';
+import { SECONDARY_GROUP_SCOPE } from './HomeViewControls';
+import { ChevronIcon, ClockIcon, WakeIcon } from './homeUi';
+import { openProps } from './useHomeTask';
 
 // Hold rows that are mid-completion-animation in the list until their slide-out
 // finishes. The My Home task lists come from a query that DROPS done tasks, and
@@ -338,31 +328,11 @@ export default function TodayList({
   );
 
   const groupBy = usePMStore((s) => s.todayListGroupBy);
-  const setTodayListGroupBy = usePMStore((s) => s.setTodayListGroupBy);
   const secondaryGroup = usePMStore((s) => s.groupByScope[SECONDARY_GROUP_SCOPE] ?? 'none');
-  const setScopedGroupBy = usePMStore((s) => s.setScopedGroupBy);
   const secondaryGroupBy = groupBy === 'none' || groupBy === secondaryGroup ? 'none' : secondaryGroup;
   const view = usePMStore((s) => s.todayListView);
-  const setTodayListView = usePMStore((s) => s.setTodayListView);
   const { data: taskTypes } = useTaskTypes();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const groupingId = useId();
   const [mobileFocusExpanded, setMobileFocusExpanded] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (anchorRef.current && !anchorRef.current.contains(e.target as Node)) setMenuOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [menuOpen]);
 
   // Auto-expand the Evening / Night buckets once their time of day arrives
   // (Evening ≥ 3 PM, Night ≥ 7 PM). Fires at most once per local day per bucket
@@ -405,53 +375,67 @@ export default function TodayList({
     return () => clearInterval(id);
   }, [rolloverFocusBuckets, rolloverDismissedInProgress]);
 
-  const currentLabel = GROUP_BY_OPTIONS.find((o) => o.value === groupBy)?.label ?? 'None';
-  const secondaryLabel = GROUP_BY_OPTIONS.find((o) => o.value === secondaryGroupBy)?.label;
+  // One task leads the In progress tray: the one being timed, else the one
+  // worked on most recently. The rest list beside it.
+  const leadTask = useMemo(() => {
+    const timedTask = unbucketedInProgress.find((t) => isActivelyTimed(t.id));
+    if (timedTask) return timedTask;
+    const workedAt = (t: Task) => Date.parse(data?.worked_at_by_task?.[t.id] ?? '') || 0;
+    return unbucketedInProgress.reduce<Task | undefined>((best, t) => (!best || workedAt(t) > workedAt(best) ? t : best), undefined);
+  }, [unbucketedInProgress, isActivelyTimed, data?.worked_at_by_task]);
+  const trayTasks = useMemo(() => unbucketedInProgress.filter((t) => t.id !== leadTask?.id), [unbucketedInProgress, leadTask]);
+
+  const rowProps = (t: Task) => ({
+    task: t, onOpen: () => openTask(t.id), openSubtask: openTask, liveSecs: liveByTask.get(t.id) || 0,
+    isInProgress: inProgressIds.has(t.id), retain: true, moves: 'focus' as const,
+  });
+  const hideList = groupBy === 'list' || secondaryGroupBy === 'list';
 
   // Render a section's rows, collapsing any tasks whose container has Group Tasks
-  // ON into one expandable "Grouped tasks under {name}" row. Plain tasks render
-  // as normal TodayRows. All Home sections (In progress, Focus list, Evening, Night)
-  // share this grouped task rendering.
-  const renderTaskRows = (list: Task[]) =>
-    collapseGroupedTasks(list).map((item) =>
+  // ON into one expandable row. Focus list, Evening and Night share the light
+  // rows; the In progress tray uses its own dark ones.
+  const renderTaskRows = (list: Task[], tray = false) => {
+    const Row = tray ? HomeTrayRow : HomeListRow;
+    return collapseGroupedTasks(list).map((item) =>
       isGroupedRow(item) ? (
         <GroupedTaskRow
           key={`grp:${item.key}`}
+          variant={tray ? 'tray' : 'row'}
           row={item}
           expanded={!!groupedExpanded[item.key]}
           onToggle={() => toggleGroupedExpanded(item.key)}
           onOpenContainer={openContainer}
-          renderChild={(t) => (
-            <TodayRow key={t.id} task={t} onOpen={openTask} secondsToday={secondsTodayByTask.get(t.id) || 0} liveSecs={liveByTask.get(t.id) || 0} isInProgress={inProgressIds.has(t.id)} isDeferredFocus={isDeferredWorkedTask(t, workedTaskContext)} />
-          )}
+          renderChild={(t) => <Row key={t.id} {...rowProps(t)} child />}
         />
       ) : (
-        <TodayRow key={item.id} task={item} onOpen={openTask} secondsToday={secondsTodayByTask.get(item.id) || 0} liveSecs={liveByTask.get(item.id) || 0} isInProgress={inProgressIds.has(item.id)} isDeferredFocus={isDeferredWorkedTask(item, workedTaskContext)} />
+        <Row key={item.id} {...rowProps(item)} hideList={hideList} />
       ),
     );
+  };
 
-  const renderTaskGroups = (list: Task[], by: typeof groupBy, secondary = false): ReactNode =>
-    groupTasks(list, by, tz, fadingTaskIds, taskTypes).map((group) => (
-      <div key={group.key} className={secondary ? 'hm-group hm-subgroup' : 'hm-group'}>
-        <div className="hm-group-head">
-          {group.color && (
-            <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 999, background: group.color, flex: 'none' }} />
-          )}
-          <span>{group.label}</span>
-          <span className="count">· {group.tasks.length}</span>
-        </div>
-        {!secondary && secondaryGroupBy !== 'none' ? (
-          renderTaskGroups(group.tasks, secondaryGroupBy, true)
-        ) : (
-          <div className="hm-list" style={{ paddingTop: 0 }}>
-            {renderTaskRows(group.tasks)}
-          </div>
-        )}
+  // The second grouping level sits in a narrow rail to the left of its rows.
+  const renderTaskCollection = (list: Task[], tray = false): ReactNode => {
+    if (groupBy === 'none') return renderTaskRows(list, tray);
+    const c = tray
+      ? { group: undefined, head: 'op-gh', sub: 'op-sub', rail: 'op-rl' }
+      : { group: 'hs-g', head: 'hs-gh', sub: 'hs-sub', rail: 'hs-rail' };
+    return groupTasks(list, groupBy, tz, fadingTaskIds, taskTypes).map((group) => (
+      <div key={group.key} className={c.group}>
+        <h3 className={c.head}>
+          <span aria-hidden="true" className="hs-dot" style={group.color ? { background: group.color } : undefined} />
+          {group.label}<span className="t-num hr-n">{group.tasks.length}</span>
+        </h3>
+        {secondaryGroupBy === 'none'
+          ? renderTaskRows(group.tasks, tray)
+          : groupTasks(group.tasks, secondaryGroupBy, tz, fadingTaskIds, taskTypes).map((sub) => (
+            <div key={sub.key} className={c.sub} data-rail="true">
+              <div className={c.rail} title={sub.label}><span>{sub.label}</span><span className="t-num hr-n">{sub.tasks.length}</span></div>
+              <div className="hr-min">{renderTaskRows(sub.tasks, tray)}</div>
+            </div>
+          ))}
       </div>
     ));
-
-  const renderTaskCollection = (list: Task[]) =>
-    groupBy === 'none' ? <div className="hm-list">{renderTaskRows(list)}</div> : renderTaskGroups(list, groupBy);
+  };
 
   const listedTaskIds = useMemo(() => new Set([
     ...snoozedFocusTasks.map((task) => task.id),
@@ -468,778 +452,123 @@ export default function TodayList({
     if (!hasMobileFocusOverflow) setMobileFocusExpanded(false);
   }, [hasMobileFocusOverflow]);
 
+  const loaded = !isLoading && !isError;
+  const showLists = view === 'list' && loaded;
+  const [emptyTitle, emptySub] = topPriorityTasks.length > 0
+    ? ['Nothing else in your focus list', 'Your Top Priority tasks are in the card above.']
+    : tasks.length > 0
+      ? ['All caught up here', 'Your starred tasks are in progress above.']
+      : ['Nothing starred yet', 'Star a task (★) and it shows up here.'];
+  const fold = (key: 'evening' | 'night' | 'snoozed') => {
+    const collapsed = isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, key);
+    return { collapsed, onToggle: () => setFocusBucketCollapsed(key, !collapsed) };
+  };
+
   return (
     <>
-    {renderCards(listedTaskIds)}
-    {view === 'list' && !isLoading && !isError && unbucketedInProgress.length > 0 && (
-      <div className="hm-card hm-inprogress-card">
-        <div className="hm-card-head">
-          <span className="hm-live-dot" aria-hidden="true" />
-          <h3>In progress</h3>
-          <span className="hm-count">· {unbucketedInProgress.length}</span>
-          <span className="hm-tracked-total" title="Total time tracked today">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
-            </svg>
-            {formatTracked(totalTodaySeconds) || '0m'}
-          </span>
-        </div>
-        {renderTaskCollection(unbucketedInProgress)}
-      </div>
-    )}
-    <HomeTopPriorityGoals tasks={topPriorityTasks} />
-    <div className="hm-card">
-      <div className="hm-card-head">
-        <h3>Focus list</h3>
-        {view === 'list' && !isLoading && !isError && (
-          <span className="hm-count">· {mainTasks.length}</span>
-        )}
-        <div className="hm-head-actions">
-          {view === 'list' && (
-            <div ref={anchorRef} style={{ position: 'relative' }}>
-              <button
-                type="button"
-                className="hm-pill"
-                onClick={() => setMenuOpen((v) => !v)}
-                aria-expanded={menuOpen}
-              >
-                <span className="dim">Group:</span>
-                {currentLabel}
-                {secondaryGroupBy !== 'none' && ` / ${secondaryLabel}`}
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M6 9l6 6 6-6" />
-                </svg>
-              </button>
-              {menuOpen && (
-                <div className="hm-menu hm-group-settings" role="group" aria-label="Task grouping">
-                  <div>
-                    <label htmlFor={groupingId + '-primary'}>Group by</label>
-                    <select id={groupingId + '-primary'} value={groupBy} onChange={(e) => {
-                      const option = GROUP_BY_OPTIONS.find(({ value }) => value === e.target.value);
-                      if (!option) return;
-                      setTodayListGroupBy(option.value);
-                      if (option.value === secondaryGroup) setScopedGroupBy(SECONDARY_GROUP_SCOPE, 'none');
-                    }}>
-                      {GROUP_BY_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor={groupingId + '-secondary'}>Then group by</label>
-                    <select id={groupingId + '-secondary'} value={secondaryGroupBy} disabled={groupBy === 'none'} onChange={(e) => {
-                      const option = GROUP_BY_OPTIONS.find(({ value }) => value === e.target.value);
-                      if (option) setScopedGroupBy(SECONDARY_GROUP_SCOPE, option.value);
-                    }}>
-                      {GROUP_BY_OPTIONS.filter(({ value }) => value === 'none' || value !== groupBy).map(({ value, label }) => (
-                        <option key={value} value={value}>{label}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              )}
+      {renderCards(listedTaskIds)}
+      {loaded && leadTask && (
+        <section className="op-tray" aria-label="In progress">
+          <HomeLeadTask key={leadTask.id} {...rowProps(leadTask)} />
+          {view === 'list' && trayTasks.length > 0 && (
+            <div className="op-side">
+              <div className="op-side-head">
+                <h2 className="t-h4">In progress</h2><span className="t-num">{trayTasks.length}</span>
+                <span className="t-num" title="Total time tracked today"><b>{formatTracked(totalTodaySeconds) || '0m'}</b> today</span>
+              </div>
+              {renderTaskCollection(trayTasks, true)}
             </div>
           )}
-          <button
-            type="button"
-            className="hm-pill"
-            onClick={() => setTodayListView(view === 'list' ? 'calendar' : 'list')}
-            aria-label={view === 'list' ? 'Switch to calendar view' : 'Switch to list view'}
-            title={view === 'list' ? 'Switch to calendar view' : 'Switch to list view'}
-            style={{ padding: '0 8px' }}
-          >
-            {view === 'list' ? (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                <line x1="16" y1="2" x2="16" y2="6" />
-                <line x1="8" y1="2" x2="8" y2="6" />
-                <line x1="3" y1="10" x2="21" y2="10" />
-              </svg>
-            ) : (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="8" y1="6" x2="21" y2="6" />
-                <line x1="8" y1="12" x2="21" y2="12" />
-                <line x1="8" y1="18" x2="21" y2="18" />
-                <line x1="3" y1="6" x2="3.01" y2="6" />
-                <line x1="3" y1="12" x2="3.01" y2="12" />
-                <line x1="3" y1="18" x2="3.01" y2="18" />
-              </svg>
-            )}
-          </button>
-        </div>
-      </div>
+        </section>
+      )}
+      {view === 'calendar' && <HomeCalendar date={viewDate} today={today} onDateChange={setViewDate} tasks={focusTasks} onOpen={openTask} />}
+      <HomeTopPriorityGoals tasks={topPriorityTasks} liveByTask={liveByTask} />
 
-      {view === 'calendar' ? (
-        <div className="td-cal-embed" style={{ height: 'calc(100vh - 180px)', minHeight: 600 }}>
-          <DayCalendar date={viewDate} today={today} onDateChange={setViewDate} />
-        </div>
-      ) : (
-        <>
-          {isLoading && (
-            <div className="hm-list" aria-hidden="true">
-              <div className="hm-skel" />
-              <div className="hm-skel" style={{ animationDelay: '0.15s' }} />
-              <div className="hm-skel" style={{ animationDelay: '0.3s' }} />
-            </div>
-          )}
-
+      {view === 'list' && (
+        <section className="hs-card" aria-label="Focus list">
+          <div className="hs-head">
+            <h2 className="t-h4">Focus list</h2>
+            {loaded && <span className="t-num hr-n">{mainTasks.length}</span>}
+          </div>
+          {isLoading && <div className="hr-skels" role="status" aria-label="Loading tasks"><div className="tp-skel" /><div className="tp-skel" /><div className="tp-skel" /></div>}
           {isError && !isLoading && (
-            <div className="hm-state">
-              Couldn't load today's list.{' '}
-              <span className="retry" role="button" tabIndex={0} onClick={() => refetch()} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); refetch(); } }}>Retry</span>
-            </div>
+            <div className="hr-empty" role="alert"><b>Couldn’t load today’s list</b><button type="button" onClick={() => refetch()}>Retry</button></div>
           )}
-
-          {!isLoading && !isError && focusTasks.length === 0 && (
-            <div className="hm-empty">
-              <div className="rule" />
-              {topPriorityTasks.length > 0 ? (
-                <>
-                  <div className="h">Nothing else in your focus list.</div>
-                  <div className="p">Your Top Priority tasks are in the card above.</div>
-                </>
-              ) : tasks.length > 0 ? (
-                <>
-                  <div className="h">All caught up here.</div>
-                  <div className="p">Your starred tasks are in progress above.</div>
-                </>
-              ) : (
-                <>
-                  <div className="h">Nothing starred yet.</div>
-                  <div className="p">Star a task (★) and it shows up here.</div>
-                </>
-              )}
-            </div>
-          )}
-
-          {!isLoading && !isError && mainTasks.length > 0 && (
+          {loaded && mainTasks.length === 0 && <div className="hr-empty"><b>{focusTasks.length > 0 ? 'Nothing left for now' : emptyTitle}</b><span>{focusTasks.length > 0 ? 'The rest is waiting for this evening or tonight.' : emptySub}</span></div>}
+          {loaded && mainTasks.length > 0 && (
             <div className="hm-focus-tasks" data-expanded={mobileFocusExpanded || undefined}>
               {renderTaskCollection(primaryFocusTasks)}
               {hasMobileFocusOverflow && (
-                <div
-                  className="hm-focus-more"
-                  aria-hidden={!mobileFocusExpanded}
-                  // Keep the hidden task controls out of keyboard navigation.
-                  inert={!mobileFocusExpanded ? true : undefined}
-                >
-                  <div className="hm-focus-more-inner">
-                    {renderTaskCollection(remainingFocusTasks)}
+                <>
+                  {/* inert keeps the hidden task controls out of keyboard navigation. */}
+                  <div className="hm-focus-more" aria-hidden={!mobileFocusExpanded} inert={!mobileFocusExpanded ? true : undefined}>
+                    <div className="hm-focus-more-inner">{renderTaskCollection(remainingFocusTasks)}</div>
                   </div>
-                </div>
-              )}
-              {hasMobileFocusOverflow && (
-                <button
-                  type="button"
-                  className="hm-focus-expand"
-                  aria-expanded={mobileFocusExpanded}
-                  onClick={() => setMobileFocusExpanded((expanded) => !expanded)}
-                >
-                  <span>{mobileFocusExpanded ? 'Show fewer tasks' : `Show ${remainingFocusTasks.length} more`}</span>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="m6 9 6 6 6-6" />
-                  </svg>
-                </button>
+                  <button type="button" className="hm-focus-expand" aria-expanded={mobileFocusExpanded} onClick={() => setMobileFocusExpanded((expanded) => !expanded)}>
+                    <span>{mobileFocusExpanded ? 'Show fewer tasks' : `Show ${remainingFocusTasks.length} more`}</span>
+                    <ChevronIcon size={15} down />
+                  </button>
+                </>
               )}
             </div>
           )}
-
-        </>
-      )}
-    </div>
-
-      {view === 'list' && !isLoading && !isError && eveningTasks.length > 0 && (
-        <BucketSection
-          title="Evening"
-          hint="after 3 PM"
-          tasks={eveningTasks}
-          collapsed={isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'evening')}
-          onToggle={() => setFocusBucketCollapsed('evening', !isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'evening'))}
-          renderCollection={renderTaskCollection}
-        />
+        </section>
       )}
 
-      {view === 'list' && !isLoading && !isError && nightTasks.length > 0 && (
-        <BucketSection
-          title="Night"
-          hint="after 7 PM"
-          tasks={nightTasks}
-          collapsed={isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'night')}
-          onToggle={() => setFocusBucketCollapsed('night', !isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'night'))}
-          renderCollection={renderTaskCollection}
-        />
+      {showLists && eveningTasks.length > 0 && (
+        <FoldSection title="Evening" hint="after 3 PM" count={eveningTasks.length} {...fold('evening')}>{renderTaskCollection(eveningTasks)}</FoldSection>
       )}
-
-      {/* Snoozed mirrors the Evening / Night card design and sits at the very
-          bottom of My Home. It starts collapsed (see the helper's default) so
-          hidden tasks don't push the rest of the page down until asked for. */}
-      {view === 'list' && !isLoading && !isError && snoozedFocusTasks.length > 0 && (
-        <BucketSection
-          title="Snoozed"
-          tasks={snoozedFocusTasks}
-          collapsed={isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'snoozed')}
-          onToggle={() => setFocusBucketCollapsed('snoozed', !isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, 'snoozed'))}
-          renderCollection={() => <SnoozedTaskList tasks={snoozedFocusTasks} onOpen={openTask} />}
-        />
+      {showLists && nightTasks.length > 0 && (
+        <FoldSection title="Night" hint="after 7 PM" count={nightTasks.length} {...fold('night')}>{renderTaskCollection(nightTasks)}</FoldSection>
       )}
+      {/* Snoozed sits at the very bottom and starts collapsed, so hidden tasks
+          don't push the page down until asked for. */}
+      {showLists && snoozedFocusTasks.length > 0 && (
+        <FoldSection title="Snoozed" count={snoozedFocusTasks.length} {...fold('snoozed')}>
+          {[...snoozedFocusTasks]
+            .sort((a, b) => Date.parse(a.snoozed_until!) - Date.parse(b.snoozed_until!))
+            .map((t) => <SnoozedRow key={t.id} task={t} onOpen={() => openTask(t.id)} />)}
+        </FoldSection>
+      )}
+      <HomeUndoBar />
     </>
   );
 }
 
-// A collapsible "later today" bucket card (Evening / Night) on the Focus list.
-// The whole header toggles the section; the chevron rotates and the rows hide
-// when collapsed. Auto-expands at its time of day — see the effect in TodayList.
-function BucketSection({
-  title,
-  hint,
-  tasks,
-  collapsed,
-  onToggle,
-  renderCollection,
-}: {
-  title: string;
-  hint?: string;
-  tasks: Task[];
-  collapsed: boolean;
-  onToggle: () => void;
-  renderCollection: (list: Task[]) => React.ReactNode;
+// A collapsible card (Evening / Night / Snoozed) under the Focus list. The whole
+// header toggles it. Evening and Night open themselves at their time of day —
+// see the effect in TodayList.
+function FoldSection({ title, hint, count, collapsed, onToggle, children }: {
+  title: string; hint?: string; count: number; collapsed: boolean; onToggle: () => void; children: ReactNode;
 }) {
   return (
-    <div className="hm-card hm-bucket-card" data-collapsed={collapsed || undefined}>
-      <div
-        className="hm-card-head hm-bucket-head"
-        role="button"
-        tabIndex={0}
-        aria-expanded={!collapsed}
-        onClick={onToggle}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}
-      >
-        <span className="hm-bucket-chevron" data-expanded={!collapsed || undefined} aria-hidden="true">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-            <path d="m9 18 6-6-6-6" />
-          </svg>
-        </span>
-        <h3>{title}</h3>
-        <span className="hm-count">· {tasks.length}</span>
-        {hint && <span className="hm-bucket-hint">{hint}</span>}
-      </div>
-      {!collapsed && renderCollection(tasks)}
-    </div>
-  );
-}
-
-function TodayRow({ task: t, onOpen, secondsToday = 0, liveSecs = 0, isInProgress = false, isDeferredFocus = false }: { task: Task; onOpen: (id: string) => void; secondsToday?: number; liveSecs?: number; isInProgress?: boolean; isDeferredFocus?: boolean }) {
-  const updateTask = useUpdateTask(null);
-  const setFocusBucket = usePMStore((s) => s.setFocusBucket);
-  const ownBucket = usePMStore((s) => s.focusBuckets[t.id]);
-  const recurringFocusBuckets = usePMStore((s) => s.recurringFocusBuckets);
-  // Effective section: an explicit per-instance bucket wins; a recurring task
-  // otherwise inherits its template's sticky section (unless it's in progress today).
-  const bucket = ownBucket ?? (isInProgress ? undefined : (t.recurring_parent_id ? recurringFocusBuckets[t.recurring_parent_id] : undefined));
-  const markFading = usePMStore((s) => s.markFading);
-  const unmarkFading = usePMStore((s) => s.unmarkFading);
-  const isFading = usePMStore((s) => s.fadingTaskIds.has(t.id));
-  const { timers, requestStartTimer, stopTimer } = useParallelTimers();
-  const isTracking = timers.some((x) => x.taskId === t.id);
-  // Work-block tasks are timed via runs, never per-task timers (the timer
-  // hook redirects them). The button below therefore stops the run when one
-  // is active on this task.
-  const { data: taskTypes } = useTaskTypes();
-  const isWorkBlockTask =
-    (t as any).task_type?.key === 'work_block' ||
-    (!!(t as any).task_type_id && !!taskTypes?.some((x) => x.id === (t as any).task_type_id && (x as any).key === 'work_block'));
-  const { data: activeWB } = useActiveWorkBlockRun();
-  const stopWBRun = useStopWorkBlockRun();
-  const isWBRunForThisTask = !!activeWB && !activeWB.run.ended_at && activeWB.task.id === t.id;
-  const isTiming = isTracking || isWBRunForThisTask;
-
-  const onTimerClick = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (isWBRunForThisTask && activeWB) {
-      try {
-        await stopWBRun.mutateAsync({ run_id: activeWB.run.id, task_id: t.id });
-      } catch (err) {
-        console.error('Failed to stop work-block run:', err);
-      }
-      return;
-    }
-    if (isTracking) {
-      await stopTimer(t.id);
-      return;
-    }
-    // With nothing running this starts the primary timer; otherwise it opens
-    // the global conflict dialog offering to add this task as a secondary.
-    // Work-block tasks start a run instead (handled inside the timer hook).
-    await requestStartTimer({ taskId: t.id, taskTitle: t.title, listId: t.list_id || '', baseTracked: t.time_tracked || 0, isWorkBlock: isWorkBlockTask });
-  };
-  const [isHidden, setIsHidden] = useState(false);
-  // Tomorrow / This Saturday / Next Monday at local midnight — shared with the
-  // dashboard panels so every surface moves dates identically.
-  const snoozeTargets = useMemo(() => computeSnoozeTargets(), []);
-  // Fixed-viewport coordinates for the bucket menu (null = closed). The menu is
-  // portaled to <body> and positioned via getBoundingClientRect so it can't be
-  // clipped by `.hm-card { overflow: hidden }`.
-  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
-  const bucketRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  const openMenu = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (menuPos) { setMenuPos(null); return; }
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const MENU_W = 188;
-    const MENU_H = 331;
-    const MARGIN = 6;
-    const flipUp = rect.bottom + MARGIN + MENU_H > window.innerHeight;
-    setMenuPos({
-      left: Math.max(8, rect.right - MENU_W),
-      top: flipUp ? rect.top - MENU_H - MARGIN : rect.bottom + MARGIN,
-    });
-  };
-
-  useEffect(() => {
-    if (!menuPos) return;
-    const onDown = (e: MouseEvent) => {
-      const tgt = e.target as Node;
-      if (bucketRef.current?.contains(tgt) || menuRef.current?.contains(tgt)) return;
-      setMenuPos(null);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuPos(null); };
-    const onScroll = () => setMenuPos(null);
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', onScroll);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-      window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', onScroll);
-    };
-  }, [menuPos]);
-
-  const moveTo = (e: React.MouseEvent, next: FocusBucket | null) => {
-    e.stopPropagation();
-    // For a recurring task, also persist the section against its template so
-    // future copies inherit it and it survives the midnight rollover.
-    setFocusBucket(t.id, next, t.recurring_parent_id ?? undefined);
-    setMenuPos(null);
-  };
-
-  // "Remove from focus list" — drop the task from the Home focus list. Clears
-  // any Evening/Night/Focus bucket (including an inherited template bucket so
-  // a recurring task doesn't reappear there), and when the task carries a
-  // focus star, clears the star server-side too. A task sitting in the
-  // In progress section is additionally hidden from there for the rest of
-  // today; undated, unstarred tasks stay hidden across days. The project task
-  // is untouched. Running timers keep the task visible while tracked.
-  const focusTask = useFocusTask();
-  const dismissInProgressTask = usePMStore((s) => s.dismissInProgressTask);
-  const isStarred = isTaskFocused(t);
-  const removeFromFocus = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setMenuPos(null);
-    setFocusBucket(t.id, null, t.recurring_parent_id ?? undefined);
-    if (isStarred) focusTask.mutate({ id: t.id, focused: false });
-    if (!isTiming) dismissInProgressTask(t.id);
-  };
-
-  // Date moves — push the task's work_date to the target local-midnight. A
-  // future work_date drops the task from the focus list (see TodayList's
-  // `!isFutureDay` filter), so hide the row immediately for instant feedback;
-  // the refetch then unmounts it for good. Clear any Evening/Night bucket so
-  // it doesn't linger client-side if the task comes back.
-  const moveWorkDate = (e: React.MouseEvent, iso: string) => {
-    e.stopPropagation();
-    setMenuPos(null);
-    if (bucket) setFocusBucket(t.id, null);
-    setIsHidden(true);
-    updateTask.mutate(
-      { id: t.id, work_date: iso, focused_at: t.focused_at ?? new Date().toISOString() } as any,
-      { onError: () => setIsHidden(false) },
-    );
-  };
-
-  const when = formatTaskDates(t);
-  const whenText = when.text;
-  const whenOverdue = when.overdue;
-  const assignee = t.assignees?.[0];
-  const isSubtask = !!t.parent_task_id;
-  const parentTitle = t.parent_task?.title || null;
-  const status = (t as any).status as string | undefined;
-  const isDone = isTaskCompleted(t);
-  const displayDone = isDone || isFading;
-  // Inline subtask dropdown — hydrated by GET /pm/tasks/my (direct children,
-  // done ones included so they render struck-through). Chevron + N/M done
-  // counter sit before the title; expanding reveals the child rows below.
-  const { active: subtasks } = useTaskSnoozes(t.subtasks);
-  const [subsExpanded, setSubsExpanded] = useState(false);
-  const subsDone = subtasks.filter((s) => isTaskCompleted(s as any)).length;
-
-  // Completion writes go through the shared gate so checking off here runs
-  // the same subtask/checklist + no-assignee prompts as the list view.
-  const completeTask = useCallback((taskId: string, assigneeIds?: string[]) => {
-    // markFading both celebrates this row and keeps it rendered (via the parent's
-    // useRetainFading) through the slide, even after the completion refetch drops
-    // the now-done task from the my-tasks list.
-    markFading(taskId, status ?? '');
-    const payload: Record<string, unknown> = { id: taskId, status: 'done' };
-    if (assigneeIds) {
-      payload.assignee_ids = assigneeIds;
-      if (t.list_id) payload.list_id = t.list_id;
-    }
-    updateTask.mutate(
-      payload as any,
-      { onError: () => { unmarkFading(t.id); setIsHidden(false); } },
-    );
-  }, [markFading, status, t.id, t.list_id, unmarkFading, updateTask]);
-  const gate = useCompletionGate({ onComplete: completeTask });
-  const currentUser = useAuthStore((s) => s.user);
-
-  const onToggleDone = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    // Re-opening a completed task: flip straight back, no prompt.
-    if (isDone) {
-      updateTask.mutate(
-        { id: t.id, status: 'todo' } as any,
-        { onError: () => { setIsHidden(false); } },
-      );
-      return;
-    }
-    void gate.requestComplete(t, e);
-  };
-
-  const onRowTransitionEnd = (e: React.TransitionEvent<HTMLDivElement>) => {
-    if (e.target !== e.currentTarget) return;
-    // Clean up when the slide (transform) OR the fade (opacity) finishes. Under
-    // prefers-reduced-motion the transform transition is disabled, so without the
-    // opacity fallback the row would stay retained (invisible) forever.
-    if ((e.propertyName === 'transform' || e.propertyName === 'opacity') && isFading) {
-      setIsHidden(true);
-      unmarkFading(t.id);
-    }
-  };
-
-  if (isHidden) return null;
-
-  return (
-    <>
-    <div
-      className="hm-task"
-      data-done={displayDone}
-      data-fading={isFading}
-      data-subtask={isSubtask || undefined}
-      data-tracking={isTiming || undefined}
-      onClick={() => onOpen(t.id)}
-      onTransitionEnd={onRowTransitionEnd}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(t.id); } }}
-      style={isSubtask ? { paddingLeft: 26 } : undefined}
-    >
-      <div
-        className="checkbox"
-        data-done={displayDone}
-        data-celebrating={isFading}
-        role="button"
-        aria-label={isDone ? 'Mark incomplete' : 'Mark complete'}
-        onClick={onToggleDone}
-      />
-      <div className="t">
-        {subtasks.length > 0 && (
-          <button
-            type="button"
-            className="hm-sub-chevron"
-            data-expanded={subsExpanded || undefined}
-            aria-label={subsExpanded ? 'Collapse subtasks' : 'Expand subtasks'}
-            aria-expanded={subsExpanded}
-            title={subsExpanded ? 'Collapse subtasks' : `Subtasks · ${subsDone}/${subtasks.length} done`}
-            onClick={(e) => { e.stopPropagation(); setSubsExpanded((v) => !v); }}
-          >
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="m9 18 6-6-6-6" />
-            </svg>
-          </button>
-        )}
-        <span className="title">
-          {isSubtask && <span style={{ color: 'var(--sh-ink-4)', marginRight: 4 }}>↳</span>}
-          {t.title}
-        </span>
-        {subtasks.length > 0 && (
-          <span className="hm-sub-count" title={`${subsDone} of ${subtasks.length} subtasks done`}>
-            {subsDone}/{subtasks.length}
-          </span>
-        )}
-        <GoalTaskFlag taskId={t.id} size={14} />
-        <TaskRelationshipsButton task={t} />
-        {isSubtask && parentTitle && <span className="hm-parent">↳ {parentTitle}</span>}
-        <TaskLocation task={t} />
-      </div>
-      {whenText && (
-        <span className="hm-when" data-overdue={whenOverdue || undefined}>
-          {whenText}
-        </span>
-      )}
-      {(() => {
-        // Show TOTAL Time logged (all days + live running), not just today's
-        // slice — matches the task detail's "Time logged" and the list view.
-        const totalSecs = (t.time_tracked || 0) + liveSecs;
-        if (totalSecs <= 0) return null;
-        const totalText = formatTracked(totalSecs) || '<1m';
-        const todayText = secondsToday > 0 ? formatTracked(secondsToday) : '';
-        const title = todayText && totalSecs !== secondsToday
-          ? `Time logged ${totalText} total · ${todayText} today`
-          : todayText
-            ? `Time logged ${totalText} · today`
-            : `Time logged ${totalText} total`;
-        return (
-          <span className="hm-tracked" data-live={isTiming || undefined} title={title}>
-            {totalText}
-          </span>
-        );
-      })()}
-      <button
-        type="button"
-        className="hm-timer-btn"
-        data-active={isTiming || undefined}
-        aria-label={isTiming ? 'Stop timer' : 'Start timer'}
-        title={isTiming ? 'Stop timer' : 'Start timer'}
-        onClick={onTimerClick}
-      >
-        {isTiming ? (
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <rect x="6" y="6" width="12" height="12" rx="2" />
-          </svg>
-        ) : (
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <line x1="9.5" y1="2.5" x2="14.5" y2="2.5" />
-            <line x1="12" y1="2.5" x2="12" y2="5" />
-            <circle cx="12" cy="14" r="7.5" />
-            <line x1="12" y1="14" x2="14.5" y2="11.5" />
-          </svg>
-        )}
+    <section className="hs-card" aria-label={title} data-shut={collapsed}>
+      <button type="button" className="hs-fold" aria-expanded={!collapsed} onClick={onToggle}>
+        <span className="t-h4">{title}</span><span className="t-num hr-n">{count}</span>
+        {hint && <span className="hs-hint t-num">{hint}</span>}
+        <ChevronIcon size={16} down className="hs-chev" />
       </button>
-      {!displayDone && <TaskSnoozeButton task={t} />}
-      <div className="hm-bucket" ref={bucketRef}>
-        <button
-          type="button"
-          className="hm-bucket-btn"
-          data-open={menuPos ? true : undefined}
-          aria-label="Move to later today"
-          aria-haspopup="menu"
-          aria-expanded={!!menuPos}
-          title="Move to later today"
-          onClick={openMenu}
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m9 18 6-6-6-6" />
-          </svg>
-        </button>
-      </div>
-      {assignee ? (
-        <div
-          className="hm-ava"
-          style={{ background: avatarColor(assignee.id || assignee.email) }}
-          title={assignee.display_name || assignee.email}
-        >
-          {initialOf(assignee.display_name || assignee.email)}
-        </div>
-      ) : (
-        <div className="hm-ava" data-empty="true" title="Unassigned">
-          –
-        </div>
-      )}
-      {menuPos && createPortal(
-        <div
-          ref={menuRef}
-          className="hm-bucket-menu"
-          role="menu"
-          style={{ left: menuPos.left, top: menuPos.top }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {isInProgress && bucket && (
-            <button type="button" role="menuitem" className="hm-bucket-menu-item" onClick={(e) => moveTo(e, null)}>
-              <span>Move to In progress</span>
-            </button>
-          )}
-          {isInProgress && bucket !== 'focus' && (
-            <button type="button" role="menuitem" className="hm-bucket-menu-item" onClick={(e) => moveTo(e, 'focus')}>
-              <span>Move to Focus list</span>
-            </button>
-          )}
-          {!isInProgress && (bucket === 'evening' || bucket === 'night') && (
-            <button type="button" role="menuitem" className="hm-bucket-menu-item" onClick={(e) => moveTo(e, null)}>
-              <span>Move to Focus list</span>
-            </button>
-          )}
-          <button type="button" role="menuitem" className="hm-bucket-menu-item" data-active={bucket === 'evening'} onClick={(e) => moveTo(e, 'evening')}>
-            <span>Evening</span>
-            <span className="dim">after 3 PM</span>
-          </button>
-          <button type="button" role="menuitem" className="hm-bucket-menu-item" data-active={bucket === 'night'} onClick={(e) => moveTo(e, 'night')}>
-            <span>Night</span>
-            <span className="dim">after 7 PM</span>
-          </button>
-          <div className="hm-bucket-menu-sep" role="separator" />
-          <button type="button" role="menuitem" className="hm-bucket-menu-item" onClick={(e) => moveWorkDate(e, snoozeTargets.today.iso)}>
-            <span>Today</span>
-            <span className="dim">{snoozeTargets.today.date}</span>
-          </button>
-          <button type="button" role="menuitem" className="hm-bucket-menu-item" onClick={(e) => moveWorkDate(e, snoozeTargets.tomorrow.iso)}>
-            <span>To tomorrow</span>
-            <span className="dim">{snoozeTargets.tomorrow.date}</span>
-          </button>
-          <button type="button" role="menuitem" className="hm-bucket-menu-item" onClick={(e) => moveWorkDate(e, snoozeTargets.saturday.iso)}>
-            <span>This weekend</span>
-            <span className="dim">{snoozeTargets.saturday.date}</span>
-          </button>
-          <button type="button" role="menuitem" className="hm-bucket-menu-item" onClick={(e) => moveWorkDate(e, snoozeTargets.nextMonday.iso)}>
-            <span>Next week</span>
-            <span className="dim">{snoozeTargets.nextMonday.date}</span>
-          </button>
-          <div className="hm-bucket-menu-sep" role="separator" />
-          <button type="button" role="menuitem" className="hm-bucket-menu-item" onClick={removeFromFocus}>
-            <span>Remove from focus list</span>
-          </button>
-        </div>,
-        document.body,
-      )}
-    </div>
-    {subsExpanded && subtasks.length > 0 && (
-      <div className="hm-subtask-list">
-        {subtasks.map((s) => (
-          <HomeSubtaskRow key={s.id} sub={s} onOpen={onOpen} />
-        ))}
-      </div>
-    )}
-    {/* Portaled to <body> so the .hm-card's overflow-hidden (and any
-        transformed ancestor) can't clip these fixed-position popups. */}
-    {gate.incomplete && createPortal(
-      <IncompleteItemsDialog
-        anchorRect={gate.incomplete.rect}
-        openSubtasks={gate.incomplete.subtasks}
-        openChecklistItems={gate.incomplete.checklist}
-        onViewTask={() => { gate.closeIncomplete(); onOpen(t.id); }}
-        onClose={gate.closeIncomplete}
-      />,
-      document.body,
-    )}
-    {gate.noAssignee && createPortal(
-      <NoAssigneeCompleteDialog
-        anchorRect={gate.noAssignee.rect}
-        canAssignToMe={!!currentUser?.id}
-        onAssignToMe={() => gate.assignToMe(t.id, currentUser?.id)}
-        onAssignOther={gate.moveToAssignOther}
-        onCompleteAnyway={() => gate.completeAnyway(t.id)}
-        onClose={gate.closeNoAssignee}
-      />,
-      document.body,
-    )}
-    {gate.assignAnchor && createPortal(
-      <AssigneePicker
-        taskId={t.id}
-        currentAssigneeIds={[]}
-        anchorRect={gate.assignAnchor.rect}
-        onChange={(ids) => gate.completeWithAssignees(t.id, ids)}
-        onClose={gate.closeAssign}
-      />,
-      document.body,
-    )}
-    </>
+      {!collapsed && children}
+    </section>
   );
 }
 
-// One subtask inside a Home row's expanded dropdown: checkbox + title (+ due
-// date + assignee). Clicking the row opens the subtask; the checkbox toggles
-// completion. Kept deliberately lighter than a full TodayRow.
-function HomeSubtaskRow({ sub: s, onOpen }: { sub: Task; onOpen: (id: string) => void }) {
-  const updateTask = useUpdateTask(null);
-  const status = (s as any).status as string | undefined;
-  const isDone = isTaskCompleted(s);
-  const when = formatTaskDates(s);
-  const assignee = s.assignees?.[0];
-  const completeTask = useCallback((taskId: string, assigneeIds?: string[]) => {
-    const payload: Record<string, unknown> = { id: taskId, status: 'done' };
-    if (assigneeIds) {
-      payload.assignee_ids = assigneeIds;
-      if (s.list_id) payload.list_id = s.list_id;
-    }
-    updateTask.mutate(payload as any);
-  }, [s.id, s.list_id, updateTask]);
-  const gate = useCompletionGate({ onComplete: completeTask });
-  const currentUser = useAuthStore((st) => st.user);
+const wakeTime = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+function SnoozedRow({ task: t, onOpen }: { task: Task; onOpen: () => void }) {
+  const snooze = useSnoozeTask();
+  const wake = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    snooze.mutate({ id: t.id, until: null, notify: false }, { onError: () => showToast('Could not wake the task. Try again.', 'error') });
+  };
   return (
-    <>
-      <div
-        className="hm-subtask"
-        data-done={isDone || undefined}
-        onClick={() => onOpen(s.id)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(s.id); } }}
-      >
-        <div
-          className="checkbox"
-          data-done={isDone || undefined}
-          role="button"
-          aria-label={isDone ? 'Mark incomplete' : 'Mark complete'}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (isDone) {
-              updateTask.mutate({ id: s.id, status: 'todo' } as any);
-              return;
-            }
-            void gate.requestComplete(s, e);
-          }}
-        />
-        <span className="t"><span className="title">{s.title}</span><TaskLocation task={s} /></span>
-        <GoalTaskFlag taskId={s.id} size={13} />
-        <TaskRelationshipsButton task={s} />
-        {when.text && (
-          <span className="hm-when" data-overdue={when.overdue || undefined}>
-            {when.text}
-          </span>
-        )}
-        {assignee ? (
-          <div
-            className="hm-ava"
-            style={{ background: avatarColor(assignee.id || assignee.email) }}
-            title={assignee.display_name || assignee.email}
-          >
-            {initialOf(assignee.display_name || assignee.email)}
-          </div>
-        ) : (
-          <div className="hm-ava" data-empty="true" title="Unassigned">–</div>
-        )}
+    <div className="hs-item">
+      <div className="hs-row hs-snoozed" {...openProps(onOpen, t.title)}>
+        <span className="hr-check" aria-hidden="true"><ClockIcon size={16} /></span>
+        <span className="hr-title">{t.title}</span>
+        <time className="hs-when t-num" dateTime={t.snoozed_until!}>Back {wakeTime.format(new Date(t.snoozed_until!))}</time>
+        <button type="button" className="tl-act" disabled={snooze.isPending} title="Wake now" aria-label={`Wake ${t.title} now`} onClick={wake}><WakeIcon /></button>
       </div>
-      {gate.incomplete && createPortal(
-        <IncompleteItemsDialog
-          anchorRect={gate.incomplete.rect}
-          openSubtasks={gate.incomplete.subtasks}
-          openChecklistItems={gate.incomplete.checklist}
-          onViewTask={() => { gate.closeIncomplete(); onOpen(s.id); }}
-          onClose={gate.closeIncomplete}
-        />,
-        document.body,
-      )}
-      {gate.noAssignee && createPortal(
-        <NoAssigneeCompleteDialog
-          anchorRect={gate.noAssignee.rect}
-          canAssignToMe={!!currentUser?.id}
-          onAssignToMe={() => gate.assignToMe(s.id, currentUser?.id)}
-          onAssignOther={gate.moveToAssignOther}
-          onCompleteAnyway={() => gate.completeAnyway(s.id)}
-          onClose={gate.closeNoAssignee}
-        />,
-        document.body,
-      )}
-      {gate.assignAnchor && createPortal(
-        <AssigneePicker
-          taskId={s.id}
-          currentAssigneeIds={[]}
-          anchorRect={gate.assignAnchor.rect}
-          onChange={(ids) => gate.completeWithAssignees(s.id, ids)}
-          onClose={gate.closeAssign}
-        />,
-        document.body,
-      )}
-    </>
+    </div>
   );
 }
