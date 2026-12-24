@@ -4,8 +4,8 @@ import { useAuthStore } from '../../../stores/authStore';
 import { getDailyQuote } from '../../../lib/dailyQuote';
 
 /**
- * Shared hero for every role home: date eyebrow, display greeting with a
- * muted full-stop, daily quote. `greetingPrefix` overrides the time-of-day
+ * Shared hero for every role home: greeting with a muted full-stop, then the
+ * date and daily quote on one line. `greetingPrefix` overrides the time-of-day
  * greeting; `aside` slots a widget (e.g. the work timer) into the top-right.
  */
 export default function HomeHero({ greetingPrefix, aside }: { greetingPrefix?: string; aside?: ReactNode }) {
@@ -38,9 +38,8 @@ export default function HomeHero({ greetingPrefix, aside }: { greetingPrefix?: s
   return (
     <header className="hh">
       <div className="hh-lede">
-        <span className="hh-date"><i aria-hidden="true" />{eyebrow}</span>
-        <h1 className="t-h2">{greeting}, {firstName}<span aria-hidden="true">.</span></h1>
-        <p className="t-body">{quote}</p>
+        <h1>{greeting}, {firstName}<span aria-hidden="true">.</span></h1>
+        <p title={quote}>{eyebrow}<i aria-hidden="true" />{quote}</p>
       </div>
       {aside}
     </header>

@@ -144,9 +144,9 @@ export function HomeLeadTask({ task: t, ...options }: RowProps) {
       <div className="op-lead op-host hr-fade" data-live={h.live} data-fresh={h.fresh} data-open={!!h.panel} data-fading={h.fading || undefined} onTransitionEnd={h.onTransitionEnd}>
         <div className="op-lead-row">
           <div className="op-lead-text">
-            <div className="op-tag">{h.live ? 'Working on now' : 'Last tracked'}</div>
-            <button type="button" className="op-title" onClick={options.onOpen}>{t.title}</button>
+            <button type="button" className="op-title" title={t.title} onClick={options.onOpen}>{t.title}</button>
             <div className="op-sub-line t-num">
+              <span className="op-tag">{h.live ? 'Working on now' : 'Last tracked'}</span>
               <HomeAvatar task={t} size={18} />
               <span className="hr-ell" title={[t.space?.name, t.folder?.name, t.list?.name].filter(Boolean).join(' › ')}>
                 {h.when && <b data-late={h.late || undefined}>{h.late ? h.short : h.when}</b>}{h.when && hasPath ? ' · ' : ''}<HoverPath task={t} parent={h.parent} />
@@ -155,16 +155,14 @@ export function HomeLeadTask({ task: t, ...options }: RowProps) {
               <Marks task={t} />
             </div>
           </div>
-          <div className="op-logged"><div className="t-stat op-num" data-long={h.time.length > 6 || undefined}>{h.time || '0m'}</div><span>logged</span></div>
-          <div className="op-go-col">
-            <button type="button" className="op-go" aria-label={h.timerLabel} onClick={h.toggleTimer}>
-              {h.live ? <StopIcon size={14} /> : <PlayIcon size={15} />}{h.live ? 'Stop' : h.totalSecs > 0 ? 'Resume' : 'Start'}
-            </button>
-            <div className="op-go-acts">
-              <button type="button" className="op-ic" title="Mark done" aria-label={h.completeLabel} onClick={h.toggleDone}><CheckIcon size={17} width={2.2} /></button>
-              <MoveButtons h={h} title={t.title} className="op-ic" />
-            </div>
+          <div className="op-go-acts">
+            <button type="button" className="op-ic" title="Mark done" aria-label={h.completeLabel} onClick={h.toggleDone}><CheckIcon size={17} width={2.2} /></button>
+            <MoveButtons h={h} title={t.title} className="op-ic" />
           </div>
+          <div className="op-logged"><span className="t-stat op-num">{h.time || '0m'}</span><small>logged</small></div>
+          <button type="button" className="op-go" aria-label={h.timerLabel} onClick={h.toggleTimer}>
+            {h.live ? <StopIcon size={12} /> : <PlayIcon size={13} />}{h.live ? 'Stop' : h.totalSecs > 0 ? 'Resume' : 'Start'}
+          </button>
         </div>
         {h.days}
       </div>
