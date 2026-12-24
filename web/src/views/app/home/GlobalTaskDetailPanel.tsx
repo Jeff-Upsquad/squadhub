@@ -1,71 +1,29 @@
-import { useQuery } from '@tanstack/react-query';
 import { usePMStore } from '../../../stores/pmStore';
-import { useTask } from '../../../hooks/useTasks';
 import { useSlidePresence } from '../../../hooks/useSlidePresence';
-import { useIsAdmin } from '../../../hooks/usePermissions';
-import { canAtLeast } from '../../../lib/access';
-import api from '../../../services/api';
-import type { SpaceStatus, AccessLevel } from '@squadhub/shared';
-import TaskDetailPanel from '../pm/TaskDetailPanel';
+import TaskPanelHost from './TaskPanelHost';
 
+/** The task panel for `activeTaskId`, with any opened subtasks stacked over it. */
 export default function GlobalTaskDetailPanel() {
   const activeTaskId = usePMStore((s) => s.activeTaskId);
-  const { shown: shownTaskId, closing } = useSlidePresence(activeTaskId);
-  const { data: task } = useTask(shownTaskId);
-  const listId = (task as any)?.list_id as string | undefined;
-
-  const { data: listData } = useQuery({
-    queryKey: ['list', listId],
-    queryFn: async () => {
-      const res = await api.get(`/pm/lists/${listId}`);
-      return res.data.data;
-    },
-    enabled: !!listId,
-  });
-
-  const spaceId = listData?.space_id as string | undefined;
-  const folderId = listData?.folder_id as string | undefined;
-
-  const { data: spaceData } = useQuery({
-    queryKey: ['space', spaceId],
-    queryFn: async () => {
-      const res = await api.get(`/pm/spaces/${spaceId}`);
-      return res.data.data;
-    },
-    enabled: !!spaceId,
-  });
-
-  const { data: folderData } = useQuery({
-    queryKey: ['folder', folderId],
-    queryFn: async () => {
-      const res = await api.get(`/pm/folders/${folderId}`);
-      return res.data.data;
-    },
-    enabled: !!folderId,
-  });
-
-  const isAdmin = useIsAdmin();
-
-  if (!shownTaskId || !listId) return null;
-
-  const statuses: SpaceStatus[] =
-    spaceData?.space_statuses || spaceData?.statuses || listData?.space_statuses || [];
-  const myAccess: AccessLevel | undefined = spaceData?.my_access_level || listData?.my_access_level;
-  const canEdit = canAtLeast(myAccess, 'member') || isAdmin;
-
+  const { shown, closing } = useSlidePresence(activeTaskId);
+  if (!shown) return null;
   return (
-    <TaskDetailPanel
-      statuses={statuses}
-      listId={listId}
-      canEdit={canEdit}
-      spaceName={spaceData?.name || listData?.name}
-      spaceColor={spaceData?.color || null}
-      spaceId={spaceId ?? null}
-      folderId={folderId ?? null}
-      folderName={folderData?.name || null}
-      listName={listData?.name || null}
-      taskIdOverride={shownTaskId}
-      closing={closing}
-    />
+    <>
+      <TaskPanelHost taskId={shown} closing={closing} />
+      <SubtaskSlider depth={1} parentId={shown} />
+    </>
+  );
+}
+
+/** One level of the stack; each level mounts the next. */
+function SubtaskSlider({ depth, parentId }: { depth: number; parentId: string }) {
+  const subtaskId = usePMStore((s) => s.subtaskTrail[depth - 1] ?? null);
+  const { shown, closing } = useSlidePresence(subtaskId);
+  if (!shown) return null;
+  return (
+    <>
+      <TaskPanelHost taskId={shown} closing={closing} depth={depth} parentId={parentId} />
+      <SubtaskSlider depth={depth + 1} parentId={shown} />
+    </>
   );
 }

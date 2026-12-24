@@ -219,6 +219,8 @@ interface PMState {
   // (e.g. from the work-block "Activity during this run" section) and wants
   // to view it without losing the host panel's context.
   peekTaskId: string | null;
+  /** Subtasks opened over the main task panel, outermost first. */
+  subtaskTrail: string[];
   // The grouped-task ("Grouped tasks under …") detail panel target, opened by
   // clicking the grouped row's name. Mirrors the work-block task type view but
   // for a virtual group (no task row). Not persisted.
@@ -282,6 +284,10 @@ interface PMState {
   setActiveSpacePage: (id: string | null) => void;
   setActiveTask: (id: string | null) => void;
   setPeekTask: (id: string | null) => void;
+  /** Open a subtask over the panel at `depth` (0 = the main panel). */
+  openSubtask: (depth: number, id: string) => void;
+  /** Go back to the panel at `depth`, closing every subtask above it. */
+  backToDepth: (depth: number) => void;
   setGroupRunPanel: (target: GroupRunPanelTarget | null) => void;
   setActiveDesignFolder: (id: string | null) => void;
   setContextListId: (id: string | null) => void;
@@ -422,6 +428,7 @@ export const usePMStore = create<PMState>()(
       selectedTasks: [],
       fadingTaskIds: new Map<string, string>(),
       peekTaskId: null,
+      subtaskTrail: [],
       groupRunPanel: null,
       timers: [],
       timerSegmentStart: null,
@@ -458,8 +465,10 @@ export const usePMStore = create<PMState>()(
       setActiveSpacePage: (id) => set({ activeSpacePageId: id, activeListId: null, activeFolderId: null, activeDesignFolderId: null, contextListId: null, selectedTasks: [] }),
       // Opening the main task clears any open peek so the user doesn't lose
       // track of which is which.
-      setActiveTask: (id) => set({ activeTaskId: id, peekTaskId: null }),
+      setActiveTask: (id) => set({ activeTaskId: id, peekTaskId: null, subtaskTrail: [] }),
       setPeekTask: (id) => set({ peekTaskId: id }),
+      openSubtask: (depth, id) => set((s) => ({ subtaskTrail: [...s.subtaskTrail.slice(0, depth), id] })),
+      backToDepth: (depth) => set((s) => ({ subtaskTrail: s.subtaskTrail.slice(0, depth) })),
       setGroupRunPanel: (target) => set({ groupRunPanel: target }),
       setActiveDesignFolder: (id) => set({ activeDesignFolderId: id, activeListId: null, activeFolderId: null, activeSpacePageId: null, contextListId: null, selectedTasks: [] }),
       setContextListId: (id) => set({ contextListId: id }),
@@ -1125,7 +1134,7 @@ export const usePMStore = create<PMState>()(
           sidebarSectionOrder: s.sidebarSectionOrder,
         };
       },
-      reset: () => set({ activeSpaceId: null, activeListId: null, activeFolderId: null, activeSpacePageId: null, activeTaskId: null, activeDesignFolderId: null, activeDashboardTab: null, activeSecondaryCard: null, newTasksOpen: false, newTaskFabVisible: false, homeView: 'hub', contextListId: null, viewMode: 'list', activeViewIdByList: {}, listGroupBy: 'status', myTasksOnly: false, collapsedGroups: {}, groupedExpanded: {}, focusBucketCollapsed: {}, focusBucketAutoOpenedDate: {}, sidebarSectionsExpanded: DEFAULT_SIDEBAR_SECTIONS, expandedSpaces: {}, expandedFolders: {}, expandedClients: {}, favoriteItemsOrder: [], appFavoritesOrder: [], sidebarSectionOrder: DEFAULT_SIDEBAR_SECTION_ORDER, selectedTasks: [], fadingTaskIds: new Map<string, string>(), peekTaskId: null, groupRunPanel: null, timers: [], timerSegmentStart: null, pausedTimers: [], pendingTimerStart: null, pendingTimeSync: [], filtersByScope: {}, quickFiltersByScope: {}, columnPrefsByScope: {}, focusedTodayIds: [], focusedTodayDate: todayKey(), focusBuckets: {}, recurringFocusBuckets: {}, focusBucketsRolloverDate: todayKey(), removedFromFocusIds: [], dismissedInProgressIds: [], dismissedInProgressDate: todayKey(), groupByScope: {}, sortByScope: {}, focusTodayScope: {}, groupDirByScope: {}, secondaryCardGroupBy: {}, todayListGroupBy: 'none', todayListView: 'list', topPriorityOrder: [], lastActiveSection: 'home', lastHomeView: 'hub' }),
+      reset: () => set({ activeSpaceId: null, activeListId: null, activeFolderId: null, activeSpacePageId: null, activeTaskId: null, activeDesignFolderId: null, activeDashboardTab: null, activeSecondaryCard: null, newTasksOpen: false, newTaskFabVisible: false, homeView: 'hub', contextListId: null, viewMode: 'list', activeViewIdByList: {}, listGroupBy: 'status', myTasksOnly: false, collapsedGroups: {}, groupedExpanded: {}, focusBucketCollapsed: {}, focusBucketAutoOpenedDate: {}, sidebarSectionsExpanded: DEFAULT_SIDEBAR_SECTIONS, expandedSpaces: {}, expandedFolders: {}, expandedClients: {}, favoriteItemsOrder: [], appFavoritesOrder: [], sidebarSectionOrder: DEFAULT_SIDEBAR_SECTION_ORDER, selectedTasks: [], fadingTaskIds: new Map<string, string>(), peekTaskId: null, subtaskTrail: [], groupRunPanel: null, timers: [], timerSegmentStart: null, pausedTimers: [], pendingTimerStart: null, pendingTimeSync: [], filtersByScope: {}, quickFiltersByScope: {}, columnPrefsByScope: {}, focusedTodayIds: [], focusedTodayDate: todayKey(), focusBuckets: {}, recurringFocusBuckets: {}, focusBucketsRolloverDate: todayKey(), removedFromFocusIds: [], dismissedInProgressIds: [], dismissedInProgressDate: todayKey(), groupByScope: {}, sortByScope: {}, focusTodayScope: {}, groupDirByScope: {}, secondaryCardGroupBy: {}, todayListGroupBy: 'none', todayListView: 'list', topPriorityOrder: [], lastActiveSection: 'home', lastHomeView: 'hub' }),
     }),
     {
       name: 'squadhub-pm',

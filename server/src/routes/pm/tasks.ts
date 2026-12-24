@@ -1703,7 +1703,7 @@ router.get('/tasks/:id', async (req: Request, res: Response) => {
     // Fetch subtasks (direct children)
     const { data: subtasks } = await supabaseAdmin
       .from('tasks')
-      .select('id, title, status, priority, due_date, assignee_ids, metadata, created_at')
+      .select('id, title, list_id, parent_task_id, status, priority, due_date, work_date, focused_at, assignee_ids, metadata, created_at, display_number, time_tracked, snoozed_until, snooze_notify_user_id, task_type_id, task_types(key)')
       .eq('parent_task_id', id)
       .order('created_at', { ascending: true });
 
@@ -1713,7 +1713,10 @@ router.get('/tasks/:id', async (req: Request, res: Response) => {
     const [withParent] = await hydrateParents([withAssignees]);
     // Attach `tags: TaskTag[]` (Labels) so the detail panel renders them.
     const [hydratedTask] = await hydrateLabels([withParent]);
-    const hydratedSubtasks = await hydrateAssignees(subtasks || []);
+    const hydratedSubtasks = (await hydrateAssignees(subtasks || [])).map(({ task_types: type, ...st }: any) => ({
+      ...st,
+      task_type_key: type?.key || null,
+    }));
 
     // Spawned routine copies link back to their template so the detail
     // panel can show "Part of routine" with the rule and a jump link.

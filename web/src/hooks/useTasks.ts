@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { refreshParentsOf } from '../lib/subtasks';
 import api from '../services/api';
 import type { Task, SpaceStatus, TaskComment, TaskMetadata, TaskRecurrence, Space, List, TaskListPath } from '@squadhub/shared';
 import { getTaskStatusCategory } from '@squadhub/shared';
@@ -408,6 +409,7 @@ export function useDeleteTask(listId: string | null) {
     },
     onSuccess: (taskId) => {
       invalidateTaskLists(qc, listId);
+      refreshParentsOf(qc, [taskId]);
       qc.removeQueries({ queryKey: ['task', taskId] });
     },
   });
