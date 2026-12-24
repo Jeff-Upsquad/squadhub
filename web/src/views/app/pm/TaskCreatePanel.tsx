@@ -2435,7 +2435,7 @@ export default function TaskCreatePanel({
             style={{
               borderColor: 'var(--sh-hair)',
               background: 'var(--surface)',
-              top: Math.min(priorityAnchor.bottom + 4, window.innerHeight - 260),
+              top: Math.min(priorityAnchor.bottom + 4, window.innerHeight - 286),
               left: Math.min(priorityAnchor.left, window.innerWidth - 200),
             }}
           >

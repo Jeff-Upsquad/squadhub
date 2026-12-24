@@ -868,8 +868,9 @@
  * 375px screen without wrapping every value onto three lines.
  */
 @media (max-width: 767px) {
-  /* Fixed to the viewport, so it needs to clear the shell and its bar. */
-  .td-panel-luma.apple.td-shell { z-index: 90; }
+  /* Its full-screen wrapper (z 90) clears the shell and its bar; the panel itself
+     stays below the menus and dialogs that share that wrapper (z 55 and up). */
+  .td-panel-luma.apple.td-shell { z-index: 1; }
 
   /* The panel-scoped rules in globals.css are !important, so match their
      specificity and override in kind. */
@@ -1640,6 +1641,7 @@ html .td-mobile-root[data-closing] { background: transparent; animation: none; }
     margin-top: 6px;
   }
   .td-m-hero-check {
+    flex: none;
     margin-top: 4px;
     border-color: rgba(255, 255, 255, 0.6) !important;
   }
@@ -1942,6 +1944,57 @@ html .td-mobile-root[data-closing] { background: transparent; animation: none; }
   }
   .td-panel-luma.apple.td-shell[data-mobile='true'] [data-td='created'] .v::before { content: 'Created by '; }
   .td-panel-luma.apple.td-shell[data-mobile='true'] [data-td='created'] .muted { color: var(--m-ink-4); }
+
+  /* Every phone detail row is a plain cell: label above, value below. The pill
+     and floating-label rules in globals.css put the label on the row's top edge,
+     where the rounded group clips it, and reveal empty values on hover only.
+     :not(#_) is there to outrank them. */
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']) {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    justify-content: flex-start !important;
+    gap: 4px !important;
+    width: auto !important;
+    height: auto;
+    min-height: 60px !important;
+    margin: 0 !important;
+    padding: 12px 14px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created'])::after { content: none; }
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']) .k {
+    display: block !important;
+    max-width: none;
+    margin: 0;
+    overflow: visible;
+    opacity: 1;
+    transform: none;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    letter-spacing: 0 !important;
+    color: var(--m-ink-3) !important;
+  }
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']) .v .td-prop-empty {
+    max-width: none;
+    margin: 0;
+    opacity: 1;
+    white-space: nowrap;
+  }
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']) .td-date-half { height: auto; min-height: 0; margin: -3px 0; padding: 3px 0; }
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']) .v :is(.td-date-half, .td-date-text, .td-prop-chip, .td-pri-chip, .td-prop-empty),
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']):is([data-td='time'], [data-td='estimate'], [data-td='elapsed']) .v > span { font-size: 13px !important; line-height: 20px; }
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='time'],
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='estimate'],
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='repeat'],
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='elapsed'] { border-top: 0.5px solid var(--m-hair) !important; }
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='repeat'] { grid-column: 1 / -1; }
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_):has([data-td='elapsed']) [data-td='repeat'],
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='elapsed'] { grid-column: span 3; }
+  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='created'] .k { display: none !important; }
 }
 
 /* Stacked tap-row lists (meeting rows etc.) become the app's flat rows:
