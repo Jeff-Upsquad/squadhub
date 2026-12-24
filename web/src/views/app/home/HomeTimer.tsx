@@ -24,16 +24,15 @@ const TIMERS: { type: TimerType; label: string }[] = [
 
 const STATUS_TEXT: Record<TimerType, string> = {
   work: 'Working',
-  break: 'On a break',
-  no_work: 'Off task',
+  break: 'On break',
+  no_work: 'No work',
 };
 
 function pad(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-/** Live session clock — h:mm:ss past an hour, mm:ss before, so it stays
- *  compact enough to sit inside an equal-width control button. */
+/** Live session clock — h:mm:ss past an hour, mm:ss before. */
 function fmtClock(total: number): string {
   const s = Math.max(0, total);
   const h = Math.floor(s / 3600);
@@ -53,8 +52,8 @@ function fmtDur(total: number): string {
 }
 
 function CtrlIcon({ type, running }: { type: TimerType; running: boolean }) {
-  if (running) return <StopIcon size={16} />;
-  if (type === 'work') return <PlayIcon size={17} />;
+  if (running) return <StopIcon size={13} />;
+  if (type === 'work') return <PlayIcon size={15} />;
   return type === 'break' ? <BreakIcon /> : <NoWorkIcon />;
 }
 
@@ -113,7 +112,6 @@ export default function HomeTimer() {
   const workPct = Math.min((work / denom) * 100, 100);
   const breakPct = Math.min((brk / denom) * 100, 100 - workPct);
   const noWorkPct = Math.min((noWork / denom) * 100, 100 - workPct - breakPct);
-  const workOfCommit = hasCommitment ? Math.round((work / commitment) * 100) : null;
 
   const busy = startTimer.isPending || stopTimer.isPending;
   const handleClick = (type: TimerType) => {
@@ -135,21 +133,15 @@ export default function HomeTimer() {
       </button>
 
       <div className="wc-body">
-        <span className="wc-worked t-num">{fmtDur(work)}<em>worked</em></span>
-        <div className="wc-readout">
-          {hasCommitment && (
-            <span className="t-num">
-              of {fmtDur(commitment)}
-              {workOfCommit !== null && ` · ${workOfCommit}%`}
-            </span>
-          )}
-          <span className="wc-status" data-running={!!activeSession}><i aria-hidden="true" />{activeSession ? STATUS_TEXT[activeType as TimerType] : 'Not tracking'}</span>
-        </div>
+        <span className="wc-worked t-num">{fmtDur(work)}<em>worked{hasCommitment && ` of ${fmtDur(commitment)}`}</em></span>
         <div className="wc-bar" aria-hidden="true">
           <div data-seg="work" style={{ width: `${workPct}%` }} />
           <div data-seg="break" style={{ width: `${breakPct}%` }} />
           <div data-seg="no_work" style={{ width: `${noWorkPct}%` }} />
         </div>
+        <span className="wc-status t-num" data-running={!!activeSession}>
+          <i aria-hidden="true" />{activeSession ? `${STATUS_TEXT[activeSession.timer_type]} · ${fmtClock(elapsed)}` : 'Not tracking'}
+        </span>
       </div>
 
       <div className="wc-ctrls">
@@ -167,7 +159,7 @@ export default function HomeTimer() {
               aria-label={on ? `Stop ${cfg.label.toLowerCase()} (${fmtClock(elapsed)})` : `Start ${cfg.label.toLowerCase()}`}
             >
               <CtrlIcon type={cfg.type} running={on} />
-              <span className="t-num">{on ? fmtClock(elapsed) : cfg.label}</span>
+              <span>{cfg.label}</span>
             </button>
           );
         })}
