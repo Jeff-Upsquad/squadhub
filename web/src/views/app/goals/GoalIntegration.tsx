@@ -12,6 +12,8 @@ import { PickGoalDialog, SourceDialog } from './GoalLinkDialog';
 import { useGoalsData, useTaskGoals } from './goalsApi';
 import { HomeRankRow } from '../home/HomeTaskRow';
 import HomeSlider from '../home/HomeSlider';
+import ReorderList from '../home/ReorderList';
+import { applyOrder, mergeOrder } from '../../../lib/topPriorityOrder';
 import { useGoalsUI } from './goalsStore';
 import { STATUS_META, daysBetween, formatDay, isGoalInMotion, isGoalOverdue, todayKey } from './goalUtils';
 import './goals.css';
@@ -166,41 +168,50 @@ function RunningLight() {
 
 /**
  * Home "Top Priority" card, between In progress and the Focus list. Appears
- * while at least one task or in-motion goal is marked Top Priority: tasks are
- * numbered first, then goals with their progress.
+ * while at least one task or in-motion goal is marked Top Priority: tasks come
+ * first, then goals with their progress, until the user drags them into an
+ * order of their own.
  */
 export function HomeTopPriorityGoals({ tasks = [], liveByTask }: { tasks?: Task[]; liveByTask?: ReadonlyMap<string, number> }) {
   const openGoal = useGoalsUI((s) => s.openGoal);
   const setActiveTask = usePMStore((s) => s.setActiveTask);
+  const order = usePMStore((s) => s.topPriorityOrder);
+  const setOrder = usePMStore((s) => s.setTopPriorityOrder);
   const goals = useGoalsInMotion().filter((g) => g.priority === 'top');
   if (goals.length === 0 && tasks.length === 0) return null;
   const today = todayKey();
+  const items = applyOrder([
+    ...tasks.map((t) => ({
+      key: `t:${t.id}`, label: t.title,
+      render: (i: number) => <HomeRankRow no={i + 1} task={t} liveSecs={liveByTask?.get(t.id) ?? 0} moves="top" onOpen={() => setActiveTask(t.id)} />,
+    })),
+    ...goals.map((g) => ({ key: `g:${g.id}`, label: g.name, render: (i: number) => <GoalRankRow goal={g} no={i + 1} today={today} onOpen={() => openGoal(g.id)} /> })),
+  ], order);
   return (
     <section className="hs-card op-top">
       <RunningLight />
       <div className="op-h"><h2 className="t-h4">Top Priority</h2><span className="t-num">{goals.length + tasks.length}</span></div>
-      {tasks.map((t, i) => (
-        <HomeRankRow key={`t:${t.id}`} no={i + 1} task={t} liveSecs={liveByTask?.get(t.id) ?? 0} moves="top" onOpen={() => setActiveTask(t.id)} />
-      ))}
-      {goals.map((g, i) => {
-        const left = g.due_date ? daysBetween(today, g.due_date) : null;
-        return (
-          <div className="op-rk op-pl" key={g.id}>
-            <button type="button" className="op-rank" onClick={() => openGoal(g.id)}>
-              <span className="t-stat op-no">{tasks.length + i + 1}</span>
-              <span className="op-rank-text">
-                <span className="hr-title">{g.name}</span>
-                <span className="op-rank-sub t-num hr-ell">Goal{left != null && <> · {left < 0 ? <b data-late>{-left}d late</b> : left === 0 ? 'Due today' : `Due ${formatDay(g.due_date)}`}</>} · {g.completed_count}/{g.task_count} done</span>
-              </span>
-              <span className="op-rank-end">
-                <span className="op-meter" role="img" aria-label={`${g.progress}% complete`}><i style={{ width: `${g.progress}%` }} /></span>
-                <span className="op-pct t-num">{g.progress}%</span>
-              </span>
-            </button>
-          </div>
-        );
-      })}
+      <ReorderList items={items} onReorder={(keys) => setOrder(mergeOrder(order, keys))} />
     </section>
+  );
+}
+
+function GoalRankRow({ goal: g, no, today, onOpen }: { goal: Goal; no: number; today: string; onOpen: () => void }) {
+  const left = g.due_date ? daysBetween(today, g.due_date) : null;
+  return (
+    <div className="op-rk op-pl">
+      <button type="button" className="op-rank" onClick={onOpen}>
+        <span className="t-stat op-no">{no}</span>
+        <span className="op-rank-text">
+          <span className="hr-title">{g.name}</span>
+          <span className="op-rank-sub t-num hr-ell">Goal{left != null && <> · {left < 0 ? <b data-late>{-left}d late</b> : left === 0 ? 'Due today' : `Due ${formatDay(g.due_date)}`}</>} · {g.completed_count}/{g.task_count} done</span>
+        </span>
+        <span className="op-rank-end">
+          <span className="op-meter" role="img" aria-label={`${g.progress}% complete`}><i style={{ width: `${g.progress}%` }} /></span>
+          <span className="op-pct t-num">{g.progress}%</span>
+        </span>
+      </button>
+    </div>
   );
 }
 
