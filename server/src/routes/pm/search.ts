@@ -5,6 +5,10 @@ import { requireUserType } from '../../middleware/userType';
 import { PARTNER_USER_TYPES } from '@squadhub/shared';
 
 const router = Router();
+
+// Upper bound on title matches scanned when splitting open from completed.
+const TASK_SCAN_LIMIT = 1000;
+
 router.use(requireAuth);
 router.use(requireUserType('internal', ...PARTNER_USER_TYPES, 'client', 'client_staff'));
 
@@ -29,6 +33,11 @@ async function isAdminInWorkspace(userId: string, workspaceId: string): Promise<
 // Workspace-wide search: task titles, optional descriptions, and container
 // names (spaces/folders/lists) for palette navigation — all scoped to what the
 // user can access.
+//
+// Pass completed_limit to cap open and completed title matches separately
+// (`limit` then applies to open tasks only, which come first in the response).
+// Without it, `limit` covers both together. `description_limit` defaults to
+// `limit`. `more` says which groups had further matches that were left out.
 router.get('/search', async (req: Request, res: Response) => {
   try {
     const workspaceId = req.query.workspace_id as string;
@@ -47,6 +56,9 @@ router.get('/search', async (req: Request, res: Response) => {
     }
 
     const userId = req.userId!;
+    const parseLimit = (value: unknown) => Math.min(Math.max(parseInt(String(value), 10) || limit, 1), 50);
+    const completedLimit = req.query.completed_limit === undefined ? null : parseLimit(req.query.completed_limit);
+    const descriptionLimit = parseLimit(req.query.description_limit);
     const includeDescriptions = req.query.include_descriptions === 'true';
 
     // 1. All non-deleted spaces in this workspace
@@ -301,17 +313,17 @@ router.get('/search', async (req: Request, res: Response) => {
     // PostgREST return 500, which empties tasks/descriptions in the global
     // palette and leaves only the Messages section visible.
     const taskFields = 'id, title, description, status, priority, due_date, work_date, work_end_date:metadata->>work_end_date, start_date, assignee_ids, display_number, list_id, parent_task_id, created_at';
-    const searchField = (field: 'title' | 'description') => {
+    const searchField = (field: 'title' | 'description', columns: string, max: number) => {
       let query = supabaseAdmin
         .from('tasks')
-        .select(taskFields)
+        .select(columns)
         .in('list_id', accessibleListIds)
         .is('recurrence', null)
         .ilike(field, `%${safeQ}%`)
         // Newest first. created_at is guaranteed to exist; updated_at is not
         // present in prod, so it must not be used here.
         .order('created_at', { ascending: false })
-        .limit(limit);
+        .limit(max);
       // Preserve title-search behavior for existing callers. Description search
       // also finds subtasks, and selection opens their owning task details.
       if (field === 'title' && req.query.include_subtasks !== 'true') {
@@ -319,9 +331,68 @@ router.get('/search', async (req: Request, res: Response) => {
       }
       return query;
     };
+
+    // Title matches with separate open/completed caps, so a run of recent
+    // completed tasks can't push older open ones out. Whether a status counts
+    // as completed depends on the task's space, so scan slim rows, split them
+    // here, then load the full rows for just the ones being returned.
+    const searchTitlesSplit = async (maxCompleted: number) => {
+      const empty = { data: [] as any[], error: null as any, more: { open: false, completed: false } };
+      const scan = await searchField('title', 'id, status, list_id', TASK_SCAN_LIMIT);
+      if (scan.error) return { ...empty, error: scan.error };
+      const rows = (scan.data || []) as any[];
+      if (rows.length === 0) return empty;
+
+      const { data: listRows, error: listErr } = await supabaseAdmin
+        .from('lists')
+        .select('id, space_id')
+        .in('id', Array.from(new Set(rows.map((t) => t.list_id))));
+      if (listErr) return { ...empty, error: listErr };
+      const spaceByList = new Map<string, string>((listRows || []).map((l: any) => [l.id, l.space_id]));
+      const { data: doneRows, error: doneErr } = await supabaseAdmin
+        .from('space_statuses')
+        .select('space_id, name')
+        .in('space_id', Array.from(new Set(spaceByList.values())))
+        .in('category', ['done', 'closed']);
+      if (doneErr) return { ...empty, error: doneErr };
+      const doneKeys = new Set((doneRows || []).map((s: any) => `${s.space_id}::${s.name}`));
+      const isCompleted = (t: any) =>
+        ['done', 'closed', 'cancelled'].includes(String(t.status || '').toLowerCase().trim()) ||
+        doneKeys.has(`${spaceByList.get(t.list_id)}::${t.status}`);
+
+      const open: string[] = [];
+      const completed: string[] = [];
+      for (const t of rows) (isCompleted(t) ? completed : open).push(t.id);
+      const ids = [...open.slice(0, limit), ...completed.slice(0, maxCompleted)];
+      const full = await supabaseAdmin.from('tasks').select(taskFields).in('id', ids);
+      if (full.error) return { ...empty, error: full.error };
+      const byId = new Map<string, any>((full.data || []).map((t: any) => [t.id, t]));
+      const scanCapped = rows.length >= TASK_SCAN_LIMIT;
+      return {
+        data: ids.map((id) => byId.get(id)).filter(Boolean),
+        error: null as any,
+        more: {
+          open: open.length > limit || scanCapped,
+          completed: completed.length > maxCompleted || scanCapped,
+        },
+      };
+    };
+    // One combined cap; fetches one extra row to learn whether more exist.
+    const searchCapped = async (field: 'title' | 'description', max: number) => {
+      const r = await searchField(field, taskFields, max + 1);
+      const rows = (r.data || []) as any[];
+      return { data: rows.slice(0, max), error: r.error as any, hasMore: rows.length > max };
+    };
+    const searchTitles = async () => {
+      if (completedLimit !== null) return searchTitlesSplit(completedLimit);
+      const r = await searchCapped('title', limit);
+      return { data: r.data, error: r.error, more: { open: r.hasMore, completed: r.hasMore } };
+    };
     const [titleResult, descriptionResult] = await Promise.all([
-      searchField('title'),
-      includeDescriptions ? searchField('description') : Promise.resolve({ data: [], error: null }),
+      searchTitles(),
+      includeDescriptions
+        ? searchCapped('description', descriptionLimit)
+        : Promise.resolve({ data: [] as any[], error: null as any, hasMore: false }),
     ]);
     const error = titleResult.error || descriptionResult.error;
     if (error) {
@@ -382,6 +453,24 @@ router.get('/search', async (req: Request, res: Response) => {
       }
     }
 
+    // Parent titles, so a subtask can be told apart from a top-level task. Only
+    // for parents in lists the user can access.
+    const parentIds = Array.from(new Set(
+      [...matches, ...descriptionMatches].map((t: any) => t.parent_task_id).filter(Boolean),
+    ));
+    const parentTitleById = new Map<string, string>();
+    if (parentIds.length > 0) {
+      const { data: parents, error: parentsErr } = await supabaseAdmin
+        .from('tasks')
+        .select('id, title, list_id')
+        .in('id', parentIds);
+      logStep('parents', parentsErr);
+      const accessible = new Set(accessibleListIds);
+      for (const p of (parents || []) as any[]) {
+        if (accessible.has(p.list_id)) parentTitleById.set(p.id, p.title);
+      }
+    }
+
     // Resolve each task's status category by joining space_statuses (keyed by
     // space_id + status name), mirroring the lib/taskGrouping.ts isTaskCompleted
     // category check. Custom task types complete under a space-specific status
@@ -419,6 +508,7 @@ router.get('/search', async (req: Request, res: Response) => {
         start_date: t.start_date ?? null,
         assignee_ids: t.assignee_ids || [],
         parent_task_id: t.parent_task_id ?? null,
+        parent_title: parentTitleById.get(t.parent_task_id) ?? null,
         display_number: t.display_number ?? null,
         list_id: t.list_id,
         created_at: t.created_at ?? null,
@@ -440,6 +530,7 @@ router.get('/search', async (req: Request, res: Response) => {
         spaces: spaceMatches,
         folders: folderMatches,
         lists: listMatches,
+        more: { ...titleResult.more, descriptions: descriptionResult.hasMore },
       },
     });
   } catch (err) {

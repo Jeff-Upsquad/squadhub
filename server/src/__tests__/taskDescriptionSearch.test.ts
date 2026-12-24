@@ -79,6 +79,39 @@ describe('task description search', () => {
     expect(data.tasks.map((t: any) => t.id)).toEqual(['title']);
     expect(data.descriptions.map((t: any) => t.id)).toEqual(['description']);
   });
+  it('caps open and completed tasks separately, resolving completion per space', async () => {
+    store.tables.tasks = [
+      { id: 'done1', title: 'needle', list_id: 'visible', status: 'Delivered' },
+      { id: 'done2', title: 'needle', list_id: 'visible', status: 'closed' },
+      { id: 'done3', title: 'needle', list_id: 'visible', status: 'Delivered' },
+      { id: 'open1', title: 'needle', list_id: 'visible', status: 'todo' },
+      { id: 'open2', title: 'needle', list_id: 'visible', status: 'todo' },
+    ];
+    const combined = await search('&limit=2');
+    expect(combined.tasks.map((t: any) => t.id)).toEqual(['done1', 'done2']);
+    const split = await search('&limit=2&completed_limit=2');
+    expect(split.tasks.map((t: any) => t.id)).toEqual(['open1', 'open2', 'done1', 'done2']);
+    expect(split.more).toEqual({ open: false, completed: true, descriptions: false });
+    const tight = await search('&limit=1&completed_limit=3');
+    expect(tight.tasks.map((t: any) => t.id)).toEqual(['open1', 'done1', 'done2', 'done3']);
+    expect(tight.more).toEqual({ open: true, completed: false, descriptions: false });
+  });
+  it('includes subtasks by title on request, naming only accessible parents', async () => {
+    store.tables.tasks = [
+      { id: 'parent', title: 'Website launch', list_id: 'visible' },
+      { id: 'secret', title: 'Secret parent', list_id: 'private' },
+      { id: 'child', title: 'needle child', list_id: 'visible', parent_task_id: 'parent' },
+      { id: 'orphan', title: 'needle orphan', list_id: 'visible', parent_task_id: 'secret' },
+      { id: 'top', title: 'needle top', list_id: 'visible' },
+      { id: 'donechild', title: 'needle done', list_id: 'visible', parent_task_id: 'parent', status: 'closed' },
+    ];
+    expect((await search('&completed_limit=8')).tasks.map((t: any) => t.id)).toEqual(['top']);
+    const data = await search('&limit=2&completed_limit=8&include_subtasks=true');
+    expect(data.tasks.map((t: any) => [t.id, t.parent_title])).toEqual([
+      ['child', 'Website launch'], ['orphan', null], ['donechild', 'Website launch'],
+    ]);
+    expect(data.more.open).toBe(true);
+  });
   it('does not return descriptions when no lists are accessible', async () => {
     store.tables.resource_memberships = [];
     const data = await search('&include_descriptions=true');

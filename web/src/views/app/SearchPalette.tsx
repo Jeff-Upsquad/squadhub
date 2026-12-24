@@ -163,9 +163,10 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
   const setActiveChannel = useWorkspaceStore((s) => s.setActiveChannel);
   const requestMessageJump = useWorkspaceStore((s) => s.requestMessageJump);
 
-  const { spaces, folders, lists, tasks, descriptions, channels, members, messages, isLoading } = useWorkspaceSearch(
+  const { spaces, folders, lists, tasks, descriptions, more, channels, members, messages, isLoading } = useWorkspaceSearch(
     workspaceId,
     query,
+    { includeSubtasks: true },
   );
 
   useEffect(() => {
@@ -362,6 +363,13 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
       .map((k) => ({ section: k, items: map.get(k)! }));
   }, [flatResults]);
 
+  const sectionHasMore: Partial<Record<SectionKey, boolean>> = {
+    task: more.open,
+    'task-completed': more.completed,
+    description: more.descriptions,
+  };
+  const anyMore = groupedSections.some(({ section }) => sectionHasMore[section]);
+
   const hasResults = flatResults.length > 0;
   const showEmpty = query.trim().length > 0 && !hasResults && !isLoading;
 
@@ -458,6 +466,11 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
                             </span>
                           )}
                         </span>
+                        {(result.kind === 'task' || result.kind === 'description') && result.task.parent_task_id && (
+                          <span className="mt-0.5 block truncate text-[11.5px] text-[var(--sh-ink-4)]">
+                            {result.task.parent_title ? `Subtask of ${result.task.parent_title}` : 'Subtask'}
+                          </span>
+                        )}
                         {result.kind === 'description' && result.preview && (
                           <span className="mt-0.5 block truncate text-[11.5px] text-[var(--sh-ink-4)]">
                             {result.preview}
@@ -467,6 +480,11 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
                     </button>
                   );
                 })}
+                {sectionHasMore[section] && (
+                  <div className="py-1 pl-9 pr-3 text-[11.5px] text-[var(--sh-ink-4)]">
+                    More matches not shown. Keep typing to narrow it down.
+                  </div>
+                )}
               </div>
             );
           })}
@@ -474,7 +492,7 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
 
         {/* Footer hint */}
         <div className="flex items-center justify-between border-t border-[var(--sh-hair)] px-3 py-1.5 text-[10.5px] text-[var(--sh-ink-4)]">
-          <span>{isLoading ? 'Searching…' : `${flatResults.length} result${flatResults.length === 1 ? '' : 's'}`}</span>
+          <span>{isLoading ? 'Searching…' : `${flatResults.length}${anyMore ? '+' : ''} result${flatResults.length === 1 ? '' : 's'}`}</span>
           <span className="flex items-center gap-2">
             <kbd className="rounded border border-[var(--sh-hair)] bg-[var(--sh-hair-3)] px-1 py-[1px]">↑↓</kbd>
             navigate
