@@ -163,7 +163,7 @@ export default function DatePicker({
     if (!anchorRect) return { top: 0, left: 0 };
     const vw = window.innerWidth;
     const width = hasQuickOptions ? Math.min(288, vw - 16) : 288;
-    const estHeight = hasQuickOptions ? 470 : mode === 'datetime' ? 408 : 332;
+    const estHeight = hasQuickOptions ? 470 : mode === 'datetime' ? 430 : 332;
     const vh = window.innerHeight;
     const spaceBelow = vh - anchorRect.bottom;
     const spaceAbove = anchorRect.top;
@@ -174,14 +174,11 @@ export default function DatePicker({
     let left = anchorCenter - width / 2;
     if (left + width > vw - 8) left = vw - width - 8;
     if (left < 8) left = 8;
-    const top = placeAbove
-      ? Math.max(8, anchorRect.top - estHeight - 6)
-      : anchorRect.bottom + 6;
-    if (hasQuickOptions) {
-      const fittedTop = Math.max(8, Math.min(top, vh - estHeight - 8));
-      return { top: fittedTop, left, width, maxHeight: vh - fittedTop - 8 };
-    }
-    return { top, left, width };
+    const wantedTop = placeAbove ? anchorRect.top - estHeight - 6 : anchorRect.bottom + 6;
+    const top = Math.max(8, Math.min(wantedTop, vh - estHeight - 8));
+    return hasQuickOptions
+      ? { top, left, width, maxHeight: vh - top - 8 }
+      : { top, left, width };
   }, [anchorRect, mode, hasQuickOptions]);
 
   const grid = useMemo(() => buildGrid(viewYear, viewMonth), [viewYear, viewMonth]);
