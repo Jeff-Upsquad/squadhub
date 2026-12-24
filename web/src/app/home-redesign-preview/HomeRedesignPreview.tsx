@@ -53,6 +53,8 @@ const samples = [
   sample('in_progress_today', 'invoice', 'Reconcile the partner invoices', { time_tracked: 2700, due_date: at(-2), space: OPS, list: ADMIN }),
   sample('in_progress_today', 'emails', 'Rewrite the onboarding emails', { time_tracked: 1500, work_date: at(0), space: GROWTH, list: LAUNCH, parent_task: { id: 'p1', title: 'Onboarding refresh' } }),
   sample('today', 'release', 'Ship the Android release build', { priority: 'top', work_date: at(0), due_date: at(1), time_tracked: 3600 }),
+  sample('today', 'contract', 'Sign off the partner contract', { priority: 'top', work_date: at(0), space: OPS, list: ADMIN }),
+  sample('today', 'hero', 'Pick the launch hero image', { priority: 'top', work_date: at(0), due_date: at(-1), space: GROWTH, list: LAUNCH }),
   sample('focused', 'copy', 'Review the onboarding flow copy with design', { task_type_id: 'tt-design', metadata: { custom: { format: ['Post', 'Story'], size: '1080 × 1350', brief: 'Short, friendly, one line per screen.' } }, priority: 'urgent', focused_at: at(0), work_date: at(0), time_estimate: 45 }),
   sample('focused', 'safari', 'Fix the drag preview on Safari', { focused_at: at(0), due_date: at(-1), time_estimate: 90, time_tracked: 1260 }),
   sample('focused', 'reel-1', 'Cut the teaser reel', { focused_at: at(0), space: GROWTH, list: LAUNCH, group_container: REELS }),
