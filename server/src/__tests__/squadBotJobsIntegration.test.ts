@@ -1,8 +1,12 @@
 import express from 'express';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ findBot: vi.fn(), paused: vi.fn(), reply: vi.fn(), jobs: vi.fn(), insert: vi.fn() }));
-vi.mock('../supabase', () => ({ supabaseAdmin: { from: () => ({ insert: mocks.insert }) } }));
+const mocks = vi.hoisted(() => ({ findBot: vi.fn(), paused: vi.fn(), reply: vi.fn(), jobs: vi.fn(), insert: vi.fn(), connections: vi.fn() }));
+vi.mock('../supabase', () => ({ supabaseAdmin: { from: (table: string) => {
+  if (table === 'squad_bot_connections') return { select: () => ({ eq: () => ({ eq: mocks.connections }) }) };
+  if (table === 'squad_bot_settings') return { select: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) };
+  return { insert: mocks.insert };
+} } }));
 vi.mock('../services/squadhireTraining', () => ({ loadPages: vi.fn() }));
 vi.mock('../services/squadBots', () => ({
   findBotByApiKey: mocks.findBot, allPaused: mocks.paused, runBotReply: mocks.reply,
@@ -26,6 +30,7 @@ afterAll(() => new Promise<void>(resolve => server.close(() => resolve())));
 beforeEach(() => {
   vi.clearAllMocks(); mocks.findBot.mockResolvedValue(bot); mocks.paused.mockResolvedValue(false);
   mocks.jobs.mockResolvedValue([job]); mocks.reply.mockResolvedValue({ text: 'Hello' }); mocks.insert.mockResolvedValue({ error: null });
+  mocks.connections.mockResolvedValue({ data: [], error: null });
 });
 async function post(path: string, body: unknown, auth = true) {
   return fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: 'Bearer sbk_test' } : {}) }, body: JSON.stringify(body) });
