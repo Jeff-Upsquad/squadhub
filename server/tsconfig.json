@@ -14,7 +14,10 @@
     "sourceMap": true,
     "baseUrl": ".",
     "paths": {
-      "@squadhub/shared": ["../shared/dist/index"]
+      "@squadhub/shared": ["../shared/dist/index"],
+      // Squad Bots' compiled types resolve Express from its own node_modules.
+      // Pin them to our copy, or any patch-version drift breaks this type check.
+      "express-serve-static-core": ["../node_modules/@types/express-serve-static-core"]
     }
   },
   "include": ["src/**/*"]
