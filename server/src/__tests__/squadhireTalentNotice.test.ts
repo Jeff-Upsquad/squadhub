@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { describe, expect, it } from 'vitest';
 import { TALENT_NOTICE_KINDS, talentNoticeSchema } from '../utils/squadhireTalentNotice';
@@ -10,6 +10,8 @@ const MIGRATIONS_DIR = join(__dirname, '../../../supabase/migrations');
 function latestNotificationTypes(): Set<string> {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort().reverse();
   for (const file of files) {
+    // Squad Bots migrations are links into a sibling checkout that may be absent.
+    if (!existsSync(join(MIGRATIONS_DIR, file))) continue;
     const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8');
     const check = sql.match(/ADD CONSTRAINT notifications_type_check CHECK \(([\s\S]*?)\)\s*;/);
     if (check && !check[1].includes('%s')) return new Set([...check[1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]));

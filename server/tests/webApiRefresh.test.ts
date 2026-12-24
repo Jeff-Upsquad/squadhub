@@ -5,7 +5,8 @@ const auth = vi.hoisted(() => ({
   accessToken: 'saved-access', refreshToken: 'saved-refresh',
   updateTokens: vi.fn(), logout: vi.fn(),
 }));
-vi.mock('../../web/src/stores/authStore', () => ({ useAuthStore: { getState: () => auth } }));
+const rehydrate = vi.hoisted(() => vi.fn());
+vi.mock('../../web/src/stores/authStore', () => ({ useAuthStore: { getState: () => auth, persist: { rehydrate } } }));
 import api, { getFreshAccessToken } from '../../web/src/services/api';
 
 beforeEach(() => {
