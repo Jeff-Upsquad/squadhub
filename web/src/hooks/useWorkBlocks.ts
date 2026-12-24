@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
+import type { Task } from '@squadhub/shared';
 import { usePMStore } from '../stores/pmStore';
 import type { Recurrence } from '../utils/workBlockRecurrence';
 
@@ -78,6 +79,43 @@ export function useWorkBlock(taskId: string | null | undefined) {
   });
 }
 
+// The copy of a repeating task that was made for today.
+export interface TodayCopy {
+  id: string;
+  title: string;
+  status: string | null;
+  list_id: string;
+  time_tracked: number | null;
+}
+
+// One row of the Work blocks section on the Routines page. A repeating block is
+// listed once, with its daily copies' sessions added up; totals are the
+// caller's own.
+export type WorkBlockSummary = Task & {
+  start_minute: number | null;
+  end_minute: number | null;
+  /** The block's own schedule. Blocks that repeat as a routine use `recurrence`. */
+  block_recurrence: Recurrence | null;
+  /** Today's copy of a block that repeats as a routine. */
+  today_copy: TodayCopy | null;
+  next_occurrence: string | null;
+  sessions: number;
+  total_seconds: number;
+  today_seconds: number;
+  last_session_at: string | null;
+};
+
+export const WORK_BLOCK_LIST_KEY = ['work-block', 'list'];
+
+export function useWorkBlocks(enabled = true) {
+  return useQuery<WorkBlockSummary[]>({
+    queryKey: WORK_BLOCK_LIST_KEY,
+    queryFn: async () => (await api.get('/pm/work-blocks')).data.data,
+    staleTime: 30_000,
+    enabled,
+  });
+}
+
 export interface ActiveWorkBlock {
   run: WorkBlockRun;
   task: { id: string; title: string; list_id: string; task_type_id: string | null };
@@ -106,6 +144,7 @@ export function useUpsertWorkBlockConfig() {
     },
     onSettled: (_d, _e, vars) => {
       qc.invalidateQueries({ queryKey: ['work-block', vars.task_id] });
+      qc.invalidateQueries({ queryKey: WORK_BLOCK_LIST_KEY });
       qc.invalidateQueries({ queryKey: ['day-plans'] });
     },
   });
@@ -120,6 +159,7 @@ export function usePatchWorkBlockConfig() {
     },
     onSettled: (_d, _e, vars) => {
       qc.invalidateQueries({ queryKey: ['work-block', vars.task_id] });
+      qc.invalidateQueries({ queryKey: WORK_BLOCK_LIST_KEY });
       qc.invalidateQueries({ queryKey: ['day-plans'] });
     },
   });
@@ -158,6 +198,7 @@ export function useStopWorkBlockRun() {
     onSettled: (_d, _e, vars) => {
       qc.invalidateQueries({ queryKey: ['work-block', vars.task_id] });
       qc.invalidateQueries({ queryKey: ['work-block', 'active'] });
+      qc.invalidateQueries({ queryKey: WORK_BLOCK_LIST_KEY });
       // Refresh task data so time_tracked updates without a manual reload
       qc.invalidateQueries({ queryKey: ['task', vars.task_id] });
       qc.invalidateQueries({ queryKey: ['task-time-entries', vars.task_id] });

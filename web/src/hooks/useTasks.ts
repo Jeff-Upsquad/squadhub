@@ -20,6 +20,9 @@ function invalidateTaskLists(qc: QueryClient, listId: string | null, opts?: { de
   qc.invalidateQueries({ queryKey: ['lms-open-sop-tasks'] });
   qc.invalidateQueries({ queryKey: ['lms-open-knowledge-tasks'] });
   qc.invalidateQueries({ queryKey: ['emergency-tasks'] });
+  // Routines page: templates and work blocks are tasks too.
+  qc.invalidateQueries({ queryKey: ['routines'] });
+  qc.invalidateQueries({ queryKey: ['work-block', 'list'] });
   // When a Work date is edited inside the open task panel, the calendar refresh
   // is deferred until the panel closes (DayCalendar / DayPlannerView refetch on
   // activeTaskId → null) so the block stays put while editing and only then

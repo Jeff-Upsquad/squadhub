@@ -69,6 +69,7 @@ export async function flushPendingTimeSync(qc?: QueryClient): Promise<void> {
     qc.invalidateQueries({ queryKey: ['space-tasks'] });
     qc.invalidateQueries({ queryKey: ['my-tasks'] });
     qc.invalidateQueries({ queryKey: ['folder-time-summary'] });
+    qc.invalidateQueries({ queryKey: ['routines'] });
     refreshParentsOf(qc, successfulTaskIds);
     for (const taskId of successfulTaskIds) {
       qc.invalidateQueries({ queryKey: ['task', taskId] });

@@ -10,6 +10,7 @@ export default function GlobalCreateTaskModal({
   inListContext = false,
   inMyTasks = false,
   defaultStatus,
+  defaultTypeKey,
 }: {
   onClose: () => void;
   resumeDraft?: SavedDraft | null;
@@ -29,6 +30,8 @@ export default function GlobalCreateTaskModal({
   inMyTasks?: boolean;
   /** Status key to start the task in (e.g. from a stage's "+" button). */
   defaultStatus?: string | null;
+  /** Task type key to start with (e.g. 'work_block' from the Routines page). */
+  defaultTypeKey?: string;
 }) {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace?.id);
   const activeSpaceId = usePMStore((s) => s.activeSpaceId);
@@ -62,6 +65,7 @@ export default function GlobalCreateTaskModal({
       initialListId={resumeDraft?.listId ?? fallbackListId}
       initialDraft={resumeDraft ? { ...resumeDraft.draft, _draftId: resumeDraft.id } : undefined}
       defaultStatus={defaultStatus || undefined}
+      defaultTypeKey={defaultTypeKey}
       onClose={onClose}
     />
   );

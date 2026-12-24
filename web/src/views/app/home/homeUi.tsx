@@ -58,6 +58,12 @@ export const ChevronIcon = ({ size = 14, down = false, className }: { size?: num
 export const BreakIcon = () => (
   <svg {...line} width={19} height={19}><path d="M4 9h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 10.5h1.5a2.5 2.5 0 0 1 0 5H17M8.5 3v2.5M12.5 3v2.5" /></svg>
 );
+export const BlocksIcon = ({ size = 15 }: { size?: number }) => (
+  <svg {...line} width={size} height={size} strokeWidth={1.9}><rect x="4" y="4" width="16" height="6.5" rx="2" /><rect x="4" y="13.5" width="10" height="6.5" rx="2" /></svg>
+);
+export const RepeatIcon = ({ size = 14 }: { size?: number }) => (
+  <svg {...line} width={size} height={size} strokeWidth={1.9}><path d="M17 2.5 21 6.5 17 10.5" /><path d="M3 11.5v-1a4 4 0 0 1 4-4h14" /><path d="M7 21.5 3 17.5 7 13.5" /><path d="M21 12.5v1a4 4 0 0 1-4 4H3" /></svg>
+);
 export const NoWorkIcon = () => (
   <svg {...line} width={19} height={19}><path d="M8.6 4.4c.3-.3.6-.4.9-.4h5A1.5 1.5 0 0 1 16 5.5V7M10.5 7h8A2.5 2.5 0 0 1 21 9.5V17M18 20H5.5A2.5 2.5 0 0 1 3 17.5v-8A2.5 2.5 0 0 1 5 7M3.5 3.5l17 17" /></svg>
 );
