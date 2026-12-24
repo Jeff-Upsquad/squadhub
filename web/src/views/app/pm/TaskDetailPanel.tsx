@@ -79,6 +79,9 @@ import { avatarColor, initialOf } from './taskPeople';
 import TaskPanelComments from './TaskPanelComments';
 import { buildTaskFeed } from '../../../lib/taskFeed';
 import { PanelIcon, PanelSection } from './taskPanelUi';
+import SubtaskRow, { Equaliser, SubtaskTotalTime, type PanelSubtask, type RowPopup } from './SubtaskRow';
+import { isClosedStatus, subtaskCode, subtaskPosition, subtaskSectionsOf } from '../../../lib/subtasks';
+import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
 
 // Build-agent ⚡ "Build now" button — PAUSED (user instruction, 2026-10-18).
 // Flip to true to re-show it in both panel headers. The server-side agent
@@ -385,6 +388,8 @@ export default function TaskDetailPanel({
   listName,
   taskIdOverride,
   isPeek = false,
+  depth = 0,
+  parentId,
   closing = false,
 }: {
   statuses: SpaceStatus[];
@@ -403,6 +408,10 @@ export default function TaskDetailPanel({
    *  data-peek="true" for CSS, and routes close + subtask-open through the
    *  peek slot rather than the global active slot. */
   isPeek?: boolean;
+  /** 0 is the main panel. A subtask opened from it stacks on top at 1, and so on. */
+  depth?: number;
+  /** The task this subtask slider was opened from. */
+  parentId?: string;
   /** Sliding out: still on screen, no longer interactive. */
   closing?: boolean;
 }) {
@@ -419,8 +428,32 @@ export default function TaskDetailPanel({
   // a subtask from inside a peek opens it into the peek slot (replacing the
   // current peek task) — that matches the user's mental model of "this side
   // is for drilling in without losing the host on the other side."
-  const setActiveTask = isPeek ? pmStore.setPeekTask : pmStore.setActiveTask;
+  // A subtask slider closes back to the panel under it; anything else that
+  // opens a task from one replaces the whole stack.
+  const { openSubtask: stackSubtask, backToDepth } = pmStore;
+  const openTask = isPeek ? pmStore.setPeekTask : pmStore.setActiveTask;
+  const setActiveTask = useCallback((id: string | null) => {
+    if (id === null && depth > 0) backToDepth(depth - 1);
+    else openTask(id);
+  }, [depth, backToDepth, openTask]);
+  const isMobile = useIsMobile();
+  const openSubtask = (id: string) => (isPeek || isMobile ? openTask(id) : stackSubtask(depth, id));
+  const covered = !isPeek && pmStore.subtaskTrail.length > depth;
+  const { data: parentTask } = useTask(depth > 0 ? parentId ?? null : null);
+  const [subtaskPopup, setSubtaskPopup] = useState<{ id: string; kind: RowPopup } | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  // Keyboard focus follows the stack: into a slider as it opens, and back to
+  // the subtask's row when it closes.
+  useEffect(() => { if (depth > 0) panelRef.current?.focus({ preventScroll: true }); }, [depth]);
+  const coveredBy = useRef<string | null>(null);
+  useEffect(() => {
+    if (covered) { coveredBy.current = pmStore.subtaskTrail[depth]; return; }
+    if (!coveredBy.current) return;
+    panelRef.current?.querySelector<HTMLElement>(`[data-subtask="${coveredBy.current}"]`)?.focus({ preventScroll: true });
+    coveredBy.current = null;
+  }, [covered, depth, pmStore.subtaskTrail]);
   const { data: task, isLoading } = useTask(effectiveTaskId);
+  useTaskSnoozes(task?.subtasks); // redraws when a snoozed subtask is back
   const isFocused = task ? isTaskFocused(task) : false;
   const { data: comments } = useTaskComments(effectiveTaskId);
   const { data: activityFeed, isFetched: activityReady } = useTaskActivity(effectiveTaskId);
@@ -481,7 +514,6 @@ export default function TaskDetailPanel({
   const deleteTask = useDeleteTask(listId);
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace?.id);
   const currentUser = useAuthStore((s) => s.user);
-  const isMobile = useIsMobile();
   const createTask = useCreateTask(listId);
   const addComment = useAddComment(effectiveTaskId);
   const createChecklist = useCreateChecklist(effectiveTaskId);
@@ -496,7 +528,7 @@ export default function TaskDetailPanel({
     const res = await api.get(`/lms/task-target?task_id=${task.id}`);
     const target = res.data.data as { item_id: string; lesson_id: string | null; section_anchor: string | null };
     setLearningTarget({ itemId: target.item_id, lessonId: target.lesson_id, sectionAnchor: target.section_anchor });
-    setActiveTask(null);
+    openTask(null);
     window.dispatchEvent(new CustomEvent('squadhub:open-resource'));
   };
 
@@ -641,6 +673,7 @@ export default function TaskDetailPanel({
     setNewSubtaskSectionId(null);
     setNewChecklistTitle(null);
     setChecklistFocusId(null);
+    setSubtaskPopup(null);
   }, [effectiveTaskId]);
 
   useEffect(() => {
@@ -733,7 +766,7 @@ export default function TaskDetailPanel({
     return open.length > 0;
   };
   useEffect(() => {
-    if (!effectiveTaskId) return undefined;
+    if (!effectiveTaskId || covered) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       // The delete confirmation owns Escape while open: cancel it, keep the panel.
@@ -754,14 +787,14 @@ export default function TaskDetailPanel({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [effectiveTaskId, setActiveTask, titleLinksArmed, showDeleteModal, deleteTask.isPending]);
+  }, [effectiveTaskId, covered, setActiveTask, titleLinksArmed, showDeleteModal, deleteTask.isPending]);
 
   // Cmd/Ctrl+Shift+D — open the delete confirmation for the open task; Enter
   // inside the dialog confirms, so deleting is fully keyboard-driven. Peek
   // panels are hover previews, so keyboard deletion stays with the primary
   // panel and only one confirmation is ever shown at a time.
   useEffect(() => {
-    if (!effectiveTaskId || isPeek) return undefined;
+    if (!effectiveTaskId || isPeek || covered) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
       if (e.key.toLowerCase() !== 'd') return;
@@ -776,7 +809,7 @@ export default function TaskDetailPanel({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [effectiveTaskId, isPeek, canEdit, task, showDeleteModal]);
+  }, [effectiveTaskId, isPeek, covered, canEdit, task, showDeleteModal]);
 
   // Disarm title links when switching tasks.
   useEffect(() => {
@@ -1293,18 +1326,18 @@ export default function TaskDetailPanel({
     if (!spaceId) return;
     pmStore.setActiveSpace(spaceId);
     pmStore.setActiveSpacePage(spaceId);
-    setActiveTask(null);
+    openTask(null);
   };
   const goToFolder = () => {
     if (!spaceId || !folderId) return;
     pmStore.setActiveSpace(spaceId);
     pmStore.setActiveFolder(folderId);
-    setActiveTask(null);
+    openTask(null);
   };
   const goToList = () => {
     if (spaceId) pmStore.setActiveSpace(spaceId);
     pmStore.setActiveList(listId);
-    setActiveTask(null);
+    openTask(null);
   };
 
   // Same navigation as the primary breadcrumb, but driven by an explicit path —
@@ -1313,18 +1346,18 @@ export default function TaskDetailPanel({
     if (!p.space_id) return;
     pmStore.setActiveSpace(p.space_id);
     pmStore.setActiveSpacePage(p.space_id);
-    setActiveTask(null);
+    openTask(null);
   };
   const goToPathFolder = (p: { space_id: string | null; folder_id: string | null }) => {
     if (!p.space_id || !p.folder_id) return;
     pmStore.setActiveSpace(p.space_id);
     pmStore.setActiveFolder(p.folder_id);
-    setActiveTask(null);
+    openTask(null);
   };
   const goToPathList = (p: { space_id: string | null; list_id: string }) => {
     if (p.space_id) pmStore.setActiveSpace(p.space_id);
     pmStore.setActiveList(p.list_id);
-    setActiveTask(null);
+    openTask(null);
   };
 
   const assignees = task?.assignees || [];
@@ -1334,13 +1367,7 @@ export default function TaskDetailPanel({
   const nonAudioAttachments = attachmentsData.filter((a) => !a.mime_type?.startsWith('audio/'));
   const attachmentCount = nonAudioAttachments.length;
   const subtasks = task?.subtasks || [];
-  const subtaskSections = Array.isArray(task?.metadata?.subtask_sections)
-    ? task.metadata.subtask_sections.filter((section): section is { id: string; title: string } => (
-        !!section && typeof section === 'object'
-        && typeof (section as { id?: unknown }).id === 'string'
-        && typeof (section as { title?: unknown }).title === 'string'
-      ))
-    : [];
+  const subtaskSections = subtaskSectionsOf(task);
   const subtaskSectionIds = new Set(subtaskSections.map((section) => section.id));
   const subtaskDone = subtasks.filter((s: any) => s.status === 'done' || s.status === 'closed' || s.status === 'cancelled').length;
   const checklistItems = (checklists || []).flatMap((c) => c.items || []);
@@ -1363,7 +1390,7 @@ export default function TaskDetailPanel({
         className="td-subtask-row"
         data-done={stDone ? 'true' : 'false'}
         data-tracking={isTracking || undefined}
-        onClick={() => setActiveTask(st.id)}
+        onClick={() => openSubtask(st.id)}
       >
         <span
           role="button"
@@ -1457,26 +1484,48 @@ export default function TaskDetailPanel({
     return segs;
   };
 
-  const renderPanelSubtask = (st: any) => {
-    const stDone = st.status === 'done' || st.status === 'closed' || st.status === 'cancelled' || celebratingSubtaskId === st.id;
-    const person = st.assignees?.[0];
-    const isTracking =
-      timers.some((t) => t.taskId === st.id) ||
-      (activeWorkBlock.data?.task.id === st.id && !activeWorkBlock.data?.run.ended_at);
-    return (
-      <div key={st.id} className="tx-tr" data-done={stDone || undefined} data-live={isTracking || undefined}>
-        <button type="button" className="tx-ok" data-done={stDone || undefined} disabled={!canEdit} aria-label={stDone ? `Reopen ${st.title}` : `Complete ${st.title}`} onClick={(e) => void handleSubtaskToggle(st, e)}>
-          <PanelIcon d="m5 12.5 4.5 4.5L19 7" size={13} weight={2.6} />
-        </button>
-        <button type="button" className="tx-t" onClick={() => setActiveTask(st.id)}>{st.title}</button>
-        {st.display_number != null && <span className="tx-c">SQ-{String(st.display_number).padStart(3, '0')}</span>}
-        <span className="tx-c tx-date">{st.due_date ? formatPlanDate(st.due_date) : '—'}</span>
-        {person ? (
-          <span className="tx-av" style={{ background: avatarColor(person.id || person.email) }} title={person.display_name || person.email}>{initialOf(person.display_name || person.email)}</span>
-        ) : <span className="tx-av tx-no" title="Not assigned" />}
-      </div>
-    );
+  const runOf = (id: string) => {
+    const active = activeWorkBlock.data;
+    return active && active.task.id === id && !active.run.ended_at ? active.run : null;
   };
+  // A time block runs as a block, never as a plain timer.
+  const toggleSubtaskTimer = async (st: PanelSubtask) => {
+    const run = runOf(st.id);
+    if (run) {
+      try { await stopWorkBlockRun.mutateAsync({ run_id: run.id, task_id: st.id }); }
+      catch (err) { console.error('Failed to stop work-block run:', err); }
+      return;
+    }
+    if (timers.some((t) => t.taskId === st.id)) { await stopParallelTimer(st.id); return; }
+    await requestStartTimer({
+      taskId: st.id, taskTitle: st.title, listId: st.list_id || listId, baseTracked: st.time_tracked || 0,
+      isWorkBlock: st.task_type_key === 'work_block',
+    });
+  };
+  const updateSubtask = (st: PanelSubtask, patch: { assignee_ids?: string[]; due_date?: string | null; work_date?: string | null }) => {
+    const end = st.metadata?.work_end_date as string | null | undefined;
+    if (patch.work_date && end && Date.parse(patch.work_date) > Date.parse(end)) {
+      showToast('Work start date must be on or before work end date');
+      return;
+    }
+    // Same as this panel's own work date: planning a day also adds it to Focus.
+    updateTask.mutate({ id: st.id, ...patch, ...(patch.work_date && !st.focused_at ? { focused_at: new Date().toISOString() } : {}) } as any);
+  };
+  const renderPanelSubtask = (st: PanelSubtask) => (
+    <SubtaskRow
+      key={st.id}
+      subtask={st}
+      done={isClosedStatus(st.status) || celebratingSubtaskId === st.id}
+      canEdit={!!canEdit}
+      runStartedAt={runOf(st.id)?.started_at ?? null}
+      popup={subtaskPopup?.id === st.id ? subtaskPopup.kind : null}
+      onPopup={(kind) => setSubtaskPopup(kind && { id: st.id, kind })}
+      onToggle={(e) => void handleSubtaskToggle(st, e)}
+      onOpen={() => { setSubtaskPopup(null); openSubtask(st.id); }}
+      onTimer={() => void toggleSubtaskTimer(st)}
+      onUpdate={(patch) => updateSubtask(st, patch)}
+    />
+  );
 
   const startedAt = isWorkBlockRunForThisTask
     ? new Date(activeWorkBlock.data!.run.started_at).getTime()
@@ -1489,23 +1538,45 @@ export default function TaskDetailPanel({
   const titleParts = task ? titleSegments(task.title) : null;
   const hasPlace = !!task?.parent_task || secondaryLists.length > 0;
 
+  const siblings = depth > 0 && effectiveTaskId ? subtaskPosition(parentTask, effectiveTaskId) : null;
+  const backTitle = depth > 1 ? 'Back to the parent subtask' : depth ? 'Back to the main task' : 'Close';
+
   const renderDesktopPanel = () => (
     <aside
       onClick={(e) => e.stopPropagation()}
       {...(canEdit && task ? panelHandlers : {})}
+      ref={panelRef}
       className="slide-panel tdx"
-      aria-label="Task"
+      aria-label={depth ? 'Subtask' : 'Task'}
       data-peek={isPeek ? 'true' : undefined}
-      // The resting transform keeps fixed-position children anchored to the panel.
-      style={{ transform: 'translateX(0)' }}
+      data-depth={depth || undefined}
+      tabIndex={depth ? -1 : undefined}
+      inert={covered}
+      // The resting transform keeps fixed-position children anchored to the
+      // panel; under a subtask it steps back a little.
+      style={{ transform: covered ? 'translateX(-17px)' : 'translateX(0)', '--depth': depth } as React.CSSProperties}
     >
       {panelDragActive && canEdit && task && <div aria-hidden className="tx-drop">Drop files to attach</div>}
 
       <header className="tx-hd">
-        <button type="button" className="tx-ib" title="Close" aria-label="Close" onClick={() => setActiveTask(null)}>
+        <button type="button" className="tx-ib" title={backTitle} aria-label={backTitle} onClick={() => setActiveTask(null)}>
           <PanelIcon d="M13 17l5-5-5-5M6 17l5-5-5-5" size={17} />
         </button>
-        {spaceName && (
+        {depth > 0 && (
+          <nav className="tx-cr" aria-label="Where this subtask lives">
+            <button type="button" className="tx-up" title={`${backTitle}: ${parentTask?.title ?? ''}`} onClick={() => setActiveTask(null)}>{parentTask?.title}</button>
+            {crumbArrow}
+            <span className="tx-here" data-code>{subtaskCode(task?.display_number) || 'Subtask'}</span>
+          </nav>
+        )}
+        {siblings && siblings.total > 1 && (
+          <span className="tx-nx">
+            <button type="button" className="tx-ib" title="Previous subtask" aria-label="Previous subtask" onClick={() => stackSubtask(depth - 1, siblings.prev)}><PanelIcon d="m6 15 6-6 6 6" /></button>
+            <span className="t-num">{siblings.index} of {siblings.total}</span>
+            <button type="button" className="tx-ib" title="Next subtask" aria-label="Next subtask" onClick={() => stackSubtask(depth - 1, siblings.next)}><PanelIcon d="m6 9 6 6 6-6" /></button>
+          </span>
+        )}
+        {spaceName && !depth && (
           <nav className="tx-cr" aria-label="Where this task lives">
             <button type="button" onClick={goToSpace} title={`Go to ${spaceName}`}>
               <span className="tx-em" style={{ background: spaceColor || 'var(--solid)', color: spaceColor ? undefined : 'var(--onsolid)' }}>{initialOf(spaceName)[0]}</span>
@@ -1532,7 +1603,7 @@ export default function TaskDetailPanel({
                 addToLists.mutate([newListId]);
               }}
               renderTrigger={({ toggle }) => (
-                <button type="button" className="tx-ib" onClick={toggle} title="Add to another list" aria-label="Add to another list"><PanelIcon d="M12 5v14M5 12h14" /></button>
+                <button type="button" className="tx-ib" hidden={depth > 0} onClick={toggle} title="Add to another list" aria-label="Add to another list"><PanelIcon d="M12 5v14M5 12h14" /></button>
               )}
             />
             <ListPickerCombobox
@@ -1546,7 +1617,7 @@ export default function TaskDetailPanel({
                 if (task && newListId !== listId) updateTask.mutate({ id: task.id, list_id: newListId });
               }}
               renderTrigger={({ toggle }) => (
-                <button type="button" className="tx-ib" onClick={toggle} title="Move to another list" aria-label="Move to another list"><PanelIcon d="M13 4H6.5A2.5 2.5 0 004 6.5v11A2.5 2.5 0 006.5 20H13M9.5 12H20M16.5 8.5 20 12l-3.5 3.5" weight={1.8} /></button>
+                <button type="button" className="tx-ib" hidden={depth > 0} onClick={toggle} title="Move to another list" aria-label="Move to another list"><PanelIcon d="M13 4H6.5A2.5 2.5 0 004 6.5v11A2.5 2.5 0 006.5 20H13M9.5 12H20M16.5 8.5 20 12l-3.5 3.5" weight={1.8} /></button>
               )}
             />
           </span>
@@ -1617,7 +1688,7 @@ export default function TaskDetailPanel({
                   <span className="tx-ln" aria-hidden />
                   <div className="tx-cx">
                     {task.parent_task && (
-                      <button type="button" className="tx-pa" title={`Open parent task: ${task.parent_task.title}`} onClick={() => setActiveTask(task.parent_task!.id)}>
+                      <button type="button" className="tx-pa" title={`Open parent task: ${task.parent_task.title}`} onClick={() => (task.parent_task!.id === parentId ? setActiveTask(null) : openTask(task.parent_task!.id))}>
                         <span>Subtask of</span><b>{task.parent_task.title}</b><PanelIcon d="m9 6 6 6-6 6" size={12} weight={2.2} />
                       </button>
                     )}
@@ -1706,7 +1777,7 @@ export default function TaskDetailPanel({
 
             <div className="tx-card tx-mt tx-fx" data-live={isAnyRunningForThisTask || undefined}>
               <div className="tx-f1" data-fresh={isFresh}>
-                <div className="tx-l">Time logged</div>
+                <div className="tx-l">Time logged{isAnyRunningForThisTask && <Equaliser />}</div>
                 {/* Opens for everyone; the popover itself is read-only below member access. */}
                 <button type="button" className="tx-b t-num" title="Time logged" onClick={(e) => setLogTimeAnchor(anchorOf(e))}>
                   {isAnyRunningForThisTask ? formatClock(timeSoFar) : formatTracked(task.time_tracked) || <span className="tx-mut">Add time</span>}
@@ -1893,6 +1964,7 @@ export default function TaskDetailPanel({
               title="Subtasks"
               count={subtasks.length ? `${subtaskDone}/${subtasks.length}` : undefined}
               progress={subtasks.length ? subtaskDone / subtasks.length : undefined}
+              extra={subtasks.length ? <SubtaskTotalTime subtasks={subtasks} /> : undefined}
               open={secOpen('subtasks')}
               onToggle={() => toggleSec('subtasks')}
               action={canEdit && (
@@ -2076,7 +2148,8 @@ export default function TaskDetailPanel({
       {/* Backdrop — no blur; a peek only tints, its host has dimmed the page */}
       <div
         className="slide-backdrop absolute inset-0"
-        style={{ background: isMobile || isPeek ? 'rgba(10,10,10,0.18)' : 'rgba(6,7,8,.55)' }}
+        style={{ background: isMobile || isPeek ? 'rgba(10,10,10,0.18)' : depth ? 'rgba(0,0,0,.5)' : 'rgba(6,7,8,.55)', cursor: depth ? 'pointer' : undefined }}
+        title={depth ? backTitle : undefined}
         onClick={() => setActiveTask(null)}
       />
 
@@ -3337,7 +3410,7 @@ export default function TaskDetailPanel({
             // open it in the panel (mirrors TaskRow's "View open items").
             const id = incompletePrompt.subtaskId!;
             setIncompletePrompt(null);
-            setActiveTask(id);
+            openSubtask(id);
           } : undefined}
           onClose={() => setIncompletePrompt(null)}
         />

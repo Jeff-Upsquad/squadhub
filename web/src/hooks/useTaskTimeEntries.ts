@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { TaskTimeEntry } from '@squadhub/shared';
 import api from '../services/api';
+import { refreshParentsOf } from '../lib/subtasks';
 import { usePMStore } from '../stores/pmStore';
 import { flushTimerShares } from './useParallelTimers';
 
@@ -29,6 +30,7 @@ export function useTaskTimeEntries(taskId: string | null, enabled: boolean = tru
 function invalidateTimeQueries(qc: ReturnType<typeof useQueryClient>, taskId: string) {
   qc.invalidateQueries({ queryKey: ['task-time-entries'] });
   qc.invalidateQueries({ queryKey: ['task', taskId] });
+  refreshParentsOf(qc, [taskId]);
   qc.invalidateQueries({ queryKey: ['task-activity', taskId] });
   qc.invalidateQueries({ queryKey: ['tasks'] });
   qc.invalidateQueries({ queryKey: ['folder-tasks'] });

@@ -1,5 +1,6 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import api from '../services/api';
+import { refreshParentsOf } from '../lib/subtasks';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useIsPartner } from './useUserType';
 import { useTimerPromptStore } from '../stores/timerPromptStore';
@@ -68,6 +69,7 @@ export async function flushPendingTimeSync(qc?: QueryClient): Promise<void> {
     qc.invalidateQueries({ queryKey: ['space-tasks'] });
     qc.invalidateQueries({ queryKey: ['my-tasks'] });
     qc.invalidateQueries({ queryKey: ['folder-time-summary'] });
+    refreshParentsOf(qc, successfulTaskIds);
     for (const taskId of successfulTaskIds) {
       qc.invalidateQueries({ queryKey: ['task', taskId] });
       qc.invalidateQueries({ queryKey: ['task-activity', taskId] });

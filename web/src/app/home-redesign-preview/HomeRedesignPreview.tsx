@@ -38,17 +38,26 @@ const sample = (bucket: Bucket, id: string, title: string, extra: Record<string,
   id: `hr-${id}`, title, bucket, assignees: [ME], space: PRODUCT, list: WEB, ...extra,
 });
 
+const LEE = { id: 'u-lee', display_name: 'Lee Thomas', email: 'lee@squadhub.local', avatar_url: null };
+const PEOPLE = [ME, ANU, LEE];
+// Subtasks are tasks of their own here, so each one opens and saves.
+const subtask = (parent: string, id: string, title: string, extra: Record<string, unknown> = {}) => ({
+  id: `hr-${id}`, title, parent_task_id: `hr-${parent}`, status: 'todo', assignee_ids: [ME.id], space: PRODUCT, list: WEB, folder: { id: 'f-preview', name: 'Product delivery' }, metadata: {}, ...extra,
+});
+
 const samples = [
+  subtask('pipeline', 'pipeline-a', 'Reproduce with a shared list', { status: 'done', display_number: 413, due_date: at(-2), time_tracked: 2700 }),
+  subtask('pipeline', 'pipeline-b', 'List every query that joins on lists', { status: 'done', display_number: 414, due_date: at(-1), time_tracked: 4500 }),
+  subtask('pipeline', 'pipeline-c', 'Write the regression test', { display_number: 415, due_date: at(3), work_date: at(0), time_tracked: 1512, description: 'Cover a task that lives in two lists, and one that lives in three.' }),
+  subtask('pipeline', 'pipeline-d', 'Check the report totals', { display_number: 416, due_date: at(5), assignee_ids: [ANU.id, LEE.id, ME.id], metadata: { subtask_section_id: 'sec-qa' } }),
+  subtask('pipeline', 'pipeline-e', 'Tell the Growth team', { display_number: 417, due_date: at(-1), assignee_ids: [], metadata: { subtask_section_id: 'sec-qa' } }),
+  subtask('pipeline-c', 'pipeline-c1', 'Two lists', { display_number: 418 }),
+  subtask('pipeline-c', 'pipeline-c2', 'Three lists', { display_number: 419, assignee_ids: [ANU.id] }),
   sample('in_progress_today', 'pipeline', 'Tasks appearing twice in the pipeline cards', {
     time_tracked: 6540, time_estimate: 120, work_date: at(-3), start_date: at(-6), due_date: at(5), priority: 'high', display_number: 412, folder: { id: 'f-preview', name: 'Product delivery' },
     description: 'A task that lives in two lists is counted once per list, so the pipeline cards show it twice and the totals drift.\n\nKeep one card per task and show the extra lists on the card instead. The report totals should come down to match the list view.',
     parent_task: { id: 'hr-release', title: 'Ship the Android release build' }, tags: [{ id: 'tag-bug', name: 'Bug', color: '#E5484D' }, { id: 'tag-pipe', name: 'Pipeline', color: '#3B82F6' }],
     status: 'in_progress', creator: ANU, created_via: 'desktop', metadata: { subtask_sections: [{ id: 'sec-qa', title: 'Before release' }] },
-    subtasks: [
-      { id: 'hr-pipeline-a', title: 'Reproduce with a shared list', status: 'done', assignees: [ME], time_tracked: 0, display_number: 413, due_date: at(-1), metadata: {} },
-      { id: 'hr-pipeline-b', title: 'Write the regression test', status: 'todo', assignees: [ANU], time_tracked: 0, display_number: 414, due_date: at(2), metadata: {} },
-      { id: 'hr-pipeline-c', title: 'Check the report totals', status: 'todo', assignees: [], time_tracked: 0, display_number: 415, due_date: null, metadata: { subtask_section_id: 'sec-qa' } },
-    ],
   }),
   sample('in_progress_today', 'invoice', 'Reconcile the partner invoices', { time_tracked: 2700, due_date: at(-2), space: OPS, list: ADMIN }),
   sample('in_progress_today', 'emails', 'Rewrite the onboarding emails', { time_tracked: 1500, work_date: at(0), space: GROWTH, list: LAUNCH, parent_task: { id: 'p1', title: 'Onboarding refresh' } }),
@@ -131,6 +140,12 @@ const checklists = [{ id: 'cl-1', title: 'Release checks', items: [
   { id: 'ci-1', content: 'Cards match the list view', is_done: true }, { id: 'ci-2', content: 'Totals match the report', is_done: false },
 ] }];
 
+const entry = (task: string, started_at: string, duration_seconds: number) => ({ id: `te-${task}-${started_at}`, task_id: task, user_id: ME.id, started_at, duration_seconds, source: 'timer', user: ME });
+const timeEntries = [
+  entry('hr-pipeline-a', at(-2, 10), 2700), entry('hr-pipeline-b', at(-1, 11), 2700), entry('hr-pipeline-b', at(-2, 14), 1800),
+  entry('hr-pipeline-c', at(-1, 15), 1512),
+];
+
 const reviewed = new Set<string>();
 let clock: Record<string, unknown> | null = null;
 
@@ -151,7 +166,7 @@ const respond: PreviewResponder = (method, path, body, tasks) => {
   if (path === '/memberships/my-permissions') return { permissions: {}, workspaceRole: 'admin' };
   if (method === 'get' && path === '/pm/status-groups/effective') return { group: { id: 'g', name: 'Delivery' }, assignment: null, statuses: stages };
   if (method === 'get' && path === '/pm/task-types') return taskTypes;
-  const part = path.match(/^\/pm\/tasks\/([^/]+)(?:\/(comments|attachments|checklists|lists|activity))?$/);
+  const part = path.match(/^\/pm\/tasks\/([^/]+)(?:\/(comments|attachments|checklists|lists|activity|time-entries|assignable-users))?$/);
   if (part && tasks.has(part[1])) {
     const [, id, kind] = part;
     const main = id === 'hr-pipeline';
@@ -159,6 +174,16 @@ const respond: PreviewResponder = (method, path, body, tasks) => {
       const list = (comments[id] ??= []);
       if (method === 'post') list.push({ id: `c-${Date.now()}`, content: body.content, created_at: new Date().toISOString(), user: ME });
       return method === 'post' ? list.at(-1) : list;
+    }
+    if (kind === 'assignable-users') return PEOPLE;
+    if (kind === 'time-entries') {
+      if (method === 'post') {
+        const added = { ...entry(id, body.started_at, body.duration_seconds), id: `te-${Date.now()}` };
+        timeEntries.unshift(added);
+        tasks.get(id)!.time_tracked = (tasks.get(id)!.time_tracked || 0) + body.duration_seconds;
+        return added;
+      }
+      return timeEntries.filter((e) => e.task_id === id);
     }
     if (method === 'get' && kind === 'attachments') return main ? files : [];
     if (method === 'get' && kind === 'checklists') return main ? checklists : [];
@@ -170,11 +195,20 @@ const respond: PreviewResponder = (method, path, body, tasks) => {
         ...(main ? [{ list_id: LAUNCH.id, list_name: LAUNCH.name, folder_id: null, folder_name: null, space_id: GROWTH.id, space_name: GROWTH.name, space_color: '#E5484D', is_primary: false }] : []),
       ];
     }
-    if (method === 'get' && !kind) return { status_id: 's-open', assignees: [ME], tags: [], subtasks: [], comment_count: 0, creator: ME, created_via: 'web', ...tasks.get(id) };
+    if (method === 'get' && !kind) {
+      const people = (t: Record<string, any>) => (t.assignee_ids ? { ...t, assignees: PEOPLE.filter((p) => t.assignee_ids.includes(p.id)) } : t);
+      const t = tasks.get(id)!;
+      const parent = t.parent_task_id && tasks.get(t.parent_task_id);
+      return {
+        status_id: 's-open', assignees: [ME], tags: [], comment_count: 0, creator: ME, created_via: 'web', ...people(t),
+        ...(parent ? { parent_task: { id: parent.id, title: parent.title } } : {}),
+        subtasks: [...tasks.values()].filter((c) => c.parent_task_id === id).map(people),
+      };
+    }
   }
   const review = path.match(/^\/pm\/tasks\/([^/]+)\/review$/);
   if (review) { if (method === 'post') reviewed.add(review[1]); else reviewed.delete(review[1]); return {}; }
-  const mine = [...tasks.values()].filter((t) => t.id.startsWith('hr-') && t.status !== 'done');
+  const mine = [...tasks.values()].filter((t) => t.id.startsWith('hr-') && !t.parent_task_id && t.status !== 'done');
   if (method === 'get' && path === '/pm/tasks/new') return mine.filter((t) => t.bucket === 'new' && !reviewed.has(t.id));
   if (method === 'get' && path === '/pm/tasks/my') {
     const today = dateKey(0);

@@ -11,13 +11,15 @@ export function PanelIcon({ d, size = 15, weight = 2 }: { d: string; size?: numb
 }
 
 /** One card of the panel. With `onToggle` the title folds it. */
-export function PanelSection({ title, open = true, onToggle, count, progress, action, compact, order, children }: {
+export function PanelSection({ title, open = true, onToggle, count, progress, extra, action, compact, order, children }: {
   title: string;
   open?: boolean;
   onToggle?: () => void;
   count?: ReactNode;
   /** 0–1: draws the small progress bar beside the count. */
   progress?: number;
+  /** Anything else that sums the section up, after the bar. */
+  extra?: ReactNode;
   action?: ReactNode;
   compact?: boolean;
   order?: number;
@@ -34,6 +36,7 @@ export function PanelSection({ title, open = true, onToggle, count, progress, ac
         ) : <h3>{title}</h3>}
         {count != null && <span className="tx-n">{count}</span>}
         {progress != null && <span className="tx-bar" aria-hidden><i style={{ width: `${progress * 100}%` }} /></span>}
+        {extra}
         {action}
       </div>
       {children}

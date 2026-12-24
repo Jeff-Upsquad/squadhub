@@ -179,6 +179,15 @@ function patchTaskInCaches(
     );
   }
 
+  // The task's row in an open parent's detail
+  for (const [key, data] of qc.getQueriesData<Task>({ queryKey: ['task'] })) {
+    const next = patchInArray(data?.subtasks);
+    if (data && next !== data.subtasks) {
+      snapshots.push([key, data]);
+      qc.setQueryData(key, { ...data, subtasks: next });
+    }
+  }
+
   // Array-shaped task queries
   for (const queryKey of [['tasks'], ['my-tasks'], ['day-planner']] as const) {
     for (const [key, data] of qc.getQueriesData({ queryKey: queryKey as readonly unknown[] })) {
