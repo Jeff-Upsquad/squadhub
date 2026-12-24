@@ -3,24 +3,26 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Task, TaskAttachment } from '@squadhub/shared';
 import MentionPicker from '../../../components/MentionPicker';
-import { useTaskComments } from '../../../hooks/useTasks';
+import { useTaskComments, type TaskActivityEntry } from '../../../hooks/useTasks';
 import { linkifyText } from '../../../lib/linkify';
+import { buildTaskFeed, type TaskFeedEntry } from '../../../lib/taskFeed';
 import { sourceFromComment, useConvertToTaskStore } from '../../../stores/convertToTaskStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { AudioAttachmentPlayer, VoiceNoteRecorder } from './TaskVoiceNotes';
 import { PanelIcon } from './taskPanelUi';
 import { avatarColor, initialOf } from './taskPeople';
 
-// The right-hand column of the desktop task panel: comments and voice notes by
-// day, oldest first and opened at the newest, with the composer pinned below.
+// The right-hand column of the desktop task panel: comments, voice notes and the
+// quieter activity lines in one thread by day, oldest first and opened at the
+// newest, with the composer pinned below.
 
 type Person = { id?: string; display_name?: string | null; email?: string | null };
 type TaskComment = NonNullable<ReturnType<typeof useTaskComments>['data']>[number];
-type Entry = { id: string; at: string; who?: Person | null; comment?: TaskComment; audio?: TaskAttachment };
+type Entry = TaskFeedEntry<TaskComment, TaskAttachment, TaskActivityEntry> & { who?: Person | null };
 
 const nameOf = (p?: Person | null) => p?.display_name || p?.email || '';
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-const stamp = (iso: string) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const fullStamp = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 function dayLabel(iso: string) {
   const d = new Date(iso);
@@ -33,7 +35,7 @@ function dayLabel(iso: string) {
 
 export default function TaskPanelComments({
   task, spaceId, canEdit, comments, voiceNotes, highlightId,
-  activity, showActivity, onToggleActivity,
+  activity, renderActivity,
   text, mentions, onText, onSend, sending, onAttach, onVoiceSaved,
 }: {
   task: Task;
@@ -42,9 +44,8 @@ export default function TaskPanelComments({
   comments: TaskComment[];
   voiceNotes: TaskAttachment[];
   highlightId: string | null;
-  activity: { body: ReactNode; t: string }[];
-  showActivity: boolean;
-  onToggleActivity: () => void;
+  activity: TaskActivityEntry[];
+  renderActivity: (entry: TaskActivityEntry) => { icon: string; body: ReactNode };
   text: string;
   mentions: string[];
   onText: (text: string, mentions: string[]) => void;
@@ -63,10 +64,10 @@ export default function TaskPanelComments({
 
   const days = useMemo(() => {
     const people = [me, task.creator, ...(task.assignees || []), ...comments.map((c) => c.user)] as (Person | null | undefined)[];
-    const entries: Entry[] = [
-      ...comments.map((c) => ({ id: c.id, at: c.created_at, who: c.user as Person | null, comment: c })),
-      ...voiceNotes.map((a) => ({ id: a.id, at: a.uploaded_at, who: people.find((p) => p?.id && p.id === a.uploaded_by), audio: a })),
-    ].sort((a, b) => a.at.localeCompare(b.at));
+    const entries: Entry[] = buildTaskFeed(comments, voiceNotes, activity).map((e) => ({
+      ...e,
+      who: e.comment ? e.comment.user as Person | null : e.audio ? people.find((p) => p?.id && p.id === e.audio!.uploaded_by) : null,
+    }));
     const groups: { day: string; items: Entry[] }[] = [];
     for (const e of entries) {
       const day = dayLabel(e.at);
@@ -74,21 +75,19 @@ export default function TaskPanelComments({
       groups.at(-1)!.items.push(e);
     }
     return groups;
-  }, [comments, voiceNotes, me, task.creator, task.assignees]);
-  const total = comments.length + voiceNotes.length;
+  }, [comments, voiceNotes, activity, me, task.creator, task.assignees]);
+  const total = days.reduce((n, g) => n + g.items.length, 0);
   const lastId = days.at(-1)?.items.at(-1)?.id;
+  const lastCommentId = days.flatMap((g) => g.items).filter((e) => e.comment).at(-1)?.id;
 
-  // Stay on the newest comment until the reader scrolls up. Only an upward move
+  // Stay on the newest entry until the reader scrolls up. Only an upward move
   // counts: content arriving below also leaves the box short of its end.
   const atEnd = useRef(true);
   const lastTop = useRef(0);
   useLayoutEffect(() => { atEnd.current = true; setMenuFor(null); }, [task.id]);
   useLayoutEffect(() => {
-    if (atEnd.current && !showActivity && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
-  }, [task.id, total, lastId, showActivity]);
-  useLayoutEffect(() => {
-    if (showActivity && boxRef.current) boxRef.current.scrollTop = 0;
-  }, [showActivity]);
+    if (atEnd.current && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
+  }, [task.id, total, lastId]);
 
   const send = () => {
     if (!text.trim() || sending) return;
@@ -105,13 +104,10 @@ export default function TaskPanelComments({
   };
 
   return (
-    <section className="tx-card tx-side" aria-label="Comments">
+    <section className="tx-card tx-side" aria-label="Comments and activity">
       <div className="tx-sh">
-        <h3>Comments</h3>
-        {comments.length > 0 && <span className="tx-n">{comments.length}</span>}
-        <button type="button" className="tx-tg tx-act" data-open={showActivity || undefined} aria-expanded={showActivity} onClick={onToggleActivity}>
-          Activity<PanelIcon d="m6 9 6 6 6-6" size={13} weight={2.2} />
-        </button>
+        <h3>Comments &amp; activity</h3>
+        {comments.length > 0 && <span className="tx-n">{comments.length} comment{comments.length === 1 ? '' : 's'}</span>}
       </div>
       <div
         ref={boxRef}
@@ -126,25 +122,20 @@ export default function TaskPanelComments({
           if (e.key === 'Escape' && menuFor) { e.stopPropagation(); setMenuFor(null); }
         }}
       >
-        {showActivity && (
-          <div className="tx-ac">
-            {activity.length === 0
-              ? <span className="tx-mut">No activity yet.</span>
-              : activity.map((a, i) => <div key={i}><span>{a.body}</span><span className="t-num">{stamp(a.t)}</span></div>)}
-          </div>
-        )}
         {menuFor && <div className="tx-mb" onClick={() => setMenuFor(null)} />}
-        {total === 0 && <p className="tx-none">No comments yet.</p>}
+        {total === 0 && <p className="tx-none">No comments or activity yet.</p>}
         {days.map((g) => (
           <section key={g.day} className="tx-dg" aria-label={g.day}>
             <h4><span>{g.day}</span></h4>
-            {g.items.map((e) => (
+            {g.items.map((e) => e.activity ? (
+              <ActivityLine key={e.id} entry={e.activity} render={renderActivity} />
+            ) : (
               <article key={e.id} className="tx-cm" data-comment-id={e.comment ? e.id : undefined} data-linked={highlightId === e.id || undefined}>
                 <span className="tx-av" style={{ background: avatarColor(e.who?.id || e.who?.email) }} aria-hidden>{initialOf(nameOf(e.who) || 'Voice')}</span>
                 <div className="tx-cm-main">
                   <div className="tx-h">
                     <b>{nameOf(e.who) || 'Voice note'}</b>
-                    <span className="t-num" title={new Date(e.at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}>{clock(e.at)}</span>
+                    <span className="t-num" title={fullStamp(e.at)}>{clock(e.at)}</span>
                   </div>
                   {e.comment && <p>{linkifyText(e.comment.content)}</p>}
                   {e.audio && <AudioAttachmentPlayer attachment={e.audio} canEdit={canEdit} taskId={task.id} />}
@@ -155,7 +146,7 @@ export default function TaskPanelComments({
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden><circle cx="12" cy="5" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="12" cy="19" r="1.7" /></svg>
                     </button>
                     {menuFor === e.id && (
-                      <div className="tx-mn" role="menu" data-up={(e.id === lastId && total > 1) || undefined}>
+                      <div className="tx-mn" role="menu" data-up={(e.id === lastCommentId && total > 1) || undefined}>
                         <button type="button" role="menuitem" onClick={() => { setMenuFor(null); openConvertToTask(sourceFromComment(e.comment!, task, spaceId)); }}>
                           <PanelIcon d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM9 12l2 2 4-4" size={16} weight={1.8} />Convert to task
                         </button>
@@ -204,5 +195,16 @@ export default function TaskPanelComments({
         </div>
       </div>
     </section>
+  );
+}
+
+function ActivityLine({ entry, render }: { entry: TaskActivityEntry; render: (entry: TaskActivityEntry) => { icon: string; body: ReactNode } }) {
+  const { icon, body } = render(entry);
+  return (
+    <div className="tx-log">
+      <span className="tx-log-ic" aria-hidden>{icon}</span>
+      <span className="tx-log-body">{body}</span>
+      <span className="t-num" title={fullStamp(entry.created_at)}>{clock(entry.created_at)}</span>
+    </div>
   );
 }

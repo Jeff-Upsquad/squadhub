@@ -426,7 +426,15 @@
 .tl .op-side-head h2 { color: #fff; }
 .op-side-head > :last-child { margin-left: auto; }
 .op-side-head b { font-weight: 600; color: #fff; }
-.op-line { flex: 1; padding-right: 14px; }
+.op-main { flex: 1; padding-right: 14px; }
+.op-item:hover .tl-path,
+.op-r:focus-visible .tl-path,
+.op-item[data-open="true"] .tl-path { max-height: 16px; opacity: 1; }
+.tl-path .task-location { margin-top: 0; }
+.op-side .task-location { color: rgba(255,255,255,.62); }
+/* Space and folder join the list name while a lead or ranked row is hovered. */
+.op-above { display: none; }
+.op-host:is(:hover, :focus-within, [data-open="true"]) .op-above { display: inline; }
 .op-list { flex: none; width: 150px; font-size: 12.5px; color: rgba(255,255,255,.62); }
 .op-when { flex: none; width: 96px; font-size: 12.5px; font-weight: 500; color: rgba(255,255,255,.62); }
 .op-when[data-late="true"] { color: #FF7A6B; }
