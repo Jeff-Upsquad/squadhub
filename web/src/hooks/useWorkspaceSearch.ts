@@ -8,6 +8,13 @@ import { useWorkspaceMembers, type WorkspaceMember } from './useWorkspaceMembers
 import type { MessageSearchResult } from './useMessageSearch';
 
 const PER_CATEGORY_LIMIT = 8;
+// Open and completed tasks are capped separately so finished work never
+// crowds out open tasks.
+const OPEN_TASK_LIMIT = 20;
+
+// Which task groups had more matches than were returned.
+export type SearchMore = { open: boolean; completed: boolean; descriptions: boolean };
+const NO_MORE: SearchMore = { open: false, completed: false, descriptions: false };
 
 export type SearchSpace = { id: string; name: string };
 export type SearchFolder = { id: string; name: string; space_id: string; space_name: string | null };
@@ -23,6 +30,9 @@ export type SearchTask = {
   id: string;
   title: string;
   description: string | null;
+  parent_task_id: string | null;
+  // Null for top-level tasks, or when the parent isn't accessible to the user.
+  parent_title: string | null;
   status: string | null;
   // space_status category for the task's status ('todo' | 'active' | 'done' |
   // 'closed'), resolved server-side by joining space_statuses. Null when the
@@ -58,7 +68,11 @@ function ciIncludes(haystack: string | null | undefined, needle: string): boolea
   return haystack.toLowerCase().includes(needle);
 }
 
-export function useWorkspaceSearch(workspaceId: string | undefined, query: string) {
+export function useWorkspaceSearch(
+  workspaceId: string | undefined,
+  query: string,
+  { includeSubtasks = false }: { includeSubtasks?: boolean } = {},
+) {
   const q = query.trim();
   const debouncedQ = useDebounced(q, 150);
   const lowerQ = q.toLowerCase();
@@ -97,18 +111,19 @@ export function useWorkspaceSearch(workspaceId: string | undefined, query: strin
       .slice(0, PER_CATEGORY_LIMIT);
   }, [members, lowerQ, q]);
 
-  const pmSearchQuery = useQuery<{ tasks: SearchTask[]; descriptions: SearchTask[]; spaces?: SearchSpace[]; folders?: SearchFolder[]; lists?: SearchList[] }>({
-    queryKey: ['pm-search', workspaceId, debouncedQ, 'descriptions'],
+  const pmSearchQuery = useQuery<{ tasks: SearchTask[]; descriptions: SearchTask[]; spaces?: SearchSpace[]; folders?: SearchFolder[]; lists?: SearchList[]; more: SearchMore }>({
+    queryKey: ['pm-search', workspaceId, debouncedQ, 'descriptions', includeSubtasks],
     queryFn: async () => {
       const res = await api.get('/pm/search', {
-        params: { workspace_id: workspaceId, q: debouncedQ, limit: PER_CATEGORY_LIMIT, include_descriptions: true },
+        params: { workspace_id: workspaceId, q: debouncedQ, limit: OPEN_TASK_LIMIT, completed_limit: PER_CATEGORY_LIMIT, description_limit: PER_CATEGORY_LIMIT, include_descriptions: true, include_subtasks: includeSubtasks },
       });
       return {
         tasks: (res.data?.data?.tasks || []) as SearchTask[],
         descriptions: (res.data?.data?.descriptions || []) as SearchTask[],
         spaces: (res.data?.data?.spaces || []) as SearchSpace[],
-        folders: (res.data?.data?.folders || []) as SearchFolder[],
-        lists: (res.data?.data?.lists || []) as SearchList[],
+        folders: ((res.data?.data?.folders || []) as SearchFolder[]).slice(0, PER_CATEGORY_LIMIT),
+        lists: ((res.data?.data?.lists || []) as SearchList[]).slice(0, PER_CATEGORY_LIMIT),
+        more: (res.data?.data?.more ?? NO_MORE) as SearchMore,
       };
     },
     enabled: !!workspaceId && debouncedQ.length > 0,
@@ -151,6 +166,7 @@ export function useWorkspaceSearch(workspaceId: string | undefined, query: strin
     lists: pmSearchQuery.data?.lists ?? [],
     tasks: pmSearchQuery.data?.tasks ?? [],
     descriptions: pmSearchQuery.data?.descriptions ?? [],
+    more: pmSearchQuery.data?.more ?? NO_MORE,
     channels: filteredChannels,
     members: filteredMembers,
     messages: messagesQuery.data ?? [],
