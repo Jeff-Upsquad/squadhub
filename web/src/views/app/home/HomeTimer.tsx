@@ -4,6 +4,8 @@ import { useSlidePresence } from '../../../hooks/useSlidePresence';
 import { useActiveTimer, useTimeStats, useStartTimer, useStopTimer } from '../../../hooks/useTimer';
 import { useWorkspaceStore } from '../../../stores/workspaceStore';
 import { useIsPartner } from '../../../hooks/useUserType';
+import { showToast } from '../../../components/Toast';
+import { BlocksButton, BlocksPanel, RunningBars, fmtClock, useTodayPlan } from './HomeBlocks';
 import { BreakIcon, NoWorkIcon, PlayIcon, StopIcon } from './homeUi';
 import TimeActivityPanel from '../../../components/time-activity/TimeActivityPanel';
 
@@ -13,7 +15,8 @@ import TimeActivityPanel from '../../../components/time-activity/TimeActivityPan
  * timer context the check-in section does ('partners' for partner users,
  * 'teammates' for internal staff — see MainLayout), so a timer started here is
  * the one running there and vice-versa. The day meter fills toward the user's
- * office-hours commitment and ticks live while a timer runs.
+ * office-hours commitment and ticks live while a timer runs. The Blocks button
+ * opens today's work blocks and routines, which start and stop from there.
  */
 
 const TIMERS: { type: TimerType; label: string }[] = [
@@ -24,22 +27,9 @@ const TIMERS: { type: TimerType; label: string }[] = [
 
 const STATUS_TEXT: Record<TimerType, string> = {
   work: 'Working',
-  break: 'On break',
-  no_work: 'No work',
+  break: 'On a break',
+  no_work: 'Off task',
 };
-
-function pad(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-/** Live session clock — h:mm:ss past an hour, mm:ss before. */
-function fmtClock(total: number): string {
-  const s = Math.max(0, total);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
-}
 
 /** Compact "4h 32m" — daily totals. */
 function fmtDur(total: number): string {
@@ -51,11 +41,11 @@ function fmtDur(total: number): string {
   return `${m}m`;
 }
 
-function CtrlIcon({ type, running }: { type: TimerType; running: boolean }) {
-  if (running) return <StopIcon size={13} />;
-  if (type === 'work') return <PlayIcon size={15} />;
-  return type === 'break' ? <BreakIcon /> : <NoWorkIcon />;
-}
+const ICONS: Record<TimerType, React.ReactNode> = {
+  work: <PlayIcon size={15} />,
+  break: <BreakIcon />,
+  no_work: <NoWorkIcon />,
+};
 
 export default function HomeTimer() {
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -76,6 +66,7 @@ export default function HomeTimer() {
     | null
     | undefined;
   const activeType = activeSession?.timer_type;
+  const plan = useTodayPlan({ mode: activeType, startWork: () => startTimer.mutateAsync('work') });
   const stats = statsRes?.data;
   const today = stats?.today;
   const office = stats?.office_timing;
@@ -84,10 +75,10 @@ export default function HomeTimer() {
   // in real time without polling the server.
   const [, setTick] = useState(0);
   useEffect(() => {
-    if (!activeSession) return;
+    if (!activeSession && !plan.current) return;
     const id = setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(id);
-  }, [activeSession?.id]);
+  }, [activeSession?.id, plan.current?.id]);
 
   if (!workspaceId) return null;
 
@@ -114,10 +105,23 @@ export default function HomeTimer() {
   const noWorkPct = Math.min((noWork / denom) * 100, 100 - workPct - breakPct);
 
   const busy = startTimer.isPending || stopTimer.isPending;
-  const handleClick = (type: TimerType) => {
+  const handleClick = async (type: TimerType) => {
     if (busy) return;
-    if (activeType === type) stopTimer.mutate(activeSession?.id);
-    else startTimer.mutate(type);
+    const stopping = activeType === type;
+    try {
+      // Null when the "task timers are running" question was dismissed.
+      if (stopping) await stopTimer.mutateAsync(activeSession?.id);
+      else if (!(await startTimer.mutateAsync(type))) return;
+      // A block is work time: it ends with the work timer or when a break or
+      // off-task time starts. Starting a break already asks about task timers,
+      // which is what a routine runs on, so those are left to that answer.
+      const { current } = plan;
+      const workEnds = stopping ? type === 'work' : type !== 'work';
+      if (current && workEnds && (current.kind === 'block' || stopping)) await plan.stop(current);
+    } catch (err) {
+      console.error('Timer start/stop failed:', err);
+      showToast('Could not update the timer');
+    }
   };
 
   // Ring = share of the day's commitment already worked (or of everything
@@ -133,14 +137,14 @@ export default function HomeTimer() {
       </button>
 
       <div className="wc-body">
-        <span className="wc-worked t-num">{fmtDur(work)}<em>worked{hasCommitment && ` of ${fmtDur(commitment)}`}</em></span>
+        <span className="wc-worked t-num">{fmtDur(work)}<em>{hasCommitment ? `of ${fmtDur(commitment)}` : 'worked'}</em></span>
         <div className="wc-bar" aria-hidden="true">
           <div data-seg="work" style={{ width: `${workPct}%` }} />
           <div data-seg="break" style={{ width: `${breakPct}%` }} />
           <div data-seg="no_work" style={{ width: `${noWorkPct}%` }} />
         </div>
         <span className="wc-status t-num" data-running={!!activeSession}>
-          <i aria-hidden="true" />{activeSession ? `${STATUS_TEXT[activeSession.timer_type]} · ${fmtClock(elapsed)}` : 'Not tracking'}
+          <i aria-hidden="true" />{activeSession ? STATUS_TEXT[activeSession.timer_type] : 'Not tracking'}
         </span>
       </div>
 
@@ -154,17 +158,27 @@ export default function HomeTimer() {
               data-type={cfg.type}
               data-on={on}
               disabled={busy}
-              onClick={() => handleClick(cfg.type)}
+              onClick={() => void handleClick(cfg.type)}
               title={on ? `Stop ${cfg.label.toLowerCase()}` : `Start ${cfg.label.toLowerCase()}`}
               aria-label={on ? `Stop ${cfg.label.toLowerCase()} (${fmtClock(elapsed)})` : `Start ${cfg.label.toLowerCase()}`}
             >
-              <CtrlIcon type={cfg.type} running={on} />
-              <span>{cfg.label}</span>
+              {on ? (
+                <>
+                  <RunningBars />
+                  <span className="wc-sq"><StopIcon size={12} /></span>
+                  <b className="t-num">{fmtClock(elapsed)}</b>
+                </>
+              ) : (
+                <>{ICONS[cfg.type]}{cfg.type === 'work' && <span>{cfg.label}</span>}</>
+              )}
             </button>
           );
         })}
+        <i className="wc-rule" aria-hidden="true" />
+        <BlocksButton plan={plan} />
       </div>
     </div>
+    {plan.open && <BlocksPanel plan={plan} />}
     {calendar.shown && <TimeActivityPanel closing={calendar.closing} workspaceId={workspaceId} context={scope.context} onClose={() => setCalendarOpen(false)} />}
     </>
   );

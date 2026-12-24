@@ -281,6 +281,7 @@ export default function TaskCreatePanel({
   isDesignTask = false,
   customTaskTypeKey = 'design_task',
   designTaskTypeId,
+  defaultTypeKey,
 }: {
   statuses?: SpaceStatus[];
   listId?: string;
@@ -305,6 +306,8 @@ export default function TaskCreatePanel({
   customTaskTypeKey?: 'design_task' | 'video_edit_task';
   /** The task type ID. Used when isDesignTask is true. */
   designTaskTypeId?: string | null;
+  /** Start with this task type, ahead of the list's own default type. */
+  defaultTypeKey?: string;
 }) {
   // Picker-mode state — spaceId is derived from the selected list (combobox hands both back)
   const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(initialSpaceId ?? null);
@@ -402,10 +405,15 @@ export default function TaskCreatePanel({
     spaceId: targetSpaceId,
     listId: targetListId,
   });
+  // Resolved from the full type list, then kept available for every list the
+  // user picks, even ones whose own type group leaves it out.
+  const { data: allTaskTypes } = useTaskTypes({ enabled: !!defaultTypeKey });
+  const defaultTypeId = defaultTypeKey ? allTaskTypes?.find((t) => t.key === defaultTypeKey)?.id : undefined;
+  const forcedTypeId = designTaskTypeId || defaultTypeId;
   const { data: taskTypes } = useTaskTypes({
     spaceId: targetSpaceId,
     listId: targetListId,
-    includeIds: designTaskTypeId ? [designTaskTypeId] : undefined,
+    includeIds: forcedTypeId ? [forcedTypeId] : undefined,
   });
   const openMeetingPanel = useMeetingPanelStore((s) => s.openMeetingPanel);
   const currentUser = useAuthStore((s) => s.user);
@@ -554,12 +562,21 @@ export default function TaskCreatePanel({
     </button>
   );
 
+  const defaultTypeApplied = useRef(false);
   // Default task type, once the list of types is available or when container default changes.
   useEffect(() => {
     if (!taskTypes || !taskTypes.length) return;
     if (isDesignTask && designType) {
       if (draft.task_type_id !== designType.id) setDraft((d) => ({ ...d, task_type_id: designType.id }));
       return;
+    }
+    if (defaultTypeKey) {
+      // Apply once, so picking a list or another type afterwards sticks.
+      if (defaultTypeId && !defaultTypeApplied.current) {
+        defaultTypeApplied.current = true;
+        setDraft((d) => ({ ...d, task_type_id: defaultTypeId }));
+      }
+      if (defaultTypeId || !allTaskTypes) return;
     }
     if (containerDefaultTaskTypeId && taskTypes.some((t) => t.id === containerDefaultTaskTypeId)) {
       if (draft.task_type_id !== containerDefaultTaskTypeId) {
@@ -570,7 +587,7 @@ export default function TaskCreatePanel({
     if (draft.task_type_id) return;
     const def = taskTypes.find((t) => t.is_default) || taskTypes[0];
     if (def) setDraft((d) => ({ ...d, task_type_id: def.id }));
-  }, [taskTypes, containerDefaultTaskTypeId, isDesignTask, designType]);
+  }, [taskTypes, containerDefaultTaskTypeId, isDesignTask, designType, defaultTypeKey, defaultTypeId, allTaskTypes]);
 
   // Slide-in mount animation, matches TaskDetailPanel
   useEffect(() => {
