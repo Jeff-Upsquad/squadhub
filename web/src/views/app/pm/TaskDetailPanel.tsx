@@ -77,6 +77,7 @@ import TaskRelationshipsModal from '../../../components/pm/TaskRelationshipsModa
 import { AudioAttachmentPlayer, VoiceNoteRecorder } from './TaskVoiceNotes';
 import { avatarColor, initialOf } from './taskPeople';
 import TaskPanelComments from './TaskPanelComments';
+import { buildTaskFeed } from '../../../lib/taskFeed';
 import { PanelIcon, PanelSection } from './taskPanelUi';
 
 // Build-agent ⚡ "Build now" button — PAUSED (user instruction, 2026-10-18).
@@ -252,6 +253,8 @@ function timeSourceLabel(s: unknown): string {
   return 'via timer';
 }
 
+const feedStamp = (iso: string) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+
 type ActivityForRender = {
   event_type: string;
   field: string | null;
@@ -420,8 +423,10 @@ export default function TaskDetailPanel({
   const { data: task, isLoading } = useTask(effectiveTaskId);
   const isFocused = task ? isTaskFocused(task) : false;
   const { data: comments } = useTaskComments(effectiveTaskId);
+  const { data: activityFeed, isFetched: activityReady } = useTaskActivity(effectiveTaskId);
   const openConvertToTask = useConvertToTaskStore((s) => s.open);
-  // "Open comment" deep link: once this task's comments load, scroll to the
+  // "Open comment" deep link: once this task's thread loads (activity too, so
+  // nothing lands above the target afterwards), scroll to the
   // target and keep it highlighted until another task/comment is opened.
   const pendingCommentId = useDeepLinkStore((s) => s.pendingCommentId);
   const [highlightCommentId, setHighlightCommentId] = useState<string | null>(null);
@@ -429,14 +434,14 @@ export default function TaskDetailPanel({
   // runs before the effect below sets the new highlight.
   useEffect(() => { setHighlightCommentId(null); }, [effectiveTaskId]);
   useEffect(() => {
-    if (!pendingCommentId || !comments?.some((c) => c.id === pendingCommentId)) return;
+    if (!pendingCommentId || !activityReady || !comments?.some((c) => c.id === pendingCommentId)) return;
     const id = pendingCommentId;
     useDeepLinkStore.getState().setPendingComment(null);
     setHighlightCommentId(id);
     requestAnimationFrame(() => {
       document.querySelector(`[data-comment-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
-  }, [pendingCommentId, comments]);
+  }, [pendingCommentId, comments, activityReady]);
 
   const resolvedSpaceId = spaceId || (task as any)?.space_id || undefined;
   const resolvedFolderId = folderId || (task as any)?.folder_id || undefined;
@@ -544,9 +549,6 @@ export default function TaskDetailPanel({
   const titleWrapRef = useRef<HTMLDivElement | null>(null);
   const [commentText, setCommentText] = useState('');
   const [commentMentions, setCommentMentions] = useState<string[]>([]);
-  const [showActivity, setShowActivity] = useState(false);
-  // Activity is fetched only once its (collapsed-by-default) section is opened.
-  const { data: activityFeed } = useTaskActivity(effectiveTaskId, showActivity);
   const [commentFocus, setCommentFocus] = useState(false);
   const [estimateAnchor, setEstimateAnchor] = useState<DOMRect | null>(null);
   const [recurConfirm, setRecurConfirm] = useState<{ anchor: DOMRect | null; minutes: number | null } | null>(null);
@@ -1401,13 +1403,8 @@ export default function TaskDetailPanel({
     );
   };
 
-  // Real change history from the server (field changes, assignees, labels,
-  // comments, attachments, move, creation…), already merged + sorted newest-first.
-  const activityItems: { icon: string; body: React.ReactNode; t: string }[] =
-    (activityFeed || []).map((e) => {
-      const { icon, body } = renderActivity(e);
-      return { icon, body, t: e.created_at };
-    });
+  // The phone keeps its composer on top, so its thread runs newest first.
+  const mobileFeed = isMobile ? buildTaskFeed(comments || [], audioAttachments, activityFeed || []).reverse() : [];
 
   // ── Desktop panel ────────────────────────────────────────────────────────
   const anchorOf = (e: React.MouseEvent) => (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -2059,9 +2056,8 @@ export default function TaskDetailPanel({
             comments={comments || []}
             voiceNotes={audioAttachments}
             highlightId={highlightCommentId}
-            activity={activityItems}
-            showActivity={showActivity}
-            onToggleActivity={() => setShowActivity((v) => !v)}
+            activity={activityFeed || []}
+            renderActivity={renderActivity}
             text={commentText}
             mentions={commentMentions}
             onText={(t, m) => { setCommentText(t); setCommentMentions(m); }}
@@ -3224,11 +3220,11 @@ export default function TaskDetailPanel({
 
               <div className="td-section-rule" />
 
-              {/* Comments — always visible */}
+              {/* Comments, voice notes and activity in one thread */}
               <div className="td-tray" data-sec="comments" data-open="true">
               <div className="td-eyebrow" style={{ margin: '0 0 10px' }}>
-                Comments
-                {comments && comments.length > 0 && <span className="muted">· {comments.length}</span>}
+                Comments &amp; activity
+                {comments && comments.length > 0 && <span className="muted">· {comments.length} comment{comments.length === 1 ? '' : 's'}</span>}
               </div>
               <div className="td-tray-card">
               <div className="td-comment-box" data-focus={commentFocus ? 'true' : undefined}>
@@ -3261,17 +3257,22 @@ export default function TaskDetailPanel({
                 <VoiceNoteRecorder taskId={task.id} onUploaded={() => refetchAttachments()} />
               )}
 
-              {audioAttachments.length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
-                  {audioAttachments.map((a) => (
-                    <AudioAttachmentPlayer key={a.id} attachment={a} canEdit={canEdit} taskId={task!.id} />
-                  ))}
-                </div>
-              )}
-
-              {comments && comments.length > 0 ? (
+              {mobileFeed.length > 0 ? (
                 <div className="flex flex-col gap-3 mt-3">
-                  {comments.map((c) => (
+                  {mobileFeed.map(({ id, comment: c, audio, activity }) => {
+                    if (audio) return <AudioAttachmentPlayer key={id} attachment={audio} canEdit={canEdit} taskId={task!.id} />;
+                    if (activity) {
+                      const { icon, body } = renderActivity(activity);
+                      return (
+                        <div key={id} className="td-act-line">
+                          <span aria-hidden>{icon}</span>
+                          <span className="body">{body}</span>
+                          <span className="td-mono">{feedStamp(activity.created_at)}</span>
+                        </div>
+                      );
+                    }
+                    if (!c) return null;
+                    return (
                     <div
                       key={c.id}
                       data-comment-id={c.id}
@@ -3287,7 +3288,7 @@ export default function TaskDetailPanel({
                         <div className="flex items-baseline gap-2">
                           <b className="text-[12.5px] text-[color:var(--sh-ink)] font-bold">{c.user?.display_name || c.user?.email}</b>
                           <span className="text-[11px] text-[color:var(--sh-ink-4)] font-medium">
-                            {new Date(c.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}
+                            {feedStamp(c.created_at)}
                           </span>
                           <button
                             type="button"
@@ -3301,43 +3302,14 @@ export default function TaskDetailPanel({
                         <div className="text-[13px] leading-[1.55] text-[color:var(--sh-ink-2)] mt-0.5 whitespace-pre-wrap">{c.content}</div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
-              ) : audioAttachments.length === 0 ? (
-                <div className="text-[12.5px] text-[color:var(--sh-ink-4)] mt-3">No comments yet.</div>
-              ) : null}
-              </div>
-              </div>
-
-              <div className="td-section-rule" />
-
-              {/* Activity — collapsed by default */}
-              <button
-                type="button"
-                className="td-activity-toggle"
-                data-open={showActivity ? 'true' : undefined}
-                onClick={() => setShowActivity((v) => !v)}
-              >
-                <svg className="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M9 5l7 7-7 7" />
-                </svg>
-                Activity
-              </button>
-              {showActivity && (
-                <div className="flex flex-col gap-3 mt-2 pl-1">
-                  {activityItems.length === 0 ? (
-                    <div className="text-[12.5px] text-[color:var(--sh-ink-4)]">No activity yet.</div>
-                  ) : activityItems.map((a, i) => (
-                    <div key={i} className="td-act-item grid items-baseline" style={{ gridTemplateColumns: 'auto 1fr auto', gap: 12 }}>
-                      <div className="text-[color:var(--sh-ink-3)] text-[10px] w-3 text-center">{a.icon}</div>
-                      <div className="text-[13px] text-[color:var(--sh-ink-2)]">{a.body}</div>
-                      <div className="td-mono text-[11px] text-[color:var(--sh-ink-4)]">
-                        {new Date(a.t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+              ) : (
+                <div className="text-[12.5px] text-[color:var(--sh-ink-4)] mt-3">No comments or activity yet.</div>
               )}
+              </div>
+              </div>
             </>
           )}
         </div>

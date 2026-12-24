@@ -90,6 +90,15 @@ export function HomeListRow({ task: t, hideList = false, child = false, ...optio
   );
 }
 
+const fullPath = (t: Task) => [t.space?.name, t.folder?.name, t.list?.name].filter(Boolean).join(' › ');
+
+/** The list name at rest; the full Space › Folder › List while the row is hovered. */
+function HoverPath({ task: t, parent }: { task: Task; parent?: string | null }) {
+  const above = [t.space?.name, t.folder?.name].filter(Boolean).join(' › ');
+  const rest = [t.list?.name, parent].filter(Boolean).join(' › ');
+  return <>{above && <span className="op-above">{above}{rest && ' › '}</span>}{rest}</>;
+}
+
 /** Row in the dark In progress tray. */
 export function HomeTrayRow({ task: t, hideList = false, child = false, ...options }: RowProps & { hideList?: boolean; child?: boolean }) {
   const h = useHomeTask(t, options);
@@ -100,12 +109,15 @@ export function HomeTrayRow({ task: t, hideList = false, child = false, ...optio
       <div className="op-item op-host hr-fade" data-live={h.live} data-fresh={h.fresh} data-open={!!h.panel} data-child={child || undefined} data-fading={h.fading || undefined} onTransitionEnd={h.onTransitionEnd}>
         <div className="op-r" data-done={h.done || undefined} {...openProps(options.onOpen, t.title)}>
           <button type="button" className="op-box" data-done={h.done} aria-label={h.completeLabel} onClick={h.toggleDone}><span><CheckIcon /></span></button>
-          <span className="hr-line op-line">
-            <span className="hr-title">{t.title}</span>
-            {subs.toggle}
-            <Marks task={t} />
-            {h.parent && <span className="hr-parent">in {h.parent}</span>}
-          </span>
+          <div className="hr-text op-main">
+            <span className="hr-line op-line">
+              <span className="hr-title">{t.title}</span>
+              {subs.toggle}
+              <Marks task={t} />
+              {h.parent && <span className="hr-parent">in {h.parent}</span>}
+            </span>
+            <span className="tl-path"><TaskLocation task={t} /></span>
+          </div>
           {!hideList && !child && h.listName && <span className="op-list hr-ell">{h.listName}</span>}
           <span className="op-when t-num hr-ell" data-late={h.late || undefined} title={h.when}>{h.short}</span>
           <span className="op-swap t-num">{h.time || '0m'}</span>
@@ -126,7 +138,7 @@ export function HomeLeadTask({ task: t, ...options }: RowProps) {
   const h = useHomeTask(t, options);
   const subs = useSubtasks(t);
   if (h.hidden) return null;
-  const path = [t.list?.name, h.parent].filter(Boolean).join(' › ');
+  const hasPath = !!(t.list?.name || h.parent);
   return (
     <>
       <div className="op-lead op-host hr-fade" data-live={h.live} data-fresh={h.fresh} data-open={!!h.panel} data-fading={h.fading || undefined} onTransitionEnd={h.onTransitionEnd}>
@@ -137,7 +149,7 @@ export function HomeLeadTask({ task: t, ...options }: RowProps) {
             <div className="op-sub-line t-num">
               <HomeAvatar task={t} size={18} />
               <span className="hr-ell" title={[t.space?.name, t.folder?.name, t.list?.name].filter(Boolean).join(' › ')}>
-                {h.when && <b data-late={h.late || undefined}>{h.late ? h.short : h.when}</b>}{h.when && path ? ' · ' : ''}{path}
+                {h.when && <b data-late={h.late || undefined}>{h.late ? h.short : h.when}</b>}{h.when && hasPath ? ' · ' : ''}<HoverPath task={t} parent={h.parent} />
               </span>
               {subs.toggle}
               <Marks task={t} />
@@ -166,7 +178,7 @@ export function HomeLeadTask({ task: t, ...options }: RowProps) {
 export function HomeRankRow({ task: t, no, ...options }: RowProps & { no: number }) {
   const h = useHomeTask(t, options);
   if (h.hidden) return null;
-  const src = [t.list?.name, h.parent].filter(Boolean).join(' › ');
+  const hasPath = !!(t.list?.name || h.parent);
   return (
     <>
       <div className="op-rk op-host op-pl hr-fade" data-live={h.live} data-fresh={h.fresh} data-open={!!h.panel} data-fading={h.fading || undefined} onTransitionEnd={h.onTransitionEnd}>
@@ -174,7 +186,7 @@ export function HomeRankRow({ task: t, no, ...options }: RowProps & { no: number
           <span className="t-stat op-no">{no}</span>
           <div className="op-rank-text">
             <span className="hr-line"><span className="hr-title">{t.title}</span><Marks task={t} /></span>
-            <span className="op-rank-sub t-num hr-ell">{h.when && <b data-late={h.late || undefined}>{h.late ? h.short : h.when}</b>}{h.when && src ? ' · ' : ''}{src}</span>
+            <span className="op-rank-sub t-num hr-ell" title={fullPath(t)}>{h.when && <b data-late={h.late || undefined}>{h.late ? h.short : h.when}</b>}{h.when && hasPath ? ' · ' : ''}<HoverPath task={t} parent={h.parent} /></span>
           </div>
           <div className="op-rank-end">
             <span className="op-hov">

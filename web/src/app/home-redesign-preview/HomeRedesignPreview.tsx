@@ -101,6 +101,14 @@ const comments: Record<string, Record<string, unknown>[]> = {
     { id: 'c-4', content: 'Yes, added it as a subtask.', created_at: at(0, 0, 30), user: ME },
   ],
 };
+const activity = [
+  { id: 'ac-1', event_type: 'created', created_at: at(-6, 9), user: ANU },
+  { id: 'ac-2', event_type: 'assignee_added', new_value: { id: ME.id, name: 'You' }, created_at: at(-6, 9, 2), user: ANU },
+  { id: 'c-1', event_type: 'comment', created_at: at(-4, 10, 12), user: ANU },
+  { id: 'ac-3', event_type: 'field_change', field: 'priority', new_value: 'high', created_at: at(-4, 10, 20), user: ANU },
+  { id: 'ac-4', event_type: 'time_logged', new_value: { duration_seconds: 4500, started_at: at(-1, 13, 40), stopped_at: at(-1, 14, 55), source: 'timer' }, created_at: at(-1, 14, 55), user: ME },
+  { id: 'ac-5', event_type: 'field_change', field: 'status', new_value: 'in_progress', created_at: at(0, 0, 32), user: ME },
+].map((a) => ({ field: null, old_value: null, new_value: null, ...a })).reverse();
 const stages = [
   ['todo', 'To do', 'plan', 'Planning', '#94A3B8'], ['in_progress', 'In progress', 'build', 'Building', '#39C66B'],
   ['in_review', 'In review', 'build', 'Building', '#39C66B'], ['blocked', 'Blocked', 'build', 'Building', '#39C66B'], ['done', 'Done', 'done', 'Done', '#8B5CF6'],
@@ -154,7 +162,7 @@ const respond: PreviewResponder = (method, path, body, tasks) => {
     }
     if (method === 'get' && kind === 'attachments') return main ? files : [];
     if (method === 'get' && kind === 'checklists') return main ? checklists : [];
-    if (method === 'get' && kind === 'activity') return main ? [{ id: 'ac-1', action: 'created', field: null, old_value: null, new_value: null, created_at: at(-6, 9), user: ANU }] : [];
+    if (method === 'get' && kind === 'activity') return main ? activity : [];
     if (method === 'get' && kind === 'lists') {
       const t = tasks.get(id)!;
       return [

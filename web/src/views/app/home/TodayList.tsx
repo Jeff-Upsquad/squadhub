@@ -470,7 +470,7 @@ export default function TodayList({
       {loaded && leadTask && (
         <section className="op-tray" aria-label="In progress">
           <HomeLeadTask key={leadTask.id} {...rowProps(leadTask)} />
-          {view === 'list' && trayTasks.length > 0 && (
+          {trayTasks.length > 0 && (
             <div className="op-side">
               <div className="op-side-head">
                 <h2 className="t-h4">In progress</h2><span className="t-num">{trayTasks.length}</span>

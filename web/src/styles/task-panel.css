@@ -90,10 +90,6 @@
 .tx-cp .tx-r small { margin: 0 11px 0 auto; font-size: 11.5px; }
 .tx-cp .tx-sd { display: inline-flex; align-items: center; gap: 7px; height: 33px; padding: 0 13px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: var(--tile); color: var(--dim); }
 .tx-cp .tx-sd[data-ready] { background: var(--solid); color: var(--onsolid); }
-.tx-ac { display: grid; gap: 11px; font-size: 12.5px; }
-.tx-ac>div { display: flex; justify-content: space-between; gap: 13px; color: var(--dim); }
-.tx-ac>div>:first-child { color: var(--sh-ink); }
-.tx-ac>div>:last-child { white-space: nowrap; }
 .tx-scr { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--tile) transparent; }
 .tx-mt { border: 2px solid transparent; background: linear-gradient(var(--card),var(--card)) padding-box,linear-gradient(118deg,#0A0A0A,#8F8C88 16%,#D9D6D2 40%,#A19E9A 62%,#0A0A0A) border-box; box-shadow: none; }
 .dark .tx-mt { background: linear-gradient(var(--card),var(--card)) padding-box,linear-gradient(118deg,#fff,#A9AFB5 14%,#3B4045 38%,#5F656B 62%,#D5DADE 86%,#fff) border-box; }
@@ -163,7 +159,6 @@
 .tx-mo .tx-mn { top: 33px; right: 0; }
 .tx-mo .tx-mn[data-up] { top: auto; bottom: 33px; }
 .tx-th::before { content: ""; order: 1; margin-top: auto; }
-.tx-th>.tx-ac { order: 0; }
 .tx-th>.tx-dg { order: 2; }
 .tx-mo { position: absolute; top: 5px; right: 5px; opacity: 0; transition: opacity .13s; }
 .tx-mo .tx-ib { width: 32px; height: 32px; color: var(--dim); }
@@ -321,11 +316,15 @@
 /* ── Comments ── */
 .tx-side { display: flex; flex-direction: column; min-height: 0; margin: 0 11px 11px 0; overflow: hidden; }
 .tx-side .tx-sh { flex: none; padding-right: 19px; }
-.tx-sh .tx-act { margin-left: auto; font-size: 12.5px; font-weight: 500; color: var(--dim); }
-.tx-act:hover { color: var(--sh-ink); }
 .tx-side .tx-scr { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 13px; padding: 7px 19px 19px; }
 .tx-side .tx-none { order: 2; padding: 0; }
-.tx-ac { padding-bottom: 13px; border-bottom: 1px solid var(--line); }
+/* Activity sits in the thread, smaller and greyer than the comments. */
+.tx-log { display: flex; align-items: baseline; gap: 11px; padding: 2px 9px; font-size: 11.5px; line-height: 1.5; color: var(--dim); }
+.tx-log-ic { flex: none; width: 24px; text-align: center; font-size: 9px; }
+.tx-log-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tx-log-body :is(b, span) { color: inherit; }
+.tx-log-body b { font-weight: 500; }
+.tx-log > .t-num { flex: none; font-size: 11px; }
 .tx-cm-main { flex: 1; min-width: 0; }
 .tx-cm p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tx-cm[data-linked]::before { content: ""; position: absolute; inset: 0; border-radius: 15px; box-shadow: inset 0 0 0 1.5px var(--box); pointer-events: none; }

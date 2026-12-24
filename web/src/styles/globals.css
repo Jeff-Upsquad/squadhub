@@ -6804,29 +6804,13 @@ button.td-bcrumb:hover .name { color: var(--sh-ink); }
   box-shadow: inset 2px 0 0 var(--sh-accent);
 }
 
-/* Activity disclosure */
-.td-activity-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  margin: 0 -8px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--sh-ink-3);
-  cursor: pointer;
-  border-radius: 6px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  border: none;
-  background: none;
-  font-family: inherit;
-}
-.td-activity-toggle:hover { color: var(--sh-ink); background: var(--surface-alt); }
-.td-activity-toggle .chev {
-  transition: transform .15s;
-}
-.td-activity-toggle[data-open="true"] .chev { transform: rotate(90deg); }
+/* Activity sits in the thread, smaller and greyer than the comments. */
+.td-act-line { display: flex; align-items: baseline; gap: 12px; font-size: 11.5px; line-height: 1.5; color: var(--sh-ink-3); }
+.td-act-line > :first-child { flex: none; width: 26px; text-align: center; font-size: 9px; }
+.td-act-line .body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.td-act-line .body :is(b, span) { color: inherit; }
+.td-act-line .body b { font-weight: 500; }
+.td-act-line .td-mono { flex: none; font-size: 10.5px; }
 
 /* Panel-scoped tweak: header uses the panel accent for the timer play icon */
 .td-panel .td-pill-btn .accent-icon { color: var(--td-accent); }
@@ -7146,17 +7130,6 @@ button.td-bcrumb:hover .name { color: var(--sh-ink); }
   border-radius: 6px;
   border: none;
   font-family: var(--td-font-sans);
-}
-
-/* Activity disclosure tighter style */
-.td-panel .td-activity-toggle,
-.td-panel-luma .td-activity-toggle {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--sh-ink-3);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  padding: 6px 8px;
 }
 
 /* Selection in panel uses accent-soft */
@@ -11371,9 +11344,6 @@ html[data-theme="noir"] .inbox-slider-panel {
 .td-panel-luma.apple.td-shell .td-comment .td-ava-sm { width: 28px; height: 28px; font-size: 10.5px; }
 
 /* ── Activity — bold toggle, quiet log ── */
-.td-panel-luma.apple.td-shell .td-activity-toggle { font-family: var(--td-font-sans); text-transform: none; letter-spacing: -0.02em; font-size: 15px; font-weight: 700; color: var(--sh-ink); padding: 6px 0; margin: 0; border-radius: 0; }
-.td-panel-luma.apple.td-shell .td-activity-toggle:hover { background: transparent; color: var(--sh-ink-2); }
-.td-panel-luma.apple.td-shell .td-act-item { padding: 6px 0; }
 
 /* ── Inputs ── */
 .td-panel-luma.apple.td-shell input,
@@ -12035,7 +12005,6 @@ html[data-theme="noir"] .inbox-slider-panel {
 
 /* ── Sections — chevron head + count badge + ghost "Add", 22px apart ── */
 .td-panel-luma.apple.td-shell.td-compact .td-section-rule { height: 0; margin: 22px 0 0; background: transparent; }
-.td-panel-luma.apple.td-shell.td-compact .td-section-rule:has(+ .td-activity-toggle) { height: 1px; margin: 22px 0 14px; background: var(--sh-hair); }
 .td-panel-luma.apple.td-shell.td-compact .td-section-strong,
 .td-panel-luma.apple.td-shell.td-compact .td-eyebrow {
   display: flex !important; align-items: center; gap: 8px !important; height: 28px; margin: 0 0 8px !important;
@@ -12167,13 +12136,6 @@ html[data-theme="noir"] .inbox-slider-panel {
 .td-cmt-text { margin-top: 3px; font-size: 13px; line-height: 1.55; color: var(--sh-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .td-cmt-text a { color: var(--sh-accent); text-decoration: underline; text-underline-offset: 2px; }
 
-/* Activity — chevron head under a hairline */
-.td-panel-luma.apple.td-shell.td-compact .td-activity-toggle {
-  height: 28px; padding: 0; gap: 6px; background: transparent !important;
-  font-family: var(--td-font-sans); font-size: 13px; font-weight: 600; color: var(--sh-ink);
-}
-.td-panel-luma.apple.td-shell.td-compact .td-activity-toggle .chev { color: var(--sh-ink-4); }
-
 /* ── Trays — each section is a grey tray holding its name row; the content
    sits on it as a raised white card (Details uses the same treatment). ── */
 .td-panel-luma.apple.td-shell.td-compact {
@@ -12189,7 +12151,6 @@ html[data-theme="noir"] .inbox-slider-panel {
   background: var(--td-tray) !important; border: 0 !important; border-radius: 20px !important; overflow: visible;
 }
 .td-panel-luma.apple.td-shell.td-compact .td-section-rule { margin-top: 12px; }
-.td-panel-luma.apple.td-shell.td-compact .td-section-rule:has(+ .td-activity-toggle) { margin-top: 22px; }
 
 /* name row — the tray strip */
 .td-panel-luma.apple.td-shell.td-compact .td-tray > .td-section-strong,
