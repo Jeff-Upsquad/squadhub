@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { TimerType } from '@squadhub/shared';
 import { useActiveWorkBlockRun, useStopWorkBlockRun, useWorkBlocks } from '../../../hooks/useWorkBlocks';
 import { useRoutines } from '../../../hooks/useRoutines';
 import { useParallelTimers } from '../../../hooks/useParallelTimers';
@@ -25,9 +24,10 @@ const since = (startedAt: number) => Math.max(0, Math.floor((Date.now() - starte
 /**
  * Today's work blocks and routines for the Home timer, and which one is
  * running. Blocks run as work-block sessions; a routine is an ordinary task, so
- * it runs on a task timer.
+ * it runs on a task timer. Starting either never starts the work timer; coming
+ * off a break, the shared start path asks whether to switch back to work.
  */
-export function useTodayPlan({ mode, startWork }: { mode: TimerType | undefined; startWork: () => Promise<unknown> }) {
+export function useTodayPlan() {
   const userId = useAuthStore((s) => s.user?.id) || '';
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -91,12 +91,9 @@ export function useTodayPlan({ mode, startWork }: { mode: TimerType | undefined;
     setBusy(true);
     try {
       if (running || !item.source) { await stop(item); return; }
-      // Coming off a break the work timer goes first, so nothing asks to switch.
-      if (mode && mode !== 'work') await startWork();
       const result = await startToday(item.source, item.kind === 'block');
       if (result === 'noop') { showToast(`Could not start ${item.title}`); return; }
       setOpen(false);
-      if (!mode && result === 'started') await startWork();
     } catch (err) {
       console.error('Block start/stop failed:', err);
       showToast(`Could not ${running ? 'stop' : 'start'} ${item.title}`);
