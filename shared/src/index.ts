@@ -1441,6 +1441,8 @@ export interface Task {
   // Set on spawned copies: which template they came from + the occurrence date.
   recurring_parent_id?: string | null;
   recurrence_instance_date?: string | null;
+  // The routine's `show_in` choice, hydrated on GET /pm/tasks/my.
+  home_cards?: HomeCard[] | null;
   // Mirror link: a task materialised from a "disappearing card" source. NULL on
   // ordinary tasks. source_kind is 'course' | 'meeting'; source_id is the
   // lms_assignment / meeting id; source_user_id is the owning user (a meeting
@@ -4576,12 +4578,33 @@ export interface ExtendProfileAccessGrantInput {
 
 export type TaskRecurrenceKind = 'daily' | 'weekdays' | 'weekly' | 'monthly';
 
+// The counter cards on My Home that a repeating task can be shown in.
+export const HOME_CARDS = [
+  { key: 'today', label: 'Today' },
+  { key: 'overdue', label: 'Overdue' },
+  { key: 'tomorrow', label: 'Tomorrow' },
+  { key: 'new', label: 'New Tasks' },
+  { key: 'all', label: 'All tasks' },
+] as const;
+
+export type HomeCard = (typeof HOME_CARDS)[number]['key'];
+
+// Where a routine's tasks show when nobody has chosen. Tomorrow is opt-in: it
+// makes the spawner create each task a day early.
+export const DEFAULT_ROUTINE_CARDS: HomeCard[] = ['today', 'overdue', 'new', 'all'];
+
+/** Tasks without a choice of their own (`home_cards`) show in every card. */
+export function showsInHomeCard(task: { home_cards?: HomeCard[] | null }, card: HomeCard): boolean {
+  return !task.home_cards || task.home_cards.includes(card);
+}
+
 export interface TaskRecurrence {
   kind: TaskRecurrenceKind;
   weekdays?: number[];      // kind='weekly', 0=Sun..6=Sat
   day_of_month?: number;    // kind='monthly', 1..28
   starts_on?: string;       // YYYY-MM-DD, inclusive
   ends_on?: string | null;  // YYYY-MM-DD, inclusive; null/absent = forever
+  show_in?: HomeCard[];     // My Home cards; absent = DEFAULT_ROUTINE_CARDS
 }
 
 // Day-of-week (0=Sun..6=Sat) for a YYYY-MM-DD string, timezone-proof:

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { usePMStore } from '../../../stores/pmStore';
 import { useSlidePresence } from '../../../hooks/useSlidePresence';
 import type { MyTasksSummary } from '../../../hooks/useMyTasksSummary';
+import { homeCardTasks } from '../../../lib/homeCards';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { HomeDayHero } from './HomeTaskRow';
 import HomeSlider, { GroupMenu, SliderEmpty, SliderLoading, TileList } from './HomeSlider';
@@ -68,11 +69,7 @@ export default function DashboardListPanel({ data, isLoading }: MyTasksSummary) 
   }, [openTab, setActiveDashboardTab]);
 
   const tasks = useMemo(() => {
-    if (!data || !activeDashboardTab) return [];
-    if (activeDashboardTab === 'all') {
-      return [...data.overdue, ...data.today, ...data.tomorrow, ...data.upcoming, ...data.later];
-    }
-    return data[activeDashboardTab] || [];
+    return activeDashboardTab ? homeCardTasks(data, activeDashboardTab) : [];
   }, [data, activeDashboardTab]);
 
   // Bucket context under the title — a date for day buckets,

@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '../supabase';
 import { taskRecurrenceOccursOn, type TaskRecurrence } from '@squadhub/shared';
 import { todayIST, formatTimeIST } from '../utils/ist';
+import { nextDayStr } from '../utils/workBlockSummary';
 
 // Spawns concrete task copies from routine templates (tasks with a non-null
 // `recurrence` rule). Idempotency is guaranteed by the partial unique index
@@ -168,6 +169,69 @@ export async function spawnRoutineInstance(template: any, dateStr: string): Prom
   return 'created';
 }
 
+// Template fields a copy is built from. When one changes, a copy made ahead of
+// time is out of date.
+const COPIED_FIELDS = [
+  'list_id', 'title', 'description', 'priority', 'due_date', 'work_date', 'start_date',
+  'task_type_id', 'assignee_ids', 'time_estimate', 'metadata', 'recurrence',
+] as const;
+
+export function copiedFieldsChanged(before: any, after: any): boolean {
+  return COPIED_FIELDS.some((f) => JSON.stringify(before?.[f] ?? null) !== JSON.stringify(after?.[f] ?? null));
+}
+
+// A routine shown in the Tomorrow card has tomorrow's copy created a day early.
+export function wantsTomorrowCopy(template: any, tomorrow: string): boolean {
+  const rule = template.recurrence as TaskRecurrence | null;
+  return !!rule?.show_in?.includes('tomorrow')
+    && !template.recurrence_paused
+    && taskRecurrenceOccursOn(rule, tomorrow);
+}
+
+// Delete tomorrow's early copy, unless someone has already used it.
+export async function removeTomorrowCopy(templateId: string): Promise<void> {
+  const { data: copy, error } = await supabaseAdmin
+    .from('tasks')
+    .select('id, last_modified_by, time_tracked, focused_at, snoozed_until')
+    .eq('recurring_parent_id', templateId)
+    .eq('recurrence_instance_date', nextDayStr(todayIST()))
+    .maybeSingle();
+  if (error) throw error;
+  if (!copy) return;
+  const c = copy as any;
+  if (c.last_modified_by || c.time_tracked || c.focused_at || c.snoozed_until) return;
+
+  const used = await Promise.all([
+    supabaseAdmin.from('task_comments').select('id').eq('task_id', c.id).limit(1),
+    supabaseAdmin.from('task_attachments').select('id').eq('task_id', c.id).limit(1),
+    supabaseAdmin.from('task_day_plans').select('id').eq('task_id', c.id).limit(1),
+    supabaseAdmin.from('tasks').select('id').eq('parent_task_id', c.id).limit(1),
+    supabaseAdmin.from('task_checklist_items').select('id, task_checklists!inner(task_id)')
+      .eq('task_checklists.task_id', c.id).eq('is_done', true).limit(1),
+  ]);
+  for (const r of used) {
+    if (r.error) throw r.error;
+    if (r.data?.length) return;
+  }
+
+  const { error: delErr } = await supabaseAdmin.from('tasks').delete().eq('id', c.id);
+  if (delErr) throw delErr;
+  await supabaseAdmin.from('notifications').delete().eq('reference_type', 'task').eq('reference_id', c.id);
+}
+
+// Bring tomorrow's early copy in line with a routine that was just created,
+// edited, paused or resumed. Never fails the caller: the nightly sweep still
+// creates each day's copy.
+export async function syncTomorrowCopy(template: any): Promise<void> {
+  try {
+    const tomorrow = nextDayStr(todayIST());
+    await removeTomorrowCopy(template.id);
+    if (wantsTomorrowCopy(template, tomorrow)) await spawnRoutineInstance(template, tomorrow);
+  } catch (err) {
+    console.error(`[routineSpawner] tomorrow copy sync failed for template ${template.id}:`, err);
+  }
+}
+
 // Sweep all active templates and spawn every instance whose rule fires on
 // `dateStr` (defaults to today in IST). Called by the midnight cron, the
 // boot catch-up, and nothing else.
@@ -191,6 +255,11 @@ export async function spawnDueRoutineInstances(dateStr?: string): Promise<{ chec
   for (const template of due) {
     const outcome = await spawnRoutineInstance(template, date);
     if (outcome === 'created') spawned++;
+  }
+  const tomorrow = nextDayStr(date);
+  for (const template of (templates || []) as any[]) {
+    if (!wantsTomorrowCopy(template, tomorrow)) continue;
+    if (await spawnRoutineInstance(template, tomorrow) === 'created') spawned++;
   }
   if (due.length > 0 || spawned > 0) {
     console.log(`[routineSpawner] ${date}: ${due.length} routine(s) due, ${spawned} instance(s) spawned`);

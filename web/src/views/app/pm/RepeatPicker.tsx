@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { TaskRecurrence, TaskRecurrenceKind } from '@squadhub/shared';
+import { DEFAULT_ROUTINE_CARDS, HOME_CARDS, type HomeCard, type TaskRecurrence, type TaskRecurrenceKind } from '@squadhub/shared';
 
 // Anchored popover for choosing a task's recurrence rule. Mirrors the
 // interaction model of DatePicker (fixed panel near anchorRect, Escape /
@@ -34,6 +34,7 @@ export default function RepeatPicker({
   const [weekdays, setWeekdays] = useState<number[]>(value?.weekdays ?? []);
   const [dayOfMonth, setDayOfMonth] = useState<number>(value?.day_of_month ?? 1);
   const [endsOn, setEndsOn] = useState<string>(value?.ends_on ?? '');
+  const [showIn, setShowIn] = useState<HomeCard[]>(value?.show_in ?? DEFAULT_ROUTINE_CARDS);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -55,23 +56,31 @@ export default function RepeatPicker({
   const style = useMemo<React.CSSProperties>(() => {
     if (!anchorRect) return { top: 0, left: 0 };
     const width = 272;
-    const estHeight = 330;
+    const estHeight = 470;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const placeAbove = vh - anchorRect.bottom < estHeight && anchorRect.top > vh - anchorRect.bottom;
     let left = anchorRect.left + anchorRect.width / 2 - width / 2;
     if (left + width > vw - 8) left = vw - width - 8;
     if (left < 8) left = 8;
-    const top = placeAbove
-      ? Math.max(8, anchorRect.top - estHeight - 6)
-      : anchorRect.bottom + 6;
-    return { top, left, width };
+    // Pinned beside the field so the panel grows away from it as options appear.
+    // With too little room on that side it slides over the field instead.
+    if (placeAbove) {
+      const edge = Math.min(vh - 8, Math.max(anchorRect.top - 6, estHeight + 8));
+      return { bottom: vh - edge, maxHeight: edge - 8, left, width };
+    }
+    const top = Math.max(8, Math.min(anchorRect.bottom + 6, vh - estHeight - 8));
+    return { top, maxHeight: vh - top - 8, left, width };
   }, [anchorRect]);
 
   const canSave = kind !== 'weekly' || weekdays.length > 0;
 
   function toggleWeekday(d: number) {
     setWeekdays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort()));
+  }
+
+  function toggleCard(card: HomeCard) {
+    setShowIn((prev) => HOME_CARDS.map((c) => c.key).filter((k) => (k === card ? !prev.includes(k) : prev.includes(k))));
   }
 
   function save() {
@@ -84,6 +93,7 @@ export default function RepeatPicker({
     if (kind === 'weekly') rule.weekdays = weekdays;
     if (kind === 'monthly') rule.day_of_month = Math.min(28, Math.max(1, dayOfMonth));
     if (endsOn) rule.ends_on = endsOn;
+    if (showIn.join() !== DEFAULT_ROUTINE_CARDS.join()) rule.show_in = showIn;
     onChange(rule);
     onClose();
   }
@@ -91,7 +101,7 @@ export default function RepeatPicker({
   return (
     <div
       ref={panelRef}
-      className="fixed z-[56] rounded-xl border shadow-lg"
+      className="fixed z-[56] overflow-y-auto rounded-xl border shadow-lg"
       style={{ ...style, borderColor: 'var(--sh-hair)', background: 'var(--surface)' }}
       role="dialog"
       aria-label="Repeat settings"
@@ -184,7 +194,39 @@ export default function RepeatPicker({
         </div>
       )}
 
-      <div className="flex justify-end gap-1.5 border-t px-2.5 py-2" style={{ borderColor: 'var(--sh-hair-2)' }}>
+      {kind !== 'never' && (
+        <div className="border-t px-3 py-2.5" style={{ borderColor: 'var(--sh-hair-2)' }} role="group" aria-label="Show on My Home in">
+          <div className="mb-1.5 text-[11px] text-[color:var(--sh-ink-3)]">Show on My Home in</div>
+          <div className="flex flex-wrap gap-1">
+            {HOME_CARDS.map(({ key, label }) => {
+              const on = showIn.includes(key);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => toggleCard(key)}
+                  aria-pressed={on}
+                  className={`h-7 rounded-full px-2.5 text-[12px] font-medium transition ${
+                    on
+                      ? 'bg-[var(--sh-ink)] text-[var(--surface)]'
+                      : 'bg-[color:var(--sh-hair-3)] text-[color:var(--sh-ink-2)] hover:bg-[color:var(--sh-hair-2)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          {showIn.includes('tomorrow') && (
+            <p className="mt-1.5 text-[11px] text-[color:var(--sh-ink-3)]">Each task is created a day early.</p>
+          )}
+          {showIn.length === 0 && (
+            <p className="mt-1.5 text-[11px] text-[color:var(--sh-ink-3)]">It will only show in its list and on your calendar.</p>
+          )}
+        </div>
+      )}
+
+      <div className="sticky bottom-0 flex justify-end gap-1.5 border-t px-2.5 py-2" style={{ borderColor: 'var(--sh-hair-2)', background: 'var(--surface)' }}>
         <button
           type="button"
           onClick={onClose}

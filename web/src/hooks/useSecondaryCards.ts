@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { Task } from '@squadhub/shared';
+import { showsInHomeCard, type Task } from '@squadhub/shared';
 import type { MyTasksSummary } from './useMyTasksSummary';
 import { useUpdateTask } from './useTasks';
 import { usePMStore } from '../stores/pmStore';
@@ -160,7 +160,7 @@ export function useSecondaryCards({ data, isLoading }: MyTasksSummary): Secondar
     // always shows the work_date ("Overdue · ...") and is flagged overdue even
     // if a later due_date exists.
     const workOverdue = all
-      .filter((t) => !!t.work_date && !isFutureDay(t.work_date, tz) && !isToday(t.work_date, tz))
+      .filter((t) => showsInHomeCard(t, 'overdue') && !!t.work_date && !isFutureDay(t.work_date, tz) && !isToday(t.work_date, tz))
       .map((t) => {
         const base = toItem(t, 'work_overdue');
         const when = formatDated(t.work_date, 'Work');

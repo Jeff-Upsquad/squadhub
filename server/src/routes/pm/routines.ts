@@ -6,7 +6,7 @@ import { supabaseAdmin } from '../../supabase';
 import { requireAuth } from '../../middleware/auth';
 import { requireUserType } from '../../middleware/userType';
 import { checkResourceAccess, meetsAccessLevel } from '../../middleware/permissions';
-import { spawnRoutineInstance } from '../../services/routineSpawner';
+import { spawnRoutineInstance, syncTomorrowCopy } from '../../services/routineSpawner';
 import { todayIST } from '../../utils/ist';
 import { FINISHED_BLOCK_STATUSES, blockTimes, nextBlockDate, nextDayStr, rollUpBlockRuns, type BlockRunRow } from '../../utils/workBlockSummary';
 import { hydrateAssignees, hydrateLists } from './tasks';
@@ -66,6 +66,8 @@ router.get('/routines', async (req: Request, res: Response) => {
       if (copyRes.error) throw copyRes.error;
       for (const c of (copyRes.data || []) as any[]) copies.set(c.recurring_parent_id, c);
       for (const inst of (instances || []) as any[]) {
+        // Made ahead for the Tomorrow card: that day hasn't run yet.
+        if (inst.recurrence_instance_date > today) continue;
         const cur = statsByTemplate.get(inst.recurring_parent_id) || { count: 0, last: null };
         cur.count++;
         if (inst.recurrence_instance_date && (!cur.last || inst.recurrence_instance_date > cur.last)) {
@@ -237,6 +239,7 @@ router.patch('/routines/:id', async (req: Request, res: Response) => {
       res.status(500).json({ success: false, error: error.message });
       return;
     }
+    await syncTomorrowCopy(data);
     res.json({ success: true, data });
   } catch (err) {
     if (err instanceof z.ZodError) {

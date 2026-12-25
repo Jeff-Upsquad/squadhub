@@ -1,15 +1,15 @@
 import { prepareTaskReminder, ReminderValidationError } from '../../services/taskReminders';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import type { User, TaskRecurrence, TaskTag, TaskListPath } from '@squadhub/shared';
-import { parseReminderTitle, taskRecurrenceOccursOn, getTaskStatusCategory, isWaitingOrUnblockedStatus } from '@squadhub/shared';
+import type { HomeCard, User, TaskRecurrence, TaskTag, TaskListPath } from '@squadhub/shared';
+import { showsInHomeCard, parseReminderTitle, taskRecurrenceOccursOn, getTaskStatusCategory, isWaitingOrUnblockedStatus } from '@squadhub/shared';
 import { supabaseAdmin } from '../../supabase';
 import { requireAuth } from '../../middleware/auth';
 import { requireUserType } from '../../middleware/userType';
 import { checkResourceAccess, meetsAccessLevel, requirePermission, isWorkspaceAdmin, isResourceLocked } from '../../middleware/permissions';
 import { getUserRoleIds } from '../../utils/roles';
 import { PARTNER_USER_TYPES } from '@squadhub/shared';
-import { spawnRoutineInstance } from '../../services/routineSpawner';
+import { copiedFieldsChanged, removeTomorrowCopy, spawnRoutineInstance, syncTomorrowCopy } from '../../services/routineSpawner';
 import { validateWorkRange } from '../../utils/taskWorkRange';
 import { todayIST } from '../../utils/ist';
 import { logTaskTimeEntry, capTimerSeconds, MAX_TIMER_ENTRY_SECONDS, ensureAssigneeOnTimeLogged, addDailyWorkSeconds, overlapsWorkBlockRun, getOverlappingWorkBlockRun, consolidateContiguousEntries } from '../../utils/taskTime';
@@ -36,6 +36,8 @@ const recurrenceSchema = z.object({
   day_of_month: z.number().int().min(1).max(28).optional(),
   starts_on: z.string().regex(recurrenceDateRe).optional(),
   ends_on: z.string().regex(recurrenceDateRe).nullable().optional(),
+  // My Home cards the routine's tasks show in.
+  show_in: z.array(z.enum(['today', 'overdue', 'tomorrow', 'new', 'all'])).max(5).optional(),
 });
 
 const createSchema = z.object({
@@ -728,6 +730,24 @@ router.get('/tasks', async (req: Request, res: Response) => {
   }
 });
 
+// Attach each routine copy's chosen My Home cards, read from its template so a
+// change applies to copies that already exist.
+async function hydrateHomeCards(tasks: any[]): Promise<any[]> {
+  const templateIds = [...new Set(tasks.map((t) => t.recurring_parent_id).filter(Boolean))] as string[];
+  const cards = new Map<string, HomeCard[]>();
+  for (let i = 0; i < templateIds.length; i += 100) {
+    const { data, error } = await supabaseAdmin
+      .from('tasks')
+      .select('id, recurrence')
+      .in('id', templateIds.slice(i, i + 100));
+    if (error) throw error;
+    for (const t of (data || []) as any[]) {
+      if (t.recurrence?.show_in) cards.set(t.id, t.recurrence.show_in);
+    }
+  }
+  return tasks.map((t) => (cards.has(t.recurring_parent_id) ? { ...t, home_cards: cards.get(t.recurring_parent_id) } : t));
+}
+
 // GET /pm/tasks/my — returns the logged-in user's assigned tasks
 // bucketed by due-date in the requested timezone. Today and Tomorrow
 // buckets also match on work_date and start_date. Overdue is due-date only
@@ -779,7 +799,7 @@ router.get('/tasks/my', async (req: Request, res: Response) => {
       return false;
     };
 
-    const openTasks = includeDone ? tasks : tasks.filter((t: any) => !isTaskDone(t));
+    const openTasks = await hydrateHomeCards(includeDone ? tasks : tasks.filter((t: any) => !isTaskDone(t)));
 
     // Compute day boundaries in user's timezone
     const fmt = new Intl.DateTimeFormat('en-CA', {
@@ -992,6 +1012,10 @@ router.get('/tasks/new', async (req: Request, res: Response) => {
 
     let rows = Array.from(byId.values());
     if (!includeReviewed) rows = rows.filter((t) => !reviewedSet.has(t.id));
+    // A copy made ahead for the Tomorrow card counts as new on its own day.
+    const today = todayIST();
+    rows = (await hydrateHomeCards(rows)).filter((t) =>
+      showsInHomeCard(t, 'new') && !(t.recurrence_instance_date > today));
     // Newest first — a review queue reads top-down as "what just landed".
     rows.sort((a, b) =>
       a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0,
@@ -2673,6 +2697,7 @@ router.post('/tasks', async (req: Request, res: Response) => {
     if (body.recurrence && taskRecurrenceOccursOn(body.recurrence as TaskRecurrence, todayIST())) {
       await spawnRoutineInstance(task, todayIST());
     }
+    if (body.recurrence) await syncTomorrowCopy(task);
 
     // Attach initial label/tags if requested on creation
     if (body.tag_id) {
@@ -2957,6 +2982,9 @@ router.put('/tasks/:id', async (req: Request, res: Response) => {
     if (body.recurrence && !(data as any).recurrence_paused
       && taskRecurrenceOccursOn(body.recurrence as TaskRecurrence, todayIST())) {
       await spawnRoutineInstance(data, todayIST());
+    }
+    if (((prior as any)?.recurrence || (data as any).recurrence) && copiedFieldsChanged(prior, data)) {
+      await syncTomorrowCopy(data);
     }
 
     // Record who changed the time estimate (only when the value actually moved).
@@ -3524,7 +3552,12 @@ router.delete('/tasks/:id', async (req: Request, res: Response) => {
     // subtask deletion can surface in the surviving PARENT's feed — the mirror of
     // the subtask_added event written on create.
     const { data: doomed } = await supabaseAdmin
-      .from('tasks').select('parent_task_id, title').eq('id', id).maybeSingle();
+      .from('tasks').select('parent_task_id, title, recurrence').eq('id', id).maybeSingle();
+
+    // Must run while the copy still points at its routine.
+    if ((doomed as any)?.recurrence) {
+      await removeTomorrowCopy(id).catch((e) => console.error('Tomorrow copy cleanup failed for routine', id, e));
+    }
 
     const { error } = await supabaseAdmin.from('tasks').delete().eq('id', id);
 
