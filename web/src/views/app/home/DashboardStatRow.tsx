@@ -1,6 +1,7 @@
 import type { MyTasksSummary } from '../../../hooks/useMyTasksSummary';
 import { useNewTasks } from '../../../hooks/useNewTasks';
 import { usePMStore } from '../../../stores/pmStore';
+import { homeCardTasks } from '../../../lib/homeCards';
 import { ArrowIcon } from './homeUi';
 
 function truncate(s: string, n = 32) {
@@ -16,12 +17,13 @@ export default function DashboardStatRow({ data: buckets, isLoading: tasksLoadin
   const { data: newTasks, isLoading: newLoading } = useNewTasks();
 
   const newCount = newTasks?.length ?? 0;
-  const todayCount = buckets?.today.length ?? 0;
-  const overdueCount = buckets?.overdue.length ?? 0;
-  const tomorrowCount = buckets?.tomorrow.length ?? 0;
-  const allTasks = buckets
-    ? [...buckets.overdue, ...buckets.today, ...buckets.tomorrow, ...buckets.upcoming, ...buckets.later]
-    : [];
+  const todayTasks = homeCardTasks(buckets, 'today');
+  const overdueTasks = homeCardTasks(buckets, 'overdue');
+  const tomorrowTasks = homeCardTasks(buckets, 'tomorrow');
+  const allTasks = homeCardTasks(buckets, 'all');
+  const todayCount = todayTasks.length;
+  const overdueCount = overdueTasks.length;
+  const tomorrowCount = tomorrowTasks.length;
   const allCount = allTasks.length;
 
   const newDelta = newLoading
@@ -36,24 +38,24 @@ export default function DashboardStatRow({ data: buckets, isLoading: tasksLoadin
     ? ''
     : todayCount === 0
       ? 'Nothing on your plate'
-      : buckets?.today[0]?.title
-        ? truncate(buckets.today[0].title, 34)
+      : todayTasks[0]?.title
+        ? truncate(todayTasks[0].title, 34)
         : `${todayCount} items`;
 
   const overdueDelta = tasksLoading
     ? ''
     : overdueCount === 0
       ? 'All clear'
-      : buckets?.overdue[0]?.title
-        ? truncate(buckets.overdue[0].title, 34)
+      : overdueTasks[0]?.title
+        ? truncate(overdueTasks[0].title, 34)
         : `${overdueCount} items`;
 
   const tomorrowDelta = tasksLoading
     ? ''
     : tomorrowCount === 0
       ? 'Wide open'
-      : buckets?.tomorrow[0]?.title
-        ? truncate(buckets.tomorrow[0].title, 34)
+      : tomorrowTasks[0]?.title
+        ? truncate(tomorrowTasks[0].title, 34)
         : `${tomorrowCount} items`;
 
   const allDelta = tasksLoading

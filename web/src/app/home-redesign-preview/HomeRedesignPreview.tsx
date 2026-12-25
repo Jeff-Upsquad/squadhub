@@ -220,7 +220,8 @@ const respond: PreviewResponder = (method, path, body, tasks) => {
       if (!when) return t.bucket === 'focused' ? '' : t.bucket;
       return when < today ? 'overdue' : when === today ? 'today' : when === dateKey(1) ? 'tomorrow' : 'later';
     };
-    const pick = (name: string) => mine.filter((t) => bucketOf(t) === name);
+    // The server reads this from the task's routine; here a task stands in for both.
+    const pick = (name: string) => mine.filter((t) => bucketOf(t) === name).map((t) => ({ ...t, home_cards: t.recurrence?.show_in }));
     return {
       overdue: pick('overdue'), today: pick('today'), tomorrow: pick('tomorrow'), upcoming: [], later: pick('later'),
       in_progress_today: pick('in_progress_today'), focused: mine.filter((t) => t.focused_at),

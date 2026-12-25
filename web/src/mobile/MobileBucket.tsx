@@ -10,6 +10,7 @@ import { useMemo } from 'react';
 import type { Task } from '@squadhub/shared';
 import { usePMStore, type DashboardTab } from '../stores/pmStore';
 import { useMyTasksSummary } from '../hooks/useMyTasksSummary';
+import { homeCardTasks } from '../lib/homeCards';
 import { useTaskTypes } from '../hooks/useTaskTypes';
 import { GROUP_BY_OPTIONS, groupTasks } from '../lib/taskGrouping';
 import DashboardTaskRow from '../views/app/home/DashboardTaskRow';
@@ -56,9 +57,7 @@ export default function MobileBucket() {
   const groupBy = (dashScopeKey && groupByScope[dashScopeKey]) || todayListGroupBy || 'none';
 
   const tasks = useMemo<Task[]>(() => {
-    if (!data || !tab) return [];
-    if (tab === 'all') return [...data.overdue, ...data.today, ...data.tomorrow, ...data.upcoming, ...data.later];
-    return data[tab] || [];
+    return tab ? homeCardTasks(data, tab) : [];
   }, [data, tab]);
 
   const tz = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
