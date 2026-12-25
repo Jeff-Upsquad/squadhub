@@ -66,7 +66,7 @@ export default function HomeTimer() {
     | null
     | undefined;
   const activeType = activeSession?.timer_type;
-  const plan = useTodayPlan({ mode: activeType, startWork: () => startTimer.mutateAsync('work') });
+  const plan = useTodayPlan();
   const stats = statsRes?.data;
   const today = stats?.today;
   const office = stats?.office_timing;
