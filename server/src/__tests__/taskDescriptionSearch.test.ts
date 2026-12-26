@@ -7,8 +7,9 @@ vi.mock('../middleware/auth', () => ({ requireAuth: (req: any, _res: any, next: 
 vi.mock('../middleware/userType', () => ({ requireUserType: () => (_req: any, _res: any, next: any) => next() }));
 vi.mock('../supabase', () => ({ supabaseAdmin: { from: (table: string) => {
   const filters: ((row: any) => boolean)[] = [];
-  let max = Infinity;
-  const execute = async () => ({ data: (store.tables[table] || []).filter(r => filters.every(f => f(r))).slice(0, max), error: null });
+  let start = 0;
+  let end = Infinity;
+  const execute = async () => ({ data: (store.tables[table] || []).filter(r => filters.every(f => f(r))).slice(start, end), error: null });
   const query: any = {
     select: () => query,
     eq: (key: string, value: any) => { filters.push(r => r[key] === value); return query; },
@@ -22,7 +23,12 @@ vi.mock('../supabase', () => ({ supabaseAdmin: { from: (table: string) => {
       return query;
     },
     order: () => query,
-    limit: (value: number) => { max = value; return query; },
+    range: (from: number, to: number) => { start = from; end = to + 1; return query; },
+    or: (expression: string) => {
+      const scopes = Array.from(expression.matchAll(/(\w+)\.in\.\(([^)]*)\)/g), ([, key, values]) => ({ key, ids: values.split(',') }));
+      filters.push(row => scopes.some(({ key, ids }) => ids.includes(row[key])));
+      return query;
+    },
     maybeSingle: async () => ({ data: (await execute()).data[0] ?? null, error: null }),
     then: (resolve: any, reject: any) => execute().then(resolve, reject),
   };
@@ -91,10 +97,34 @@ describe('task description search', () => {
     expect(combined.tasks.map((t: any) => t.id)).toEqual(['done1', 'done2']);
     const split = await search('&limit=2&completed_limit=2');
     expect(split.tasks.map((t: any) => t.id)).toEqual(['open1', 'open2', 'done1', 'done2']);
-    expect(split.more).toEqual({ open: false, completed: true, descriptions: false });
+    expect(split.more).toMatchObject({ open: false, completed: true, descriptions: false });
     const tight = await search('&limit=1&completed_limit=3');
     expect(tight.tasks.map((t: any) => t.id)).toEqual(['open1', 'done1', 'done2', 'done3']);
-    expect(tight.more).toEqual({ open: true, completed: false, descriptions: false });
+    expect(tight.more).toMatchObject({ open: true, completed: false, descriptions: false });
+  });
+  it('returns the next completed page without repeating titles or including open tasks', async () => {
+    store.tables.tasks = [
+      { id: 'open', title: 'needle', list_id: 'visible', status: 'todo' },
+      ...Array.from({ length: 14 }, (_, index) => ({
+        id: `done-${index + 1}`, title: 'needle', list_id: 'visible',
+        status: index % 2 ? 'Delivered' : 'closed',
+      })),
+    ];
+    const initial = await search('&limit=20&completed_limit=8');
+    expect(initial.tasks).toHaveLength(9);
+    expect(initial.more.completed).toBe(true);
+
+    const next = await search('&limit=20&completed_limit=8&section=completed&offset=8');
+    expect(next.tasks.map((task: any) => task.id)).toEqual(
+      Array.from({ length: 6 }, (_, index) => `done-${index + 9}`),
+    );
+    expect(next.more.completed).toBe(false);
+  });
+  it('paginates description matches independently', async () => {
+    const data = await search('&include_descriptions=true&description_limit=1&section=descriptions&offset=1');
+    expect(data.tasks).toEqual([]);
+    expect(data.descriptions.map((task: any) => task.id)).toEqual(['both']);
+    expect(data.more.descriptions).toBe(true);
   });
   it('includes subtasks by title on request, naming only accessible parents', async () => {
     store.tables.tasks = [
@@ -115,7 +145,7 @@ describe('task description search', () => {
   it('does not return descriptions when no lists are accessible', async () => {
     store.tables.resource_memberships = [];
     const data = await search('&include_descriptions=true');
-    expect(data).toEqual({ tasks: [], descriptions: [], spaces: [], folders: [], lists: [] });
+    expect(data).toMatchObject({ tasks: [], descriptions: [], spaces: [], folders: [], lists: [] });
   });
   it('treats wildcard characters as literal search text', async () => {
     store.tables.tasks.push({ id: 'literal', title: 'Literal', description: '100%_complete', list_id: 'visible' });
@@ -165,6 +195,17 @@ describe('container name search', () => {
     ]);
     // Task search keeps working alongside the container results.
     expect(data.tasks.map((t: any) => t.id)).toEqual(['title', 'both']);
+  });
+
+  it('paginates accessible folders before truncating results', async () => {
+    containerSetup();
+    store.tables.folders.unshift({ id: 'private-folder', name: 'Private needle', space_id: 'other-space', position: -1 });
+    const first = await search('&container_limit=1');
+    expect(first.folders.map((folder: any) => folder.id)).toEqual(['folder']);
+    expect(first.more.folders).toBe(true);
+    const next = await search('&container_limit=1&section=folders&offset=1');
+    expect(next.folders.map((folder: any) => folder.id)).toEqual(['direct']);
+    expect(next.more.folders).toBe(false);
   });
 
   it('still returns containers when the user has no accessible lists', async () => {

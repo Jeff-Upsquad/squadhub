@@ -13,6 +13,7 @@ import { TabBarTimer } from './ActiveTimer';
 // clicking restores it into the live view via the tabsStore → MainLayout wiring.
 
 const VIEW_LABELS: Record<string, string> = {
+  search: 'Search results',
   hub: 'Home',
   inbox: 'Inbox',
   'my-tasks': 'My Tasks',
@@ -69,6 +70,7 @@ function useTabLabel(s: TabSnapshot): string {
     return channels.find((c) => c.id === s.channelId)?.name ?? 'Channel';
   }
   if (kind === 'app') return APPS.find((a) => a.view === s.homeView)?.name ?? 'Apps';
+  if (s.homeView === 'search' && s.searchQuery) return `Search: ${s.searchQuery}`;
   return VIEW_LABELS[s.homeView] ?? SECTION_LABELS[s.section] ?? 'Home';
 }
 
@@ -105,6 +107,7 @@ function TabIcon({ s }: { s: TabSnapshot }) {
       break;
   }
   // home dashboards / sections — a couple of recognizable ones, else a dot grid.
+  if (s.homeView === 'search') return svg(<><circle cx="10.5" cy="10.5" r="6" /><path d="m15 15 4 4" /></>);
   if (s.homeView === 'inbox') return svg(<><path d="M3 13V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8" /><path d="M3 13h5l2 3h4l2-3h5v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></>);
   if (s.homeView === 'goals') return svg(<path d="M5 21V3m0 1c5-4 9 4 15 0v10c-6 4-10-4-15 0" />);
   if (s.homeView === 'my-tasks') return svg(<><circle cx="12" cy="12" r="9" /><path d="m8.5 12.5 2.5 2.5 4.5-5" /></>);

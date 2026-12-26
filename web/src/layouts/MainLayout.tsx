@@ -120,7 +120,7 @@ import { canonicalKey, buildHomeSnapshot, type TabSnapshot } from '../lib/tabSna
 
 // ---- Types ----
 export type ActiveSection = 'home' | 'cal' | 'docs' | 'teams' | 'apps' | 'learning' | 'more';
-export type HomeView = 'hub' | 'chat' | 'tasks' | 'inbox' | 'my-tasks' | 'goals' | 'checkin' | 'checkin-partners' | 'check-ins' | 'candidates' | 'time-management' | 'sales-leads' | 'leads' | 'support-admin' | 'cashbook' | 'opportunities' | 'subscription-cards' | 'job-cards' | 'day-planner' | 'routines' | 'clips' | 'meetings' | 'partner-payments' | 'teamchat-crm' | 'teamchat-shcrm';
+export type HomeView = 'search' | 'hub' | 'chat' | 'tasks' | 'inbox' | 'my-tasks' | 'goals' | 'checkin' | 'checkin-partners' | 'check-ins' | 'candidates' | 'time-management' | 'sales-leads' | 'leads' | 'support-admin' | 'cashbook' | 'opportunities' | 'subscription-cards' | 'job-cards' | 'day-planner' | 'routines' | 'clips' | 'meetings' | 'partner-payments' | 'teamchat-crm' | 'teamchat-shcrm';
 type RailPreviewKey = 'home' | 'inbox' | 'tasks' | 'docs' | 'cal' | 'apps' | 'learning' | 'more';
 
 const RAIL_PREVIEW_TARGETS: Record<RailPreviewKey, { section: ActiveSection; homeView?: HomeView }> = {
@@ -149,6 +149,7 @@ type NavSnapshot = {
   designFolderId: string | null;
   externalUrl?: string | null;
   externalTitle?: string | null;
+  searchQuery?: string;
 };
 
 // ---- Rail icons — soft-solid set (filled glyphs, 18×18) -------------------
@@ -367,6 +368,10 @@ export default function MainLayout() {
   const [homeView, setHomeView] = useState<HomeView>(
     () => (usePMStore.getState().lastHomeView as HomeView) || 'hub',
   );
+  const [searchQuery, setSearchQuery] = useState(() => {
+    const { tabs, activeTabId } = useTabsStore.getState();
+    return tabs.find((tab) => tab.id === activeTabId)?.snapshot.searchQuery ?? '';
+  });
   const isHomeHub = activeSection === 'home' && homeView === 'hub';
   // External web page embedded in the active tab (e.g. a meeting link). Part of
   // the live view so the tab strip's live-mirror round-trips it; cleared by any
@@ -1117,7 +1122,7 @@ export default function MainLayout() {
         ? `chat:${activeChannelKind}:${activeChannelId ?? ''}`
         : homeView === 'tasks'
           ? `tasks:${activeSpaceId ?? ''}:${activeFolderId ?? ''}:${activeListId ?? ''}:${activeSpacePageId ?? ''}:${activeDesignFolderId ?? ''}`
-          : `home:${homeView}`;
+          : homeView === 'search' ? `search:${searchQuery}` : `home:${homeView}`;
   const navSnapshot = useMemo<NavSnapshot>(
     () => ({
       section: activeSection,
@@ -1131,8 +1136,9 @@ export default function MainLayout() {
       designFolderId: activeDesignFolderId,
       externalUrl,
       externalTitle,
+      searchQuery: homeView === 'search' ? searchQuery : undefined,
     }),
-    [activeSection, homeView, activeChannelId, activeChannelKind, activeSpaceId, activeListId, activeFolderId, activeSpacePageId, activeDesignFolderId, externalUrl, externalTitle],
+    [activeSection, homeView, activeChannelId, activeChannelKind, activeSpaceId, activeListId, activeFolderId, activeSpacePageId, activeDesignFolderId, externalUrl, externalTitle, searchQuery],
   );
 
   // Apply a saved snapshot to the live view — shared by the sidebar back/forward
@@ -1148,6 +1154,7 @@ export default function MainLayout() {
     setExternalTitle(s.externalTitle ?? null);
     setActiveSection(s.section);
     setHomeView(s.homeView);
+    setSearchQuery(s.searchQuery ?? '');
     // External tabs carry a benign home/hub base — no channel/pm state to restore.
     if (s.externalUrl) {
       setMobileDrawerOpen(false);
@@ -1569,6 +1576,9 @@ export default function MainLayout() {
       );
     }
     // Home section views.
+    if (hv === 'search' && currentWorkspace) return (
+      <SearchPalette key={snap.searchQuery} workspaceId={currentWorkspace.id} initialQuery={snap.searchQuery ?? ''} active={active} />
+    );
     if (hv === 'inbox') return <InboxView setHomeView={setHomeView} />;
     if (hv === 'my-tasks') return <MyTasksView />;
     if (hv === 'goals') return <GoalsView />;
@@ -2250,6 +2260,10 @@ export default function MainLayout() {
         <SearchPalette
           workspaceId={currentWorkspace.id}
           onClose={() => setSearchOpen(false)}
+          onOpenTab={(query) => {
+            useTabsStore.getState().openInNewTab({ ...buildHomeSnapshot('search'), searchQuery: query });
+            setSearchOpen(false);
+          }}
           setHomeView={(v) => { setActiveSection('home'); setHomeView(v); }}
         />
       )}
