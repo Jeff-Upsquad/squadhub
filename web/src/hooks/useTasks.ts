@@ -151,12 +151,14 @@ export async function syncHomeTaskCompletion(
   void qc.invalidateQueries({ queryKey: ['task', taskId] });
 }
 
-export function useMyTasks() {
+export function useMyTasks({ includeOwnUnassigned = false } = {}) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return useQuery<MyTasksBuckets>({
-    queryKey: ['my-tasks', tz],
+    queryKey: ['my-tasks', tz, includeOwnUnassigned],
     queryFn: async () => {
-      const res = await api.get(`/pm/tasks/my?${new URLSearchParams({ tz }).toString()}`);
+      const params = new URLSearchParams({ tz });
+      if (includeOwnUnassigned) params.set('include_own_unassigned', 'true');
+      const res = await api.get(`/pm/tasks/my?${params.toString()}`);
       return res.data.data;
     },
     staleTime: 30_000,

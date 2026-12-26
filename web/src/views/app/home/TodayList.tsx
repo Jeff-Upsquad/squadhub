@@ -72,7 +72,7 @@ export default function TodayList({
 }: {
   renderCards: (listedTaskIds: ReadonlySet<string>) => ReactNode;
 }) {
-  const { data, isLoading, isError, refetch } = useMyTasks();
+  const { data, isLoading, isError, refetch } = useMyTasks({ includeOwnUnassigned: true });
   const isMobile = useIsMobile();
   const setActiveTask = usePMStore((s) => s.setActiveTask);
   const setActiveDashboardTab = usePMStore((s) => s.setActiveDashboardTab);
