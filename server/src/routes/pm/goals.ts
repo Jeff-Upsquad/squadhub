@@ -17,6 +17,7 @@ import { requireAuth } from '../../middleware/auth';
 import { requireUserType } from '../../middleware/userType';
 import { logTaskActivity, type TaskActivityEvent } from '../../utils/taskActivity';
 import { validateWorkRange } from '../../utils/taskWorkRange';
+import { workDateMovedStamp } from '../../utils/inProgressTasks';
 
 // Goals link existing workspace tasks (they never move them). Every read goes
 // through loadGoals(), which resolves all visible goals — direct links,
@@ -646,7 +647,10 @@ router.patch('/goals/:id/tasks/:taskId/schedule', route(async (req) => {
     const nextWorkEnd = work_end_date !== undefined ? work_end_date : prior.metadata?.work_end_date;
     try { validateWorkRange(nextWork, nextWorkEnd); } catch { fail(400, 'Work end must be on or after work start'); }
     assertRange(fields.start_date !== undefined ? fields.start_date : prior.start_date, fields.due_date !== undefined ? fields.due_date : prior.due_date, 'Due date range');
-    const metadata = work_end_date !== undefined ? { ...(prior.metadata || {}), work_end_date } : undefined;
+    const movedStamp = workDateMovedStamp(prior.work_date, fields.work_date);
+    const metadata = work_end_date !== undefined || movedStamp
+      ? { ...(prior.metadata || {}), ...(work_end_date !== undefined ? { work_end_date } : {}), ...movedStamp }
+      : undefined;
     updated = await one<any>(db.from('tasks')
       .update({ ...fields, ...(metadata ? { metadata } : {}), last_modified_by: req.userId })
       .eq('id', taskId)

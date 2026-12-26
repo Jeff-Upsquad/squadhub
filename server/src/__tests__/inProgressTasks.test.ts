@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { from, range } = vi.hoisted(() => ({ from: vi.fn(), range: vi.fn() }));
 vi.mock('../supabase', () => ({ supabaseAdmin: { from } }));
-import { getUserWorkedTaskHistory } from '../utils/inProgressTasks';
+import { getUserWorkedTaskHistory, workDateMovedStamp } from '../utils/inProgressTasks';
 
 describe('persistent worked task history', () => {
   const eq = vi.fn();
@@ -36,5 +36,17 @@ describe('persistent worked task history', () => {
     const error = { message: 'database unavailable' };
     range.mockResolvedValueOnce({ data: null, error });
     await expect(getUserWorkedTaskHistory('jeff')).rejects.toEqual(error);
+  });
+});
+
+describe('workDateMovedStamp', () => {
+  it('stamps real work date changes only', () => {
+    const at = { work_date_moved_at: expect.any(String) };
+    expect(workDateMovedStamp('2026-10-14T00:00:00+00:00', '2026-10-19T00:00:00.000Z')).toEqual(at);
+    expect(workDateMovedStamp(null, '2026-10-19T00:00:00.000Z')).toEqual(at);
+    expect(workDateMovedStamp('2026-10-19T00:00:00+00:00', null)).toEqual(at);
+    expect(workDateMovedStamp('2026-10-19T00:00:00+00:00', '2026-10-19T00:00:00.000Z')).toBeNull();
+    expect(workDateMovedStamp(null, null)).toBeNull();
+    expect(workDateMovedStamp('2026-10-19T00:00:00+00:00', undefined)).toBeNull();
   });
 });

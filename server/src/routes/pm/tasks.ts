@@ -19,7 +19,7 @@ import { getUserSkillLevel, checkLoggedTimeChange, isUserAdmin } from '../../uti
 import { resolveClientSource } from '../../utils/clientSource';
 import { recordWorkBlockCompletionIfActive } from './workBlocks';
 import { recordGroupRunCompletionIfActive } from './groupRuns';
-import { getUserWorkedTaskHistory } from '../../utils/inProgressTasks';
+import { getUserWorkedTaskHistory, workDateMovedStamp } from '../../utils/inProgressTasks';
 import { getHomeTaskCandidates } from '../../utils/homeTaskCandidates';
 import { normalizeTaskStatusForList, defaultTaskStatusForList, getListStageInfo } from '../../utils/statusGroups';
 
@@ -2866,6 +2866,8 @@ router.put('/tasks/:id', async (req: Request, res: Response) => {
 
     const priorMeta = (prior as any)?.metadata || {};
     const nextMeta = body.metadata !== undefined ? { ...priorMeta, ...body.metadata } : { ...priorMeta };
+    const movedStamp = workDateMovedStamp((prior as any)?.work_date, body.work_date);
+    if (movedStamp) Object.assign(nextMeta, movedStamp);
 
     if (body.status !== undefined) {
       const priorStatus = (prior as any)?.status;
@@ -2888,7 +2890,7 @@ router.put('/tasks/:id', async (req: Request, res: Response) => {
       // A manual status change ends the "auto-returned from WAITING" link.
       if (body.status !== priorStatus) delete nextMeta.auto_unblocked_stage;
       updatePayload.metadata = nextMeta;
-    } else if (body.metadata !== undefined) {
+    } else if (body.metadata !== undefined || movedStamp) {
       updatePayload.metadata = nextMeta;
     }
     if (body.recurrence !== undefined) {

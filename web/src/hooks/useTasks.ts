@@ -4,6 +4,7 @@ import api from '../services/api';
 import type { Task, SpaceStatus, TaskComment, TaskMetadata, TaskRecurrence, Space, List, TaskListPath } from '@squadhub/shared';
 import { getTaskStatusCategory } from '@squadhub/shared';
 import { showToastCard } from '../components/Toast';
+import { isWorkDateChange } from '../lib/inProgressTasks';
 import { usePMStore } from '../stores/pmStore';
 import { flushTimerShares } from './useParallelTimers';
 
@@ -251,12 +252,22 @@ export function useUpdateTask(listId: string | null) {
         const { id: _id, ...rest } = vars;
         return rest as Record<string, unknown>;
       })();
+      // Mirror the server's work_date_moved_at stamp so a rescheduled task
+      // leaves Home's In progress right away.
+      const applyPatch = (old: object): object => {
+        const prev = old as Partial<Task>;
+        const next = { ...prev, ...patch } as Partial<Task>;
+        if (vars.work_date !== undefined && isWorkDateChange(prev.work_date, vars.work_date)) {
+          next.metadata = { ...prev.metadata, ...vars.metadata, work_date_moved_at: new Date().toISOString() };
+        }
+        return next;
+      };
 
       // Patch single-task cache (open view)
       const prevTask = qc.getQueryData(taskKey);
       if (prevTask !== undefined) {
         snapshots.push([taskKey, prevTask]);
-        qc.setQueryData(taskKey, (old: unknown) => (old && typeof old === 'object' ? { ...(old as object), ...patch } : old));
+        qc.setQueryData(taskKey, (old: unknown) => (old && typeof old === 'object' ? applyPatch(old) : old));
       }
 
       // Patch every list / folder / space task query that contains this task
@@ -266,7 +277,7 @@ export function useUpdateTask(listId: string | null) {
         const next = arr.map((t) => {
           if (t && typeof t === 'object' && (t as { id?: string }).id === vars.id) {
             changed = true;
-            return { ...(t as object), ...patch };
+            return applyPatch(t);
           }
           return t;
         });

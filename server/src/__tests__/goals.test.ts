@@ -290,7 +290,7 @@ describe('scheduling on the timeline', () => {
     expect(r.status).toBe(200);
     const t = store.tables.tasks[0];
     expect(t.work_date).toBe('2026-10-05');
-    expect(t.metadata).toEqual({ format: 'keep-me', work_end_date: '2026-10-08' });
+    expect(t.metadata).toEqual({ format: 'keep-me', work_end_date: '2026-10-08', work_date_moved_at: expect.any(String) });
     expect(store.tables.goal_tasks[0].scheduled).toBe(true);
     expect(store.tables.task_day_plans).toHaveLength(0);
   });
