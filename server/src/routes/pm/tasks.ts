@@ -748,7 +748,8 @@ async function hydrateHomeCards(tasks: any[]): Promise<any[]> {
   return tasks.map((t) => (cards.has(t.recurring_parent_id) ? { ...t, home_cards: cards.get(t.recurring_parent_id) } : t));
 }
 
-// GET /pm/tasks/my — returns the logged-in user's assigned tasks
+// GET /pm/tasks/my — returns the logged-in user's assigned tasks and, on
+// request, their own unassigned tasks,
 // bucketed by due-date in the requested timezone. Today and Tomorrow
 // buckets also match on work_date and start_date. Overdue is due-date only
 // (work-date overdue lives in the separate Work Overdue card).
@@ -758,7 +759,10 @@ router.get('/tasks/my', async (req: Request, res: Response) => {
     const tz = (req.query.tz as string) || 'Asia/Kolkata';
     const includeDone = req.query.include_done === 'true';
 
-    const data = await getHomeTaskCandidates(req.userId!, 'assigned', { includeDone });
+    const kind = req.query.include_own_unassigned === 'true'
+      ? 'assigned_or_own_unassigned'
+      : 'assigned';
+    const data = await getHomeTaskCandidates(req.userId!, kind, { includeDone });
 
     const withAssignees = await hydrateAssignees(data || []);
     const withLists = await hydrateLists(withAssignees);

@@ -1,6 +1,6 @@
 import { supabaseAdmin } from '../supabase';
 
-type Kind = 'new' | 'focused' | 'assigned' | 'worked';
+type Kind = 'new' | 'focused' | 'assigned' | 'assigned_or_own_unassigned' | 'worked';
 type Entry = { digest: string; rows: any[]; bytes: number };
 const snapshots = new Map<string, Entry>();
 let storedBytes = 0;

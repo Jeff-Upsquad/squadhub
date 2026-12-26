@@ -16,12 +16,13 @@ export type MyTasksSummary = {
   isLoading: boolean;
 };
 
-export function useMyTasksSummary(enabled = true) {
+export function useMyTasksSummary(enabled = true, { includeOwnUnassigned = false } = {}) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   return useQuery<MyTasksBuckets>({
-    queryKey: ['my-tasks-summary', tz],
+    queryKey: ['my-tasks-summary', tz, includeOwnUnassigned],
     queryFn: async () => {
       const params = new URLSearchParams({ tz, include_done: 'false' });
+      if (includeOwnUnassigned) params.set('include_own_unassigned', 'true');
       const res = await api.get(`/pm/tasks/my?${params.toString()}`);
       return res.data.data;
     },
