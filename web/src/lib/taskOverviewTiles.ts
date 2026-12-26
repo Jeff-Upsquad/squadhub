@@ -23,6 +23,11 @@ export function overviewDay(iso: string | null | undefined, tz: string): string 
   return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
 
+export function hasFutureWorkDate(task: Pick<Task, 'work_date'>, tz: string, today: string): boolean {
+  const workDay = overviewDay(task.work_date, tz);
+  return workDay !== null && workDay > today;
+}
+
 /** The shortcut tiles share the same predicates for counts and rows. */
 export function matchesOverviewTile(task: Task, tile: OverviewTile, tz: string, now = new Date()): boolean {
   if (tile === 'all') return true;
