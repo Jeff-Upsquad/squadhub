@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePMStore } from '../../stores/pmStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
-import { useWorkspaceSearch, type SearchTask } from '../../hooks/useWorkspaceSearch';
+import { isCompletedSearchTask, useWorkspaceSearch, type SearchSection, type SearchTask } from '../../hooks/useWorkspaceSearch';
+import { useTabsStore } from '../../stores/tabsStore';
+import { buildChatSnapshot, buildFolderSnapshot, buildHomeSnapshot, buildListSnapshot, buildSpaceSnapshot } from '../../lib/tabSnapshots';
 import type { HomeView } from '../../layouts/MainLayout';
 
 type ResultKind = 'space' | 'folder' | 'list' | 'task' | 'channel' | 'member' | 'chat_message' | 'description';
@@ -60,8 +62,11 @@ type Result =
 
 interface SearchPaletteProps {
   workspaceId: string;
-  onClose: () => void;
-  setHomeView: (v: HomeView) => void;
+  onClose?: () => void;
+  onOpenTab?: (query: string) => void;
+  initialQuery?: string;
+  active?: boolean;
+  setHomeView?: (v: HomeView) => void;
 }
 
 function CategoryIcon({ kind }: { kind: ResultKind }) {
@@ -145,8 +150,15 @@ function sectionKeyFor(r: Result): SectionKey {
 // of starting blank.
 let lastQuery = '';
 
-export default function SearchPalette({ workspaceId, onClose, setHomeView }: SearchPaletteProps) {
-  const [query, setQueryState] = useState(lastQuery);
+const SEARCH_SECTION: Record<SectionKey, SearchSection> = {
+  space: 'spaces', folder: 'folders', list: 'lists', task: 'open',
+  'task-completed': 'completed', description: 'descriptions', channel: 'channels',
+  chat_message: 'messages', member: 'members',
+};
+
+export default function SearchPalette({ workspaceId, onClose, onOpenTab, initialQuery, active = true, setHomeView }: SearchPaletteProps) {
+  const inTab = !onClose;
+  const [query, setQueryState] = useState(initialQuery ?? lastQuery);
   const setQuery = (v: string) => {
     lastQuery = v;
     setQueryState(v);
@@ -163,15 +175,15 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
   const setActiveChannel = useWorkspaceStore((s) => s.setActiveChannel);
   const requestMessageJump = useWorkspaceStore((s) => s.requestMessageJump);
 
-  const { spaces, folders, lists, tasks, descriptions, more, channels, members, messages, isLoading } = useWorkspaceSearch(
+  const { spaces, folders, lists, tasks, descriptions, more, channels, members, messages, isLoading, isError, retry, showMore, pending, failures } = useWorkspaceSearch(
     workspaceId,
     query,
     { includeSubtasks: true },
   );
 
   useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
+    if (active) inputRef.current?.focus();
+  }, [active]);
 
   // Build a flat ordered list of results (for arrow-key navigation)
   const flatResults: Result[] = useMemo(() => {
@@ -206,13 +218,7 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
     const doneTasks: TaskResult[] = [];
     for (const t of tasks) {
       const hint = [t.space_name, t.folder_name, t.list_name].filter(Boolean).join(' › ') || undefined;
-      // Mirror lib/taskGrouping.ts isTaskCompleted: prefer the space_status
-      // category (catches renamed done-category statuses like "RESOLVED"), and
-      // fall back to the raw status string for catalog types with no category.
-      const lower = String(t.status || '').toLowerCase().trim();
-      const done = t.category
-        ? t.category === 'done' || t.category === 'closed'
-        : lower === 'done' || lower === 'closed' || lower === 'cancelled';
+      const done = isCompletedSearchTask(t);
       const tr: TaskResult = { key: `task:${t.id}`, kind: 'task', label: t.title, hint, task: t, done };
       (done ? doneTasks : openTasks).push(tr);
     }
@@ -229,8 +235,7 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
         hint: [t.space_name, t.folder_name, t.list_name].filter(Boolean).join(' › ') || undefined,
         preview: `${start > 0 ? '…' : ''}${excerpt}${start + 160 < text.length ? '…' : ''}`,
         task: t,
-        done: t.category ? t.category === 'done' || t.category === 'closed'
-          : ['done', 'closed', 'cancelled'].includes(String(t.status || '').toLowerCase().trim()),
+        done: isCompletedSearchTask(t),
       });
     }
     for (const c of channels) {
@@ -277,21 +282,41 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
   }, [activeIndex]);
 
   const handleSelect = (r: Result) => {
+    if (inTab) {
+      const { openInNewTab } = useTabsStore.getState();
+      switch (r.kind) {
+        case 'space': openInNewTab(buildSpaceSnapshot(r.spaceId)); break;
+        case 'folder': openInNewTab(buildFolderSnapshot(r.spaceId, r.folderId)); break;
+        case 'list': openInNewTab(buildListSnapshot(r.spaceId, r.listId)); break;
+        case 'description':
+        case 'task':
+          openInNewTab({ ...buildHomeSnapshot('tasks'), listId: r.task.list_id, spaceId: r.task.space_id });
+          setActiveTask(r.task.id);
+          break;
+        case 'channel': openInNewTab(buildChatSnapshot(r.channelId, 'channel')); break;
+        case 'chat_message':
+          openInNewTab(buildChatSnapshot(r.conversationId, r.chatKind));
+          requestMessageJump({ conversationId: r.conversationId, kind: r.chatKind, messageId: r.messageId, parentId: r.parentId });
+          break;
+        case 'member': break;
+      }
+      return;
+    }
     switch (r.kind) {
       case 'space':
         setActiveSpace(r.spaceId);
         setActiveSpacePage(r.spaceId);
-        setHomeView('hub');
+        setHomeView?.('hub');
         break;
       case 'folder':
         setActiveSpace(r.spaceId);
         setActiveFolder(r.folderId);
-        setHomeView('tasks');
+        setHomeView?.('tasks');
         break;
       case 'list':
         setActiveSpace(r.spaceId);
         setActiveList(r.listId);
-        setHomeView('tasks');
+        setHomeView?.('tasks');
         break;
       case 'description':
       case 'task': {
@@ -299,12 +324,12 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
         if (t.space_id) setActiveSpace(t.space_id);
         setActiveList(t.list_id);
         setActiveTask(t.id);
-        setHomeView('tasks');
+        setHomeView?.('tasks');
         break;
       }
       case 'channel':
         setActiveChannel(r.channelId);
-        setHomeView('chat');
+        setHomeView?.('chat');
         break;
       case 'member':
         // DMs aren't wired in this app yet; close palette as a no-op for now.
@@ -312,7 +337,7 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
       case 'chat_message':
         // Open the conversation, then ask its ChatPanel to scroll to the message.
         setActiveChannel(r.conversationId, r.chatKind);
-        setHomeView('chat');
+        setHomeView?.('chat');
         requestMessageJump({
           conversationId: r.conversationId,
           kind: r.chatKind,
@@ -321,13 +346,13 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
         });
         break;
     }
-    onClose();
+    onClose?.();
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && onClose) {
       e.preventDefault();
-      onClose();
+      onClose?.();
       return;
     }
     if (e.key === 'ArrowDown') {
@@ -342,6 +367,10 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
     }
     if (e.key === 'Enter') {
       e.preventDefault();
+      if (onOpenTab && query.trim() && (e.metaKey || e.ctrlKey)) {
+        onOpenTab(query.trim());
+        return;
+      }
       const r = flatResults[activeIndex];
       if (r) handleSelect(r);
       return;
@@ -363,30 +392,16 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
       .map((k) => ({ section: k, items: map.get(k)! }));
   }, [flatResults]);
 
-  const sectionHasMore: Partial<Record<SectionKey, boolean>> = {
-    task: more.open,
-    'task-completed': more.completed,
-    description: more.descriptions,
-  };
-  const anyMore = groupedSections.some(({ section }) => sectionHasMore[section]);
-
+  const anyMore = groupedSections.some(({ section }) => more[SEARCH_SECTION[section]]);
   const hasResults = flatResults.length > 0;
-  const showEmpty = query.trim().length > 0 && !hasResults && !isLoading;
+  const showEmpty = query.trim().length > 0 && !hasResults && !isLoading && !isError;
 
-  return (
-    <div
-      className="fixed inset-0 z-[100] flex items-start justify-center px-4 pt-4 md:pt-[14vh]"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-    >
+  const content = (
       <div
-        className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
-        aria-hidden
-      />
-      <div
-        className="sh-float relative z-[1] w-full max-w-[640px] overflow-hidden rounded-xl border border-[var(--sh-hair)] bg-[var(--surface)] shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+        className={inTab
+          ? 'flex min-h-0 w-full flex-1 flex-col bg-[var(--surface)]'
+          : 'sh-float relative z-[1] w-full max-w-[640px] overflow-hidden rounded-xl border border-[var(--sh-hair)] bg-[var(--surface)] shadow-2xl'}
+        onClick={inTab ? undefined : (e) => e.stopPropagation()}
       >
         {/* Input row */}
         <div className="flex items-center gap-2 border-b border-[var(--sh-hair)] px-3 py-2.5">
@@ -396,24 +411,31 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
           </svg>
           <input
             ref={inputRef}
+            aria-label="Search workspace"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder="Search spaces, lists, tasks, descriptions, messages, people…"
-            className="flex-1 bg-transparent text-[14px] text-[var(--sh-ink)] outline-none placeholder:text-[var(--sh-ink-4)]"
+            className="min-w-0 flex-1 bg-transparent text-[14px] text-[var(--sh-ink)] outline-none placeholder:text-[var(--sh-ink-4)]"
           />
-          <button
+          {onOpenTab && query.trim() && (
+            <button type="button" onClick={() => onOpenTab(query.trim())}
+              className="rounded border border-[var(--sh-hair)] px-2 py-1 text-xs text-[var(--sh-ink-2)] hover:bg-[var(--sh-hair-3)]">
+              Open results in tab
+            </button>
+          )}
+          {onClose && <button
             onClick={onClose}
             className="rounded border border-[var(--sh-hair)] bg-[var(--sh-hair-3)] px-1.5 py-[1px] text-[10px] text-[var(--sh-ink-4)]"
             type="button"
             aria-label="Close search"
           >
             Esc
-          </button>
+          </button>}
         </div>
 
         {/* Results */}
-        <div ref={listRef} className="max-h-[60vh] overflow-y-auto py-1">
+        <div ref={listRef} className={inTab ? "min-h-0 flex-1 overflow-y-auto p-3" : "max-h-[60vh] overflow-y-auto py-1"}>
           {query.trim().length === 0 && (
             <div className="px-4 py-6 text-center text-[12.5px] text-[var(--sh-ink-4)]">
               Start typing to search the workspace.
@@ -426,7 +448,13 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
             </div>
           )}
 
+          {isError && (
+            <div role="status" className="px-4 py-3 text-sm text-[var(--sh-ink-3)]">
+              Some results couldn’t load. <button type="button" className="underline" onClick={retry}>Retry</button>
+            </div>
+          )}
           {groupedSections.map(({ section, items }) => {
+            const searchSection = SEARCH_SECTION[section];
             const iconKind: ResultKind = section === 'task-completed' ? 'task' : section;
             const isCompletedSection = section === 'task-completed';
             return (
@@ -480,10 +508,16 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
                     </button>
                   );
                 })}
-                {sectionHasMore[section] && (
-                  <div className="py-1 pl-9 pr-3 text-[11.5px] text-[var(--sh-ink-4)]">
-                    More matches not shown. Keep typing to narrow it down.
-                  </div>
+                {(more[searchSection] || pending[searchSection] || failures[searchSection]) && (
+                  <button
+                    type="button"
+                    disabled={pending[searchSection]}
+                    onClick={() => showMore(searchSection)}
+                    aria-label={`Show more ${SECTION_LABEL[section].toLowerCase()} results`}
+                    className="ml-8 rounded px-2 py-1 text-xs font-medium text-[var(--sh-ink-2)] hover:bg-[var(--sh-hair-3)] disabled:opacity-60"
+                  >
+                    {pending[searchSection] ? 'Loading…' : failures[searchSection] ? 'Retry loading more' : 'Show more'}
+                  </button>
                 )}
               </div>
             );
@@ -501,6 +535,19 @@ export default function SearchPalette({ workspaceId, onClose, setHomeView }: Sea
           </span>
         </div>
       </div>
+  );
+
+  if (inTab) return content;
+  return (
+    <div
+      className="fixed inset-0 z-[100] flex items-start justify-center px-4 pt-4 md:pt-[14vh]"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Workspace search"
+    >
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" aria-hidden />
+      {content}
     </div>
   );
 }

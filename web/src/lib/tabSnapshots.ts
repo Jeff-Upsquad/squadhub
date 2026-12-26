@@ -25,6 +25,7 @@ export interface TabSnapshot {
   // carry a benign home/hub base so the rest of the nav plumbing stays happy.
   externalUrl?: string | null;
   externalTitle?: string | null;
+  searchQuery?: string;
 }
 
 export type TabKind = 'list' | 'folder' | 'space' | 'designFolder' | 'app' | 'chat' | 'home' | 'external';
@@ -56,6 +57,7 @@ export function canonicalKey(s: TabSnapshot): string {
   // Each distinct external URL is its own tab.
   if (s.externalUrl) return `ext:${s.externalUrl}`;
   if (s.section === 'home') {
+    if (s.homeView === 'search') return `search:${s.searchQuery ?? ''}`;
     if (s.homeView === 'chat') return `chat:${s.channelKind}:${s.channelId ?? ''}`;
     if (s.homeView === 'tasks') {
       // Exactly one of these is set (the pm setters clear siblings).

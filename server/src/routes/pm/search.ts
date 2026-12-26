@@ -6,8 +6,8 @@ import { PARTNER_USER_TYPES } from '@squadhub/shared';
 
 const router = Router();
 
-// Upper bound on title matches scanned when splitting open from completed.
-const TASK_SCAN_LIMIT = 1000;
+// Batch size for title matches scanned when splitting open from completed.
+const TASK_SCAN_BATCH_SIZE = 1000;
 
 router.use(requireAuth);
 router.use(requireUserType('internal', ...PARTNER_USER_TYPES, 'client', 'client_staff'));
@@ -59,6 +59,11 @@ router.get('/search', async (req: Request, res: Response) => {
     const parseLimit = (value: unknown) => Math.min(Math.max(parseInt(String(value), 10) || limit, 1), 50);
     const completedLimit = req.query.completed_limit === undefined ? null : parseLimit(req.query.completed_limit);
     const descriptionLimit = parseLimit(req.query.description_limit);
+    const section = req.query.section;
+    const requestedOffset = Number(req.query.offset ?? 0);
+    const offset = Number.isSafeInteger(requestedOffset) && requestedOffset > 0 ? requestedOffset : 0;
+    const pageOffset = (key: string) => section === key ? offset : 0;
+    const containerLimit = parseLimit(req.query.container_limit);
     const includeDescriptions = req.query.include_descriptions === 'true';
 
     // 1. All non-deleted spaces in this workspace
@@ -78,7 +83,7 @@ router.get('/search', async (req: Request, res: Response) => {
     // 2. Resolve accessible list IDs in this workspace
     const admin = await isAdminInWorkspace(userId, workspaceId);
 
-    let accessibleListIds: string[] = [];
+    const spaceByList = new Map<string, string>();
     // Access sets shared by the task search below and the container-name search
     // (spaces/folders/lists) further down.
     const accessibleSpaceIds = new Set<string>();
@@ -89,11 +94,11 @@ router.get('/search', async (req: Request, res: Response) => {
       for (const id of workspaceSpaceIds) accessibleSpaceIds.add(id);
       const { data: allLists, error: allListsErr } = await supabaseAdmin
         .from('lists')
-        .select('id')
+        .select('id, space_id')
         .in('space_id', workspaceSpaceIds)
         .is('deleted_at', null);
       logStep('admin allLists', allListsErr);
-      accessibleListIds = (allLists || []).map((l: any) => l.id);
+      for (const list of allLists || []) spaceByList.set(list.id, list.space_id);
     } else {
       // Resolve via creator-of + resource_memberships at each level
       const [memSpaceRes, memFolderRes, memListRes] = await Promise.all([
@@ -118,7 +123,7 @@ router.get('/search', async (req: Request, res: Response) => {
       logStep('memList', memListRes.error);
 
       for (const id of (memSpaceRes.data || []).map((m: any) => m.resource_id)) {
-        accessibleSpaceIds.add(id);
+        if (workspaceSpaceIds.includes(id)) accessibleSpaceIds.add(id);
       }
       for (const s of (workspaceSpaces || [])) {
         if (s.created_by === userId) accessibleSpaceIds.add(s.id);
@@ -203,13 +208,11 @@ router.get('/search', async (req: Request, res: Response) => {
         workspaceSpaceIds.includes(l.space_id),
       );
 
-      const idSet = new Set<string>();
-      for (const l of listsViaSpace) idSet.add(l.id);
-      for (const l of listsViaFolder) idSet.add(l.id);
-      for (const l of listsViaDirect) idSet.add(l.id);
-      for (const l of listsViaCreator) idSet.add(l.id);
-      accessibleListIds = Array.from(idSet);
+      for (const list of [...listsViaSpace, ...listsViaFolder, ...listsViaDirect, ...listsViaCreator]) {
+        spaceByList.set(list.id, list.space_id);
+      }
     }
+    const accessibleListIds = Array.from(spaceByList.keys());
 
     // 3. Container-name search (spaces / folders / lists) so the global palette
     // can jump to areas, folders and lists by name. Runs even when the user has
@@ -231,32 +234,34 @@ router.get('/search', async (req: Request, res: Response) => {
           (admin || (s.status === 'active' && accessibleSpaceIds.has(s.id))) &&
           String(s.name || '').toLowerCase().includes(lowerQ),
       )
-      .sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
-      .slice(0, limit)
+      .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || a.id.localeCompare(b.id))
+      .slice(pageOffset('spaces'), pageOffset('spaces') + containerLimit + 1)
       .map((s: any) => ({ id: s.id, name: s.name }));
 
-    // Folders: name match within the workspace, then an access filter (folder
-    // lives in an accessible space, or the folder itself is directly
-    // accessible). The access filter runs after the query, so fetch with a wide
-    // cap to keep the filter from eating the whole result set.
-    const { data: folderRows, error: folderSearchErr } = await supabaseAdmin
-      .from('folders')
-      .select('id, name, space_id')
-      .in('space_id', workspaceSpaceIds)
-      .is('deleted_at', null)
-      .ilike('name', `%${safeQ}%`)
-      .order('position')
-      .limit(200);
-    logStep('container folders', folderSearchErr);
-    const folderMatches = ((folderRows || []) as any[])
-      .filter((f) => admin || accessibleSpaceIds.has(f.space_id) || accessibleFolderIds.has(f.id))
-      .slice(0, limit)
-      .map((f) => ({
-        id: f.id,
-        name: f.name,
-        space_id: f.space_id,
+    // Scope folders before paging so inaccessible rows never consume a slot.
+    let folderMatches: { id: string; name: string; space_id: string; space_name: string | null }[] = [];
+    const folderScopes = [
+      accessibleSpaceIds.size ? `space_id.in.(${Array.from(accessibleSpaceIds).join(',')})` : '',
+      accessibleFolderIds.size ? `id.in.(${Array.from(accessibleFolderIds).join(',')})` : '',
+    ].filter(Boolean);
+    if ((!section || section === 'folders') && (admin || folderScopes.length)) {
+      const folderStart = pageOffset('folders');
+      let query = supabaseAdmin.from('folders')
+        .select('id, name, space_id')
+        .in('space_id', workspaceSpaceIds)
+        .is('deleted_at', null)
+        .ilike('name', `%${safeQ}%`)
+        .order('position')
+        .order('id')
+        .range(folderStart, folderStart + containerLimit);
+      if (!admin) query = query.or(folderScopes.join(','));
+      const { data, error } = await query;
+      if (error) throw error;
+      folderMatches = (data || []).map((f) => ({
+        id: f.id, name: f.name, space_id: f.space_id,
         space_name: workspaceSpaceNameById.get(f.space_id) ?? null,
       }));
+    }
 
     // Lists: name match among the lists the user can already access.
     let listMatches: {
@@ -267,7 +272,8 @@ router.get('/search', async (req: Request, res: Response) => {
       space_id: string;
       space_name: string | null;
     }[] = [];
-    if (accessibleListIds.length > 0) {
+    if ((!section || section === 'lists') && accessibleListIds.length > 0) {
+      const listStart = pageOffset('lists');
       const { data: listRows, error: listSearchErr } = await supabaseAdmin
         .from('lists')
         .select('id, name, folder_id, space_id')
@@ -275,8 +281,9 @@ router.get('/search', async (req: Request, res: Response) => {
         .is('deleted_at', null)
         .ilike('name', `%${safeQ}%`)
         .order('position')
-        .limit(limit);
-      logStep('container lists', listSearchErr);
+        .order('id')
+        .range(listStart, listStart + containerLimit);
+      if (listSearchErr) throw listSearchErr;
       const rows = (listRows || []) as any[];
       const folderIdsNeeded = Array.from(
         new Set(rows.map((l) => l.folder_id).filter((id): id is string => !!id)),
@@ -301,8 +308,18 @@ router.get('/search', async (req: Request, res: Response) => {
       }));
     }
 
-    if (accessibleListIds.length === 0) {
-      res.json({ success: true, data: { tasks: [], descriptions: [], spaces: spaceMatches, folders: folderMatches, lists: [] } });
+    const containers = {
+      spaces: spaceMatches.slice(0, containerLimit),
+      folders: folderMatches.slice(0, containerLimit),
+      lists: listMatches.slice(0, containerLimit),
+    };
+    const containerMore = {
+      spaces: spaceMatches.length > containerLimit,
+      folders: folderMatches.length > containerLimit,
+      lists: listMatches.length > containerLimit,
+    };
+    if (!accessibleListIds.length || section === 'spaces' || section === 'folders' || section === 'lists') {
+      res.json({ success: true, data: { tasks: [], descriptions: [], ...containers, more: containerMore } });
       return;
     }
 
@@ -313,7 +330,7 @@ router.get('/search', async (req: Request, res: Response) => {
     // PostgREST return 500, which empties tasks/descriptions in the global
     // palette and leaves only the Messages section visible.
     const taskFields = 'id, title, description, status, priority, due_date, work_date, work_end_date:metadata->>work_end_date, start_date, assignee_ids, display_number, list_id, parent_task_id, created_at';
-    const searchField = (field: 'title' | 'description', columns: string, max: number) => {
+    const searchField = (field: 'title' | 'description', columns: string, max: number, start = 0) => {
       let query = supabaseAdmin
         .from('tasks')
         .select(columns)
@@ -323,7 +340,8 @@ router.get('/search', async (req: Request, res: Response) => {
         // Newest first. created_at is guaranteed to exist; updated_at is not
         // present in prod, so it must not be used here.
         .order('created_at', { ascending: false })
-        .limit(max);
+        .order('id')
+        .range(start, start + max - 1);
       // Preserve title-search behavior for existing callers. Description search
       // also finds subtasks, and selection opens their owning task details.
       if (field === 'title' && req.query.include_subtasks !== 'true') {
@@ -338,48 +356,55 @@ router.get('/search', async (req: Request, res: Response) => {
     // here, then load the full rows for just the ones being returned.
     const searchTitlesSplit = async (maxCompleted: number) => {
       const empty = { data: [] as any[], error: null as any, more: { open: false, completed: false } };
-      const scan = await searchField('title', 'id, status, list_id', TASK_SCAN_LIMIT);
-      if (scan.error) return { ...empty, error: scan.error };
-      const rows = (scan.data || []) as any[];
-      if (rows.length === 0) return empty;
-
-      const { data: listRows, error: listErr } = await supabaseAdmin
-        .from('lists')
-        .select('id, space_id')
-        .in('id', Array.from(new Set(rows.map((t) => t.list_id))));
-      if (listErr) return { ...empty, error: listErr };
-      const spaceByList = new Map<string, string>((listRows || []).map((l: any) => [l.id, l.space_id]));
-      const { data: doneRows, error: doneErr } = await supabaseAdmin
-        .from('space_statuses')
-        .select('space_id, name')
-        .in('space_id', Array.from(new Set(spaceByList.values())))
-        .in('category', ['done', 'closed']);
-      if (doneErr) return { ...empty, error: doneErr };
-      const doneKeys = new Set((doneRows || []).map((s: any) => `${s.space_id}::${s.name}`));
-      const isCompleted = (t: any) =>
-        ['done', 'closed', 'cancelled'].includes(String(t.status || '').toLowerCase().trim()) ||
-        doneKeys.has(`${spaceByList.get(t.list_id)}::${t.status}`);
-
+      const openStart = pageOffset('open');
+      const completedStart = pageOffset('completed');
+      const openEnd = openStart + (section === 'completed' ? 0 : limit);
+      const completedEnd = completedStart + (section === 'open' ? 0 : maxCompleted);
       const open: string[] = [];
       const completed: string[] = [];
-      for (const t of rows) (isCompleted(t) ? completed : open).push(t.id);
-      const ids = [...open.slice(0, limit), ...completed.slice(0, maxCompleted)];
+      let openCount = 0;
+      let completedCount = 0;
+      const { data: doneRows, error: doneErr } = await supabaseAdmin
+        .from('space_statuses').select('space_id, name').in('space_id', workspaceSpaceIds).in('category', ['done', 'closed']);
+      if (doneErr) return { ...empty, error: doneErr };
+      const doneKeys = new Set((doneRows || []).map((status) => `${status.space_id}::${status.name}`));
+
+      for (let start = 0; ; start += TASK_SCAN_BATCH_SIZE) {
+        const scan = await searchField('title', 'id, status, list_id', TASK_SCAN_BATCH_SIZE, start);
+        if (scan.error) return { ...empty, error: scan.error };
+        const rows = (scan.data || []) as unknown as { id: string; status: string | null; list_id: string }[];
+        for (const task of rows) {
+          const done = ['done', 'closed', 'cancelled'].includes(String(task.status || '').toLowerCase().trim())
+            || doneKeys.has(`${spaceByList.get(task.list_id)}::${task.status}`);
+          if (done) {
+            if (completedCount >= completedStart && completedCount < completedEnd) completed.push(task.id);
+            completedCount++;
+          } else {
+            if (openCount >= openStart && openCount < openEnd) open.push(task.id);
+            openCount++;
+          }
+        }
+        const openPageComplete = !openEnd || openCount > openEnd;
+        const completedPageComplete = !completedEnd || completedCount > completedEnd;
+        if (rows.length < TASK_SCAN_BATCH_SIZE || (openPageComplete && completedPageComplete)) break;
+      }
+      const ids = [...open, ...completed];
+      if (!ids.length) return empty;
       const full = await supabaseAdmin.from('tasks').select(taskFields).in('id', ids);
       if (full.error) return { ...empty, error: full.error };
       const byId = new Map<string, any>((full.data || []).map((t: any) => [t.id, t]));
-      const scanCapped = rows.length >= TASK_SCAN_LIMIT;
       return {
         data: ids.map((id) => byId.get(id)).filter(Boolean),
         error: null as any,
         more: {
-          open: open.length > limit || scanCapped,
-          completed: completed.length > maxCompleted || scanCapped,
+          open: openEnd > 0 && openCount > openEnd,
+          completed: completedEnd > 0 && completedCount > completedEnd,
         },
       };
     };
     // One combined cap; fetches one extra row to learn whether more exist.
     const searchCapped = async (field: 'title' | 'description', max: number) => {
-      const r = await searchField(field, taskFields, max + 1);
+      const r = await searchField(field, taskFields, max + 1, pageOffset('descriptions'));
       const rows = (r.data || []) as any[];
       return { data: rows.slice(0, max), error: r.error as any, hasMore: rows.length > max };
     };
@@ -389,8 +414,10 @@ router.get('/search', async (req: Request, res: Response) => {
       return { data: r.data, error: r.error, more: { open: r.hasMore, completed: r.hasMore } };
     };
     const [titleResult, descriptionResult] = await Promise.all([
-      searchTitles(),
-      includeDescriptions
+      section === 'descriptions'
+        ? Promise.resolve({ data: [], error: null, more: { open: false, completed: false } })
+        : searchTitles(),
+      includeDescriptions && (!section || section === 'descriptions')
         ? searchCapped('description', descriptionLimit)
         : Promise.resolve({ data: [] as any[], error: null as any, hasMore: false }),
     ]);
@@ -527,10 +554,8 @@ router.get('/search', async (req: Request, res: Response) => {
       data: {
         tasks: matches.map(enrich),
         descriptions: descriptionMatches.map(enrich),
-        spaces: spaceMatches,
-        folders: folderMatches,
-        lists: listMatches,
-        more: { ...titleResult.more, descriptions: descriptionResult.hasMore },
+        ...containers,
+        more: { ...containerMore, ...titleResult.more, descriptions: descriptionResult.hasMore },
       },
     });
   } catch (err) {

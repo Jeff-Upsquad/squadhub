@@ -744,47 +744,27 @@ router.get('/search', requireAuth, async (req: Request, res: Response) => {
       'id, channel_id, dm_conversation_id, sender_id, content, type, created_at, parent_message_id, ' +
       'sender:users!sender_id(id, display_name, avatar_url)';
 
-    // Two scoped queries (channels, DMs) merged — simpler and safer than a
-    // combined PostgREST .or() over two IN-lists (empty lists break that syntax).
-    // Supabase builders are thenables (PromiseLike), not Promises.
-    const queries: PromiseLike<{ data: any[] | null; error: { message: string } | null }>[] = [];
-    if (channelIds.length > 0) {
-      queries.push(
-        supabaseAdmin
-          .from('messages')
-          .select(SELECT)
-          .in('channel_id', channelIds)
-          .eq('is_deleted', false)
-          .not('content', 'is', null)
-          .ilike('content', `%${safeQ}%`)
-          .order('created_at', { ascending: false })
-          .limit(limit),
-      );
+    const requestedOffset = Number(req.query.offset ?? 0);
+    const offset = Number.isSafeInteger(requestedOffset) && requestedOffset > 0 ? requestedOffset : 0;
+    const scopes = [
+      channelIds.length ? `channel_id.in.(${channelIds.join(',')})` : '',
+      dmIds.length ? `dm_conversation_id.in.(${dmIds.join(',')})` : '',
+    ].filter(Boolean);
+    const { data, error } = await supabaseAdmin
+      .from('messages')
+      .select(SELECT)
+      .or(scopes.join(','))
+      .eq('is_deleted', false)
+      .not('content', 'is', null)
+      .ilike('content', `%${safeQ}%`)
+      .order('created_at', { ascending: false })
+      .order('id')
+      .range(offset, offset + limit);
+    if (error) {
+      res.status(500).json({ success: false, error: error.message });
+      return;
     }
-    if (dmIds.length > 0) {
-      queries.push(
-        supabaseAdmin
-          .from('messages')
-          .select(SELECT)
-          .in('dm_conversation_id', dmIds)
-          .eq('is_deleted', false)
-          .not('content', 'is', null)
-          .ilike('content', `%${safeQ}%`)
-          .order('created_at', { ascending: false })
-          .limit(limit),
-      );
-    }
-
-    const results = await Promise.all(queries);
-    for (const r of results) {
-      if (r.error) {
-        res.status(500).json({ success: false, error: r.error.message });
-        return;
-      }
-    }
-    const rows = results.flatMap((r) => r.data || []);
-    // Re-sort the merged set newest-first and cap to `limit`.
-    rows.sort((a: any, b: any) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
+    const rows = data || [];
     const top = rows.slice(0, limit);
 
     // Labels: channel names + DM co-participants for the "in …" hint.
@@ -835,7 +815,7 @@ router.get('/search', requireAuth, async (req: Request, res: Response) => {
         : dmLabelById[m.dm_conversation_id] || 'Direct message',
     }));
 
-    res.json({ success: true, data: { messages } });
+    res.json({ success: true, data: { messages, has_more: rows.length > limit } });
   } catch (err) {
     console.error('GET /messages/search error:', err);
     res.status(500).json({ success: false, error: 'Internal server error' });
