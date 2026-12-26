@@ -49,6 +49,15 @@ export function setupSocketIO(httpServer: HttpServer) {
         console.warn('[socket] auth rejected:', error?.message || 'no user');
         return next(new Error('Invalid token'));
       }
+      const { data: profile, error: profileError } = await supabaseAdmin
+        .from('users')
+        .select('status')
+        .eq('id', data.user.id)
+        .abortSignal(AbortSignal.timeout(10_000))
+        .maybeSingle();
+      if (profileError || profile?.status !== 'active') {
+        return next(new Error('SquadHub account unavailable'));
+      }
       (socket as any).userId = data.user.id;
       next();
     } catch (e) {
@@ -56,6 +65,34 @@ export function setupSocketIO(httpServer: HttpServer) {
       next(new Error('Invalid token'));
     }
   });
+
+  // Profile changes can also come from outside the HTTP admin route.
+  let checkingSocketAccounts = false;
+  const socketAccountSweep = setInterval(async () => {
+    if (checkingSocketAccounts || io.sockets.sockets.size === 0) return;
+    checkingSocketAccounts = true;
+    try {
+      const sockets = Array.from(io.sockets.sockets.values());
+      const userIds = Array.from(new Set(sockets.map(socket => (socket as Socket & { userId: string }).userId)));
+      const { data, error } = await supabaseAdmin
+        .from('users')
+        .select('id')
+        .in('id', userIds)
+        .neq('status', 'active')
+        .abortSignal(AbortSignal.timeout(10_000));
+      if (error) throw error;
+      const blocked = new Set(data.map(profile => profile.id));
+      for (const socket of sockets) {
+        if (blocked.has((socket as Socket & { userId: string }).userId)) socket.disconnect(true);
+      }
+    } catch (error) {
+      console.warn('[socket] Could not recheck connected account statuses:', error);
+    } finally {
+      checkingSocketAccounts = false;
+    }
+  }, 5_000);
+  socketAccountSweep.unref();
+  io.engine.on('close', () => clearInterval(socketAccountSweep));
 
   installCompanionTimers(io);
 
