@@ -1175,6 +1175,8 @@ export interface WhiteboardData {
 export interface TaskMetadata {
   /** End of the planned work range; work_date remains its start. */
   work_end_date?: string | null;
+  /** When work_date last changed; set by the server. Home compares it with the last tracked time. */
+  work_date_moved_at?: string;
   format?: string;
   audience?: string;
   tone?: string;

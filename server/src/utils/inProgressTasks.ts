@@ -20,3 +20,16 @@ export async function getUserWorkedTaskHistory(userId: string): Promise<Map<stri
   }
   return history;
 }
+
+/**
+ * Metadata recording when the work date moved, or null when it didn't. Home
+ * uses it to tell "worked on, then rescheduled" from "worked on ahead of plan".
+ */
+export function workDateMovedStamp(
+  before: string | null | undefined,
+  after: string | null | undefined,
+): { work_date_moved_at: string } | null {
+  if (after === undefined) return null;
+  const time = (value: string | null | undefined) => (value ? Date.parse(value) : null);
+  return time(before) === time(after) ? null : { work_date_moved_at: new Date().toISOString() };
+}

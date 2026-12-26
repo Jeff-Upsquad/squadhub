@@ -15,7 +15,16 @@ function isRemovedFromHome(task: Task, context: WorkedTaskContext): boolean {
     && !task.work_date && !task.due_date && !isTaskFocused(task);
 }
 
-/** A later work day defers older work until the user works on the task again. */
+/** Whether an edit really changes the work date, whatever format each side uses. */
+export function isWorkDateChange(before: string | null | undefined, after: string | null | undefined): boolean {
+  return (before ? Date.parse(before) : null) !== (after ? Date.parse(after) : null);
+}
+
+/**
+ * A later work day defers the task until the user works on it again. Work
+ * logged today counts as newer than the plan, unless the work date was moved
+ * after that work.
+ */
 export function isDeferredWorkedTask(task: Task, context: WorkedTaskContext): boolean {
   const lastWorkedAt = context.workedAtByTask[task.id];
   if (!lastWorkedAt || !task.work_date) return false;
@@ -23,7 +32,9 @@ export function isDeferredWorkedTask(task: Task, context: WorkedTaskContext): bo
     timeZone: context.timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
   });
   const workedDay = fmt.format(new Date(lastWorkedAt));
-  return workedDay !== context.today && fmt.format(new Date(task.work_date)) > workedDay;
+  const movedAt = Date.parse(String(task.metadata?.work_date_moved_at ?? ''));
+  const movedSinceWork = movedAt > Date.parse(lastWorkedAt);
+  return (workedDay !== context.today || movedSinceWork) && fmt.format(new Date(task.work_date)) > workedDay;
 }
 
 /** Starred tasks and deferred worked tasks return to Focus on their work day. */

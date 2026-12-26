@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '@squadhub/shared';
-import { buildFocusTasks, buildInProgressTasks, type WorkedTaskContext } from '../lib/inProgressTasks';
+import { buildFocusTasks, buildInProgressTasks, isWorkDateChange, type WorkedTaskContext } from '../lib/inProgressTasks';
 
 const task = (overrides: Partial<Task> = {}) => ({
   id: 'worked', title: 'Group meet feature', status: 'in_progress',
@@ -29,6 +29,30 @@ describe('persistent In progress', () => {
     const worked = task({ work_date: '2026-10-19T00:00:00Z', time_tracked: 2 });
     expect(buildInProgressTasks([worked], [worked], [], context('2026-10-14', '2026-10-14T01:00:00Z')))
       .toEqual([worked]);
+  });
+
+  it('drops work tracked today once its work date is moved to the future', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-14T03:00:00Z'));
+    const moved = task({
+      work_date: '2026-10-19T00:00:00Z', focused_at: '2026-10-14T02:00:00Z',
+      metadata: { work_date_moved_at: '2026-10-14T02:00:00Z' },
+    });
+    const ctx = context('2026-10-14', '2026-10-14T01:00:00Z');
+    expect(buildInProgressTasks([moved], [moved], [], ctx)).toEqual([]);
+    expect(buildFocusTasks([moved], ctx)).toEqual([]);
+    // Still shown while its timer runs, after new work, or when moved back to today.
+    expect(buildInProgressTasks([moved], [moved], [moved.id], ctx)).toEqual([moved]);
+    expect(buildInProgressTasks([moved], [moved], [], context('2026-10-14', '2026-10-14T02:30:00Z'))).toEqual([moved]);
+    const back = { ...moved, work_date: '2026-10-14T00:00:00Z' };
+    expect(buildInProgressTasks([back], [back], [], ctx)).toEqual([back]);
+  });
+
+  it('only counts a real work date change, not a reformatted one', () => {
+    expect(isWorkDateChange('2026-10-19T00:00:00+00:00', '2026-10-19T00:00:00.000Z')).toBe(false);
+    expect(isWorkDateChange(null, null)).toBe(false);
+    expect(isWorkDateChange(null, '2026-10-19T00:00:00Z')).toBe(true);
+    expect(isWorkDateChange('2026-10-19T00:00:00Z', null)).toBe(true);
   });
 
   it('hides older work rescheduled into the future, then returns it to Focus on that date', () => {
