@@ -29,7 +29,7 @@ export default function Home({ onOpenInbox: _onOpenInbox }: { onOpenInbox: () =>
 }
 
 function HomeCards({ listedTaskIds }: { listedTaskIds: ReadonlySet<string> }) {
-  const { data, isLoading } = useMyTasksSummary();
+  const { data, isLoading } = useMyTasksSummary(true, { includeOwnUnassigned: true });
   const unblocked = useUnblockedTasks({ data, isLoading });
   const buckets = useMemo(() => {
     if (!data) return undefined;
