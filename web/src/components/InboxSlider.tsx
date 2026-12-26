@@ -1,3 +1,4 @@
+import { openTimerReminder } from '../services/browserNotifications';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
@@ -23,6 +24,7 @@ const ACTION_LABEL: Record<Notification['type'], string> = {
   task_completed: 'Completed a task',
   task_commented: 'Commented on a task',
   task_reminder: 'Reminder',
+  timer_reminder: 'Timer reminder',
   task_due_soon: 'Task due soon',
   mention: 'Mentioned you in a comment',
   message_mention: 'Mentioned you in a message',
@@ -196,6 +198,11 @@ export default function InboxSlider({
 
   const onRowClick = (n: Notification) => {
     if (!n.is_read) markRead.mutate(n.id);
+    if (n.type === 'timer_reminder') {
+      openTimerReminder(n.id);
+      onClose();
+      return;
+    }
 
     // Open the source in a NEW in-app tab so the user's current tab/context is
     // preserved. openInNewTab dedupes — re-clicking a notification focuses the

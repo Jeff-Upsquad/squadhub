@@ -15,27 +15,10 @@ router.use(requireUserType('internal', ...PARTNER_USER_TYPES));
 
 /** Stop an active timer session, compute duration, update daily summary */
 async function stopSession(sessionId: string): Promise<void> {
-  const now = new Date();
-
-  const { data: session } = await supabaseAdmin
-    .from('timer_sessions')
-    .select('*')
-    .eq('id', sessionId)
-    .is('end_time', null)
-    .single();
-
-  if (!session) return;
-
-  const startTime = new Date(session.start_time);
-  const durationSeconds = Math.round((now.getTime() - startTime.getTime()) / 1000);
-
-  await supabaseAdmin
-    .from('timer_sessions')
-    .update({ end_time: now.toISOString(), duration_seconds: durationSeconds })
-    .eq('id', sessionId);
-
-  // Update daily summary
-  await upsertDailySummary(session.user_id, session.date, session.timer_type, durationSeconds, now, session.workspace_id, session.context);
+  const { error } = await supabaseAdmin.rpc('finish_mode_timer', {
+    p_id: sessionId, p_end: new Date().toISOString(), p_auto: false,
+  });
+  if (error) throw error;
 }
 
 /**
@@ -104,62 +87,68 @@ async function rebuildDailySummary(
   }
 }
 
-/** Upsert daily_time_summaries with the new session duration */
-async function upsertDailySummary(
-  userId: string,
-  date: string,
-  timerType: string,
-  durationSeconds: number,
-  stopTime: Date,
-  workspaceId?: string,
-  context: string = 'default',
-): Promise<void> {
-  let query = supabaseAdmin
-    .from('daily_time_summaries')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('date', date)
-    .eq('context', context);
-
-  if (workspaceId) {
-    query = query.eq('workspace_id', workspaceId);
-  }
-
-  const { data: existing } = await query.single();
-
-  if (existing) {
-    const updates: Record<string, any> = { updated_at: new Date().toISOString(), last_stop: stopTime.toISOString() };
-    if (timerType === 'work') updates.total_work_seconds = existing.total_work_seconds + durationSeconds;
-    else if (timerType === 'break') updates.total_break_seconds = existing.total_break_seconds + durationSeconds;
-    else updates.total_no_work_seconds = existing.total_no_work_seconds + durationSeconds;
-    updates.session_count = existing.session_count + 1;
-
-    await supabaseAdmin
-      .from('daily_time_summaries')
-      .update(updates)
-      .eq('id', existing.id);
-  } else {
-    const row: Record<string, any> = {
-      user_id: userId,
-      workspace_id: workspaceId,
-      context,
-      date,
-      total_work_seconds: 0,
-      total_break_seconds: 0,
-      total_no_work_seconds: 0,
-      session_count: 1,
-      first_start: stopTime.toISOString(),
-      last_stop: stopTime.toISOString(),
-    };
-    if (timerType === 'work') row.total_work_seconds = durationSeconds;
-    else if (timerType === 'break') row.total_break_seconds = durationSeconds;
-    else row.total_no_work_seconds = durationSeconds;
-
-    await supabaseAdmin.from('daily_time_summaries').insert(row);
-  }
-}
-
 // ---- Routes ----
+
+router.post('/activity', async (req, res) => {
+  const { error } = await supabaseAdmin.from('timer_sessions')
+    .update({ last_timer_activity_at: new Date().toISOString() })
+    .eq('user_id', req.userId!)
+    .eq('timer_type', 'work')
+    .is('end_time', null)
+    .is('check_in_id', null);
+  if (error) {
+    console.error('Timer activity failed:', error);
+    res.sendStatus(500);
+    return;
+  }
+  res.sendStatus(204);
+});
+
+router.get('/reminders', async (req, res) => {
+  const { data, error } = await supabaseAdmin.from('timer_sessions')
+    .select('timer_type, check_in_id, check_in_at, daily_reminder_id, date')
+    .eq('user_id', req.userId!)
+    .is('end_time', null)
+    .or('check_in_id.not.is.null,daily_reminder_id.not.is.null');
+  if (error) {
+    console.error('Timer reminders lookup failed:', error);
+    res.sendStatus(500);
+    return;
+  }
+  const checkIns = [];
+  const daily = [];
+  for (const session of data) {
+    if (session.check_in_id && session.check_in_at) {
+      const deadline = Date.parse(session.check_in_at) + 10 * 60_000;
+      if (deadline > Date.now()) {
+        checkIns.push({ id: session.check_in_id, kind: session.timer_type, deadline });
+      }
+    }
+    if (session.daily_reminder_id && session.date === todayIST()) {
+      daily.push({ id: session.daily_reminder_id, kind: 'daily', deadline: null });
+    }
+  }
+  res.json({ data: [...checkIns, ...daily] });
+});
+
+const timerReplySchema = z.object({ id: z.string().uuid(), keep: z.boolean() });
+
+router.post('/reminders/reply', async (req, res) => {
+  const reply = timerReplySchema.safeParse(req.body);
+  if (!reply.success) {
+    res.sendStatus(400);
+    return;
+  }
+  const { data, error } = await supabaseAdmin.rpc('reply_to_mode_timer', {
+    p_user: req.userId!, p_notification: reply.data.id, p_keep: reply.data.keep,
+  });
+  if (error) {
+    console.error('Timer reminder reply failed:', error);
+    res.sendStatus(500);
+    return;
+  }
+  res.sendStatus(data ? 204 : 409);
+});
 
 // POST /timer/start — start a new timer (auto-stops any active one)
 const startSchema = z.object({

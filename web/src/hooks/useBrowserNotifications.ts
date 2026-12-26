@@ -49,6 +49,9 @@ export function useBrowserNotifications(workspaceId: string | undefined) {
     const handle = (notification: Notification) => {
       queryClient.invalidateQueries({ queryKey: ['notifications', 'list'] });
       queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
+      if (notification.type === 'timer_reminder') {
+        void queryClient.invalidateQueries({ queryKey: ['timer-reminders'] });
+      }
       seenIdsRef.current.add(notification.id);
       showBrowserNotification(notification);
     };

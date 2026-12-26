@@ -9,6 +9,7 @@ const TYPE_LABELS: Record<string, string> = {
   task_commented: 'New Comment',
   task_due_soon: 'Due Soon',
   task_reminder: 'Reminder',
+  timer_reminder: 'Timer reminder',
   mention: 'Mention',
   message_mention: 'Mention',
   channel_message: 'New Post',
@@ -96,6 +97,10 @@ export function navigateToInboxNotification(
   );
 }
 
+export function openTimerReminder(id: string): void {
+  window.dispatchEvent(new CustomEvent<string>('squadhub:timer-reminder', { detail: id }));
+}
+
 function shouldShowOsNotification(): boolean {
   return isDesktopNotificationsReady();
 }
@@ -103,6 +108,8 @@ function shouldShowOsNotification(): boolean {
 /** Show a native OS notification (deduped by notification id). */
 export function showBrowserNotification(n: Pick<Notification, 'id' | 'title' | 'body' | 'type' | 'metadata' | 'push_mobile' | 'push_desktop'>): void {
   if (!shouldShowOsNotification()) return;
+  const replyBy = n.metadata?.reply_by;
+  if (typeof replyBy === 'string' && Date.parse(replyBy) <= Date.now()) return;
   if ((currentDevice() === 'mobile' ? n.push_mobile : n.push_desktop) === false) return;
   if (recentlyShownIds.has(n.id)) return;
   recentlyShownIds.add(n.id);
@@ -124,7 +131,8 @@ export function showBrowserNotification(n: Pick<Notification, 'id' | 'title' | '
     osNotif.onclick = () => {
       osNotif.close();
       window.focus();
-      navigateToInboxNotification(n.id, workspaceId);
+      if (n.type === 'timer_reminder') openTimerReminder(n.id);
+      else navigateToInboxNotification(n.id, workspaceId);
     };
   } catch {
     // Browser blocked — ignore.

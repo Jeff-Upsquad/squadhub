@@ -39,6 +39,7 @@ function deepLink(n: WebPushNotification): string {
   const meta = (n.metadata || {}) as Record<string, unknown>;
   const ws = typeof meta.workspace_id === 'string' ? meta.workspace_id : '';
   const base = ws ? `/app/workspace/${ws}` : '/';
+  if (n.type === 'timer_reminder') return `${base}?timer_reminder=${encodeURIComponent(n.id)}`;
   return `${base}?open_inbox=${encodeURIComponent(n.id)}`;
 }
 
@@ -80,6 +81,11 @@ export async function sendWebPush(notification: WebPushNotification): Promise<vo
     unreadCount: unreadCount ?? 0,
   });
 
+  const ttl = typeof notification.metadata?.reply_by === 'string'
+    ? Math.floor((Date.parse(notification.metadata.reply_by) - Date.now()) / 1000)
+    : undefined;
+  if (ttl !== undefined && ttl <= 0) return;
+
   const stale: string[] = [];
   await Promise.all(
     subs.map(async (s) => {
@@ -87,6 +93,7 @@ export async function sendWebPush(notification: WebPushNotification): Promise<vo
         await webpush.sendNotification(
           { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
           payload,
+          { TTL: ttl },
         );
       } catch (err: unknown) {
         const code = (err as { statusCode?: number })?.statusCode;
