@@ -766,28 +766,33 @@ export default function TaskDetailPanel({
     return open.length > 0;
   };
   useEffect(() => {
-    if (!effectiveTaskId || covered) return undefined;
+    if (!effectiveTaskId || covered || closing) return undefined;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
       // The delete confirmation owns Escape while open: cancel it, keep the panel.
       if (showDeleteModal) {
+        e.preventDefault();
         if (!deleteTask.isPending) setShowDeleteModal(false);
         return;
       }
       // Armed title links disarm first — Escape resets to safe, doesn't close.
       if (titleLinksArmed) {
+        e.preventDefault();
         setTitleLinksArmed(false);
         return;
       }
       const el = document.activeElement as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+      // Keep the desktop webview from also performing its default Escape action.
+      e.preventDefault();
+      if (e.repeat) return;
       if (closeTopPopup.current()) return;
       setActiveTask(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [effectiveTaskId, covered, setActiveTask, titleLinksArmed, showDeleteModal, deleteTask.isPending]);
+  }, [effectiveTaskId, covered, closing, setActiveTask, titleLinksArmed, showDeleteModal, deleteTask.isPending]);
 
   // Cmd/Ctrl+Shift+D — open the delete confirmation for the open task; Enter
   // inside the dialog confirms, so deleting is fully keyboard-driven. Peek
