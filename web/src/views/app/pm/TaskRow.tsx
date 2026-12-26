@@ -12,6 +12,7 @@ import { useActiveWorkBlockRun, useStopWorkBlockRun, useRecordWorkBlockCompletio
 import { useParallelTimers } from '../../../hooks/useParallelTimers';
 import { useActiveGroupRun, useRecordGroupRunCompletion } from '../../../hooks/useGroupRuns';
 import { isTaskFocused, isTaskCompleted } from '../../../lib/taskGrouping';
+import { hasFutureWorkDate, overviewDay } from '../../../lib/taskOverviewTiles';
 import { formatTracked } from '../../../lib/formatDuration';
 import { avatarColor, initialOf, formatWhen, nextQuickDate, statusIsComplete } from './taskHelpers';
 import AssigneePicker from './AssigneePicker';
@@ -68,6 +69,8 @@ export default function TaskRow({
   /** Visible field columns in display order. Defaults to priority → assignee → work → due. */
   columns?: ListViewColumnId[];
 }) {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const futureWork = task.work_date && hasFutureWorkDate(task, timeZone, overviewDay(new Date().toISOString(), timeZone)!);
   const { activeTaskId, setActiveTask, selectedTasks, toggleTaskSelection, fadingTaskIds, markFading, unmarkFading, timers } = usePMStore();
   const focusTask = useFocusTask();
   const { data: activeWB } = useActiveWorkBlockRun();
@@ -750,7 +753,7 @@ export default function TaskRow({
         data-selected={isSelected}
         data-done={displayDone}
         data-fading={isFading}
-        data-dimmed={dimmed || undefined}
+        data-dimmed={dimmed || futureWork || undefined}
         data-type={isWorkBlock ? 'work_block' : undefined}
         data-tracking={isTiming || undefined}
         data-depth={depth > 0 ? depth : undefined}

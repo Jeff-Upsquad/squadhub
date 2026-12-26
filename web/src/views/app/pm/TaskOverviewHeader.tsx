@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Task } from '@squadhub/shared';
 import { isTaskCompleted } from '../../../lib/taskGrouping';
-import { matchesOverviewTile, OVERVIEW_TILES, taskOverviewSummary, type OverviewTile } from '../../../lib/taskOverviewTiles';
+import { hasFutureWorkDate, overviewDay, matchesOverviewTile, OVERVIEW_TILES, taskOverviewSummary, type OverviewTile } from '../../../lib/taskOverviewTiles';
 import './task-overview.css';
 
 /** Shared header for the design's Area, Folder and List views. */
@@ -25,6 +25,8 @@ export default function TaskOverviewHeader({
 }) {
   const open = tasks.filter((t) => !isTaskCompleted(t));
   const now = new Date();
+  const today = overviewDay(now.toISOString(), timeZone)!;
+  const futureTasks = new Set(open.filter((task) => hasFutureWorkDate(task, timeZone, today)));
   return (
     <section className="tov-card tov-head" aria-label={`${title} overview`}>
       {breadcrumbs}
@@ -46,16 +48,26 @@ export default function TaskOverviewHeader({
         </div>
       </div>
       <div className="tov-tiles" role="group" aria-label="Task shortcuts">
-        {OVERVIEW_TILES.map((x) => (
-          <button key={x.key} type="button" className="tov-tile" data-compact={x.compact || undefined} data-on={tile === x.key || undefined}
-            aria-pressed={tile === x.key} onClick={() => onTileChange(tile === x.key ? 'all' : x.key)}>
-            <span className="tov-tile-top">
-              <span className="tov-dot" style={{ background: x.dot }} />
-              <span className="tov-tile-name">{x.name}</span>
-            </span>
-            <span className="tov-tile-num">{open.filter((t) => matchesOverviewTile(t, x.key, timeZone, now)).length}</span>
-          </button>
-        ))}
+        {OVERVIEW_TILES.map((x) => {
+          const matching = open.filter((task) => matchesOverviewTile(task, x.key, timeZone, now));
+          const future = matching.filter((task) => futureTasks.has(task)).length;
+          const current = matching.length - future;
+
+          return (
+            <button key={x.key} type="button" className="tov-tile" data-compact={x.compact || undefined} data-on={tile === x.key || undefined}
+              aria-label={future > 0 ? `${x.name}: ${current} open now, ${future} with a future work date` : undefined}
+              aria-pressed={tile === x.key} onClick={() => onTileChange(tile === x.key ? 'all' : x.key)}>
+              <span className="tov-tile-top">
+                <span className="tov-dot" style={{ background: x.dot }} />
+                <span className="tov-tile-name">{x.name}</span>
+              </span>
+              <span className="tov-tile-val">
+                <span className="tov-tile-num">{current}</span>
+                {future > 0 && <span className="tov-tile-sub" title="Future work dates">{future}</span>}
+              </span>
+            </button>
+          );
+        })}
       </div>
       {children}
     </section>
