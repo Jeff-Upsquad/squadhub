@@ -1822,6 +1822,7 @@ export type NotificationType =
   | 'task_commented'
   | 'task_due_soon'
   | 'task_reminder'
+  | 'timer_reminder'
   | 'mention'
   | 'reaction_added'
   | 'meeting_invited'

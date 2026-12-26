@@ -1,3 +1,4 @@
+import { openTimerReminder } from '../../services/browserNotifications';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import api from '../../services/api';
@@ -23,6 +24,7 @@ export type Notification = {
     | 'task_commented'
     | 'task_due_soon'
     | 'task_reminder'
+    | 'timer_reminder'
     | 'mention'
     | 'message_mention'
     | 'channel_message'
@@ -115,6 +117,7 @@ export function chatTargetFor(n: Notification): { id: string; kind: ChatKind } |
 // render inline in the detail pane instead — their "Open" button must stay
 // hidden, otherwise the click appears dead.
 export function hasOpenSource(n: Notification): boolean {
+  if (n.type === 'timer_reminder') return true;
   if (n.reference_type === 'task' && n.metadata?.task_id) return true;
   if (sopTargetFromNotification(n)) return true;
   return chatTargetFor(n) !== null;
@@ -137,6 +140,7 @@ function ctxLine(n: Notification): string {
     case 'task_commented': return 'Task comment';
     case 'task_due_soon': return 'Due soon';
     case 'task_reminder': return 'Reminder';
+    case 'timer_reminder': return 'Timer reminder';
     case 'reaction_added': return 'Reaction';
     case 'lms_assigned': return 'Learning';
     case 'lms_updated': return 'Learning';
@@ -355,6 +359,10 @@ export default function InboxView({
   const current = items.find((n) => n.id === activeId) || shown[0] || null;
 
   const openSource = (n: Notification, jump?: ChatJump) => {
+    if (n.type === 'timer_reminder') {
+      openTimerReminder(n.id);
+      return;
+    }
     if (n.reference_type === 'task' && n.metadata?.task_id) {
       setActiveTask(n.metadata.task_id as string);
       return;
