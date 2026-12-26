@@ -123,6 +123,34 @@ export type MyTasksBuckets = {
   unscheduled?: Task[];
 };
 
+const myTasksBucketKeys = [
+  'overdue', 'today', 'tomorrow', 'upcoming', 'later', 'focused',
+  'in_progress_today', 'day_planner', 'unscheduled',
+] as const;
+
+export async function syncHomeTaskCompletion(
+  qc: QueryClient,
+  { taskId, completed }: { taskId: string; completed: boolean },
+) {
+  const filters = { queryKey: ['my-tasks'] };
+  if (completed) {
+    await qc.cancelQueries(filters);
+    qc.setQueriesData<MyTasksBuckets>(filters, (buckets) => {
+      if (!buckets) return buckets;
+      let next = buckets;
+      for (const key of myTasksBucketKeys) {
+        const tasks = buckets[key];
+        if (!tasks?.some((task) => task.id === taskId)) continue;
+        if (next === buckets) next = { ...buckets };
+        next[key] = tasks.filter((task) => task.id !== taskId);
+      }
+      return next;
+    });
+  }
+  void qc.invalidateQueries(filters);
+  void qc.invalidateQueries({ queryKey: ['task', taskId] });
+}
+
 export function useMyTasks() {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return useQuery<MyTasksBuckets>({
@@ -312,7 +340,7 @@ export function useUpdateTask(listId: string | null) {
         const b = data as Record<string, unknown>;
         let changed = false;
         const nextBuckets: Record<string, unknown> = {};
-        for (const k of ['overdue', 'today', 'tomorrow', 'upcoming', 'later', 'focused', 'in_progress_today', 'day_planner', 'unscheduled'] as const) {
+        for (const k of myTasksBucketKeys) {
           if (Array.isArray(b[k])) {
             const patched = patchInArray(b[k]);
             if (patched !== b[k]) changed = true;

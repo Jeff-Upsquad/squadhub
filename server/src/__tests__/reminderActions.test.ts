@@ -20,14 +20,19 @@ vi.mock('../routes/pm/groupRuns', () => ({ recordGroupRunCompletionIfActive: asy
 vi.mock('../supabase', () => ({ supabaseAdmin: { from: (table: string) => {
   const filters: ((row: any) => boolean)[] = [];
   let changes: any = null;
+  let range: [number, number] | undefined;
   const execute = () => {
-    const rows = (state.tables[table] || []).filter(r => filters.every(f => f(r)));
+    let rows = (state.tables[table] || []).filter(r => filters.every(f => f(r)));
+    if (range) rows = rows.slice(range[0], range[1] + 1);
     if (changes) rows.forEach(r => Object.assign(r, changes));
     return { data: rows, count: rows.length, error: null };
   };
   const q: any = {
     select: () => q,
     eq: (key: string, val: any) => { filters.push(r => key.startsWith('metadata->>') ? r.metadata?.[key.slice(11)] === val : r[key] === val); return q; },
+    is: (key: string, val: any) => { filters.push(r => r[key] === val); return q; },
+    order: () => q,
+    range: (start: number, end: number) => { range = [start, end]; return q; },
     in: (key: string, vals: any[]) => { filters.push(r => vals.includes(r[key])); return q; },
     update: (patch: any) => { changes = patch; return q; },
     maybeSingle: async () => { const result = execute(); return { ...result, data: result.data[0] || null }; },
@@ -87,9 +92,24 @@ describe('reminder actions', () => {
     state.tables.task_checklist_items = [{ checklist_id: 'checklist', is_done: false }];
     expect((await act('complete')).status).toBe(409);
   });
-  it('completes an eligible reminder and clears its notification', async () => {
+  it('completes an eligible reminder and updates the affected Home views', async () => {
+    state.tables.tasks[0].assignee_ids = ['assignee'];
+    state.tables.task_time_entries = [
+      { task_id: task, user_id: 'worker' },
+      { task_id: task, user_id: 'assignee' },
+      { task_id: 'another-task', user_id: 'unrelated' },
+    ];
+    state.tables.work_block_runs = [
+      { task_id: task, user_id: 'active-worker', ended_at: null },
+      { task_id: task, user_id: 'past-worker', ended_at: '2026-10-18T10:00:00Z' },
+    ];
     expect((await act('complete')).status).toBe(200); expect(state.tables.tasks[0].status).toBe('closed');
     expect(state.tables.notifications[0].is_read).toBe(true);
+    const events = state.emits.filter(({ event }) => event === 'home_task_completion_changed');
+    expect(events.flatMap(({ room }) => room)).toEqual([
+      `chat_user:${user}`, 'chat_user:assignee', 'chat_user:worker', 'chat_user:active-worker',
+    ]);
+    expect(events.map(({ payload }) => payload)).toEqual(events.map(() => ({ taskId: task, completed: true })));
   });
   it('rejects unsupported snooze intervals', async () => { expect((await act('snooze', -5)).status).toBe(400); });
   it('prompts for a missing schedule before saving a reminder task', async () => {
