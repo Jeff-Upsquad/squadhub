@@ -2103,6 +2103,7 @@ export interface HuddleJoinCredentials {
 
 // ---- Socket.io Events ----
 export interface ServerToClientEvents {
+  home_task_completion_changed: (change: { taskId: string; completed: boolean }) => void;
   companion_timer_state: (snapshot: CompanionTimerSnapshot) => void;
   companion_timer_command: (command: CompanionTimerCommand, reply: (result: CompanionTimerReply) => void) => void;
 

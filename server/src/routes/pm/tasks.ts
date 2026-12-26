@@ -126,6 +126,42 @@ async function isTaskStatusDone(listId: string | null, status: string | null | u
   return doneNames.has(status);
 }
 
+async function publishHomeTaskCompletion(
+  req: Request,
+  taskId: string,
+  completed: boolean,
+  taskUserIds: Array<string | null | undefined>,
+): Promise<void> {
+  const io = req.app.get('io');
+  if (!io) return;
+  const users = new Set([req.userId!, ...taskUserIds.filter((id): id is string => !!id)]);
+  const change = { taskId, completed };
+  io.to([...users].map((id) => `chat_user:${id}`)).emit('home_task_completion_changed', change);
+
+  // Home also lists tasks for people who logged time or started a work block
+  // on them, even if those people aren't assigned to the task.
+  for (const table of ['task_time_entries', 'work_block_runs'] as const) {
+    const pageSize = 1000;
+    for (let offset = 0; ; offset += pageSize) {
+      let query = supabaseAdmin.from(table).select('user_id').eq('task_id', taskId);
+      if (table === 'work_block_runs') query = query.is('ended_at', null);
+      const { data, error } = await query.order('id').range(offset, offset + pageSize - 1);
+      if (error) {
+        console.error('Could not find Home task completion recipients:', error);
+        break;
+      }
+      const rooms = [];
+      for (const { user_id } of data ?? []) {
+        if (!user_id || users.has(user_id)) continue;
+        users.add(user_id);
+        rooms.push(`chat_user:${user_id}`);
+      }
+      if (rooms.length) io.to(rooms).emit('home_task_completion_changed', change);
+      if (!data || data.length < pageSize) break;
+    }
+  }
+}
+
 // Open (not yet complete) direct subtasks + unchecked checklist items.
 async function countOpenCompletionItems(
   taskId: string,
@@ -2450,6 +2486,9 @@ router.post('/tasks/:id/reminder-action', async (req: Request, res: Response) =>
     const { data, error } = await supabaseAdmin.from('tasks').update(changes).eq('id', task.id).eq('due_date', task.due_date).eq('status', task.status).select().maybeSingle();
     if (error) throw error;
     if (!data) { res.status(409).json({ success: false, error: 'Reminder changed on another device. Open the task to continue.' }); return; }
+    if (action === 'complete') {
+      await publishHomeTaskCompletion(req, task.id, true, [task.created_by, ...(task.assignee_ids ?? [])]);
+    }
     const { data: read, error: readError } = await supabaseAdmin.from('notifications').update({ is_read: true }).eq('type', 'task_reminder')
       .eq('reference_id', task.id).eq('metadata->>due_at', notification.metadata.due_at).select('id, user_id');
     if (readError) throw readError;
@@ -2939,6 +2978,16 @@ router.put('/tasks/:id', async (req: Request, res: Response) => {
         isTaskStatusDone(listId, priorStatus),
         isTaskStatusDone(targetListId, nextStatus),
       ]);
+      // Home also hides cancelled tasks.
+      const wasHidden = wasDone || priorStatus?.trim().toLowerCase() === 'cancelled';
+      const isHidden = isNowDone || nextStatus?.trim().toLowerCase() === 'cancelled';
+      if (wasHidden !== isHidden) {
+        await publishHomeTaskCompletion(req, id, isHidden, [
+          (data as any)?.created_by,
+          ...((prior as any)?.assignee_ids ?? []),
+          ...((data as any)?.assignee_ids ?? []),
+        ]);
+      }
       if (isNowDone && !wasDone) {
         await Promise.allSettled([
           recordWorkBlockCompletionIfActive(req.userId!, id),

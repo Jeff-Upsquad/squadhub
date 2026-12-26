@@ -15,6 +15,7 @@ import { loadViewPreferences } from '../stores/viewPreferencesSync';
 import { isWorkLocked } from '@squadhub/shared';
 import type { Workspace, Channel } from '@squadhub/shared';
 import { connectSocket, disconnectSocket, getSocket } from '../services/socket';
+import { syncHomeTaskCompletion } from '../hooks/useTasks';
 import { usePresenceStore } from '../stores/presenceStore';
 import ChatPanel from '../views/app/chat/ChatPanel';
 import HuddleDock from '../views/app/huddles/HuddleDock';
@@ -905,17 +906,28 @@ export default function MainLayout() {
     }
   }, [channels, activeChannelId, activeChannelKind, dmsData, setChannels, setActiveChannel]);
 
+  const queryClient = useQueryClient();
+
   // Connect socket when workspace loads
   useEffect(() => {
     if (currentWorkspace) {
       const socket = connectSocket();
+      const onCompletionChanged = (change: { taskId: string; completed: boolean }) => {
+        void syncHomeTaskCompletion(queryClient, change);
+      };
+      const refreshHome = () => { void queryClient.invalidateQueries({ queryKey: ['my-tasks'] }); };
       socket.emit('join_workspace', currentWorkspace.id);
-      return () => { disconnectSocket(); };
+      socket.on('home_task_completion_changed', onCompletionChanged);
+      socket.on('connect', refreshHome);
+      return () => {
+        socket.off('home_task_completion_changed', onCompletionChanged);
+        socket.off('connect', refreshHome);
+        disconnectSocket();
+      };
     }
-  }, [currentWorkspace?.id]);
+  }, [currentWorkspace?.id, queryClient]);
 
   // ---- Feature Tips (admin-triggered coachmarks / announcements) ----
-  const queryClient = useQueryClient();
   // Guide a tip's target_view by driving the same nav state apps use.
   const navigateToView = (v: HomeView) => {
     setActiveSection('home');
