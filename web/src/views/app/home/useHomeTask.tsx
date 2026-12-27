@@ -113,17 +113,16 @@ export function useHomeTask(t: Task, {
   const [panel, setPanel] = useState<'move' | 'snooze' | null>(null);
 
   // ── time ──
-  const ownClock = liveSecs === undefined;
   const [tick, setTick] = useState(0);
   useEffect(() => {
-    if (!ownClock || !live) { setTick(0); return undefined; }
+    if (!live) { setTick(0); return undefined; }
     const start = startedAt ?? Date.now();
     const update = () => setTick(Math.max(0, Math.floor((Date.now() - start) / 1000)));
     update();
     const id = setInterval(update, 1000);
     return () => clearInterval(id);
-  }, [ownClock, live, startedAt]);
-  const totalSecs = Math.max(0, (t.time_tracked || 0) + (live ? (ownClock ? tick : liveSecs ?? 0) : 0));
+  }, [live, startedAt]);
+  const totalSecs = Math.max(0, (t.time_tracked || 0) + (live ? (liveSecs ?? tick) : 0));
   const time = live ? formatClock(totalSecs) : totalSecs > 0 ? formatTracked(totalSecs) || '<1m' : '';
 
   // ── completion ──
@@ -259,7 +258,7 @@ export function useHomeTask(t: Task, {
 
   const dates = formatTaskDates(t);
   return {
-    live, fresh: (live && justStarted(startedAt)) || undefined, toggleTimer, time, totalSecs,
+    live, fresh: (live && justStarted(startedAt)) || undefined, toggleTimer, time, totalSecs, sessionTime: live ? formatClock(tick) : '',
     done, isDone, fading, hidden, toggleDone, onTransitionEnd,
     panel, togglePanel: (which: 'move' | 'snooze') => (e: React.MouseEvent) => { e.stopPropagation(); setPanel((p) => (p === which ? null : which)); },
     closePanel: () => setPanel(null),
