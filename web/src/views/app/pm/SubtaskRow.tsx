@@ -83,6 +83,8 @@ export default function SubtaskRow({ subtask, done, canEdit, runStartedAt, popup
   const gained = runStartedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(runStartedAt)) / 1000)) : segment;
   const seconds = (st.time_tracked || 0) + (live ? gained : 0);
   const time = live ? formatClock(seconds) : hoursMinutes(seconds);
+  const loggedTime = hoursMinutes(st.time_tracked || 0);
+  const runningTime = live ? formatClock(gained) : null;
 
   // Ask who can be assigned once the list has been opened, and keep the answer
   // so a newly picked face shows before the server replies.
@@ -131,7 +133,9 @@ export default function SubtaskRow({ subtask, done, canEdit, runStartedAt, popup
         <button type="button" className="tx-pb" disabled={!canEdit} title={live ? 'Stop timer' : 'Start timer'} aria-label={`${live ? 'Stop' : 'Start'} timer on ${st.title}`} onClick={onTimer}>
           {live ? <><Equaliser /><span className="tx-sp"><StopGlyph size={11} /></span></> : <PlayGlyph size={10} />}
         </button>
-        <button type="button" className="tx-tx t-num" title="Time tracked" aria-label={`Time tracked on ${st.title}: ${time}`} {...opener('time')}>{time}</button>
+        <button type="button" className="tx-tx t-num" title="Time tracked" aria-label={`Time logged on ${st.title}: ${loggedTime}${runningTime ? `, timer running: ${runningTime}` : ''}`} {...opener('time')}>
+          {loggedTime}{runningTime && <span title="Timer running"> +{runningTime}</span>}
+        </button>
       </span>
       <button type="button" className="tx-dt" title="Change due date" aria-label={`Due date of ${st.title}: ${due ? shortDay(due) : 'none'}`} disabled={!canEdit} data-late={(!done && isPastDay(st.due_date)) || undefined} {...opener('date-due')}>
         {due ? shortDay(due) : '—'}

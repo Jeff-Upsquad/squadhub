@@ -262,7 +262,7 @@ export default function NewTaskRow({
 
   // Running-timer highlight + live total — mirrors TaskRow / DashboardTaskRow:
   // a per-task parallel timer owned by this row, or an active work-block run
-  // on this task. Total = stored aggregate + live elapsed while timing.
+  // on this task. Logged time and the live session are displayed separately.
   const timers = usePMStore((s) => s.timers);
   const { data: activeWB } = useActiveWorkBlockRun();
   const rowTimer = timers.find((x) => x.taskId === task.id) || null;
@@ -279,8 +279,8 @@ export default function NewTaskRow({
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, [isTiming, rowTimer?.startedAt, activeWB?.run.started_at]);
-  const totalTrackedSeconds = ((t.time_tracked as number | undefined) || 0) + (isTiming ? tickElapsed : 0);
-  const trackedText = totalTrackedSeconds > 0 ? (formatTracked(totalTrackedSeconds) || '<1m') : null;
+  const loggedSeconds = t.time_tracked || 0;
+  const trackedText = loggedSeconds > 0 ? (formatTracked(loggedSeconds) || '<1m') : isTiming ? '0m' : null;
 
   // Optimistically patch both queue caches so a cell updates instantly, then let the
   // server be the source of truth (a refetch may legitimately drop the row — e.g.
@@ -412,8 +412,7 @@ export default function NewTaskRow({
                 {trackedText && (
                   <span
                     className="nt-tracked"
-                    data-live={isTiming || undefined}
-                    title={isTiming ? `Tracked: ${trackedText} (timer active)` : `Tracked: ${trackedText} total`}
+                    title={`Time logged: ${trackedText}`}
                   >
                     {trackedText}
                   </span>

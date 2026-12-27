@@ -12,7 +12,7 @@ import { useTaskTypes } from '../../../hooks/useTaskTypes';
 import { useActiveWorkBlockRun, useStopWorkBlockRun } from '../../../hooks/useWorkBlocks';
 import { computeSnoozeTargets, useFocusTask } from '../../../hooks/useDayPlanner';
 import { useIsMobile } from '../../../hooks/useIsMobile';
-import { formatTracked } from '../../../lib/formatDuration';
+import { formatClock, formatTracked } from '../../../lib/formatDuration';
 import { formatTaskDates } from '../pm/taskHelpers';
 import { GoalTaskFlag } from '../goals/GoalIntegration';
 import TaskRelationshipsButton from '../../../components/pm/TaskRelationshipsButton';
@@ -253,8 +253,8 @@ function DashboardTaskRowInner({
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, [isTiming, rowTimer?.startedAt, activeWB?.run.started_at]);
-  const totalTrackedSecs = (task.time_tracked || 0) + (isTiming ? tickElapsed : 0);
-  const trackedText = totalTrackedSecs > 0 ? (formatTracked(totalTrackedSecs) || '<1m') : null;
+  const loggedSeconds = task.time_tracked || 0;
+  const trackedText = loggedSeconds > 0 ? (formatTracked(loggedSeconds) || '<1m') : isTiming ? '0m' : null;
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
   const moveRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -377,15 +377,8 @@ function DashboardTaskRowInner({
         <div className="meta">
           {isSubtask && parentTitle && <span>From: {parentTitle}</span>}
           <span className="when" data-overdue={isOverdue || undefined}>{whenText}</span>
-          {trackedText && (
-            <span
-              className="hm-tracked"
-              data-live={isTiming || undefined}
-              title={isTiming ? `Time logged ${trackedText} · timer running` : `Time logged ${trackedText} total`}
-            >
-              {trackedText}
-            </span>
-          )}
+          {trackedText && <span className="hm-tracked" title="Time logged">{trackedText}</span>}
+          {isTiming && <span className="hm-tracked" data-live title="Timer running">{formatClock(tickElapsed)}</span>}
           {priorityLabel && (
             <span className="pri" data-urgent={task.priority === 'urgent' || undefined}>{priorityLabel}</span>
           )}

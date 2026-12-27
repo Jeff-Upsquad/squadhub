@@ -108,10 +108,8 @@ export default function TaskRow({
   const isWorkBlock = resolvedTaskType?.key === 'work_block';
   const [expanded, setExpanded] = useState(false);
 
-  // Time tracked on this task: baseline seconds from task.time_tracked plus
-  // live elapsed time if currently being timed.
-  const totalTrackedSeconds = (task.time_tracked || 0) + (isTiming ? tickElapsed : 0);
-  const trackedText = totalTrackedSeconds > 0 ? (formatTracked(totalTrackedSeconds) || '<1m') : null;
+  const loggedSeconds = task.time_tracked || 0;
+  const trackedText = loggedSeconds > 0 ? (formatTracked(loggedSeconds) || '<1m') : isTiming ? '0m' : null;
 
   const onTimerClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -614,13 +612,14 @@ export default function TaskRow({
   const renderTrackedCell = () => (
     <div
       className="lv-cell lv-cell--tracked"
-      data-empty={!totalTrackedSeconds}
+      data-empty={!trackedText}
       onClick={(e) => openPicker(e, setLogTimeAnchor)}
       style={{ cursor: 'pointer' }}
       title="View / log time"
     >
-      <span className="lv-cell-value" data-live={isTiming || undefined}>
-        {trackedText ?? '—'}
+      <span className="lv-cell-value lv-tracked-value">
+        <span title="Time logged">{trackedText ?? '—'}</span>
+        {isTiming && <span title="Timer running">+{fmtClock(tickElapsed)}</span>}
       </span>
     </div>
   );
@@ -898,8 +897,7 @@ export default function TaskRow({
             {trackedText && (
               <span
                 className="lv-tracked"
-                data-live={isTiming || undefined}
-                title={isTiming ? `Tracked: ${trackedText} (timer active)` : `Tracked: ${trackedText}`}
+                title={`Time logged: ${trackedText}`}
               >
                 {trackedText}
               </span>

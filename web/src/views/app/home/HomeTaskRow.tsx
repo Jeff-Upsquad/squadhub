@@ -78,7 +78,7 @@ export function HomeListRow({ task: t, hideList = false, child = false, ...optio
             )}
           </div>
           <span className="hs-when t-num" data-late={h.late || undefined} title={h.when}>{h.short}</span>
-          <span className="hs-time t-num" title={h.time ? `Time logged ${h.time}` : undefined}>{h.time}</span>
+          <span className="hs-time t-num" title={h.time ? `Time logged ${h.time}` : undefined}>{h.time}{h.live && <span title="Timer running"> +{h.sessionTime}</span>}</span>
           <PlayButton h={h} className="tl-play" />
           <HomeAvatar task={t} />
         </div>
@@ -120,7 +120,7 @@ export function HomeTrayRow({ task: t, hideList = false, child = false, ...optio
           </div>
           {!hideList && !child && h.listName && <span className="op-list hr-ell">{h.listName}</span>}
           <span className="op-when t-num hr-ell" data-late={h.late || undefined} title={h.when}>{h.short}</span>
-          <span className="op-swap t-num">{h.time || '0m'}</span>
+          <span className="op-swap t-num">{h.time || '0m'}{h.live && <span title="Timer running"> +{h.sessionTime}</span>}</span>
           <span className="op-hov"><MoveButtons h={h} title={t.title} className="op-ic" /></span>
           <PlayButton h={h} className="op-play" />
           <HomeAvatar task={t} />
@@ -162,7 +162,7 @@ export function HomeLeadTask({ task: t, ...options }: RowProps) {
           <div className="op-logged">
             <span className="t-stat op-num">{h.live ? h.sessionTime : h.time || '0m'}</span>
             <small>{h.live ? 'current' : 'logged'}</small>
-            {h.live && <small className="t-num">{h.time} total</small>}
+            {h.live && <small className="t-num">{h.time} logged</small>}
           </div>
           <button type="button" className="op-go" aria-label={h.timerLabel} onClick={h.toggleTimer}>
             {h.live ? <StopIcon size={12} /> : <PlayIcon size={13} />}{h.live ? 'Stop' : h.totalSecs > 0 ? 'Resume' : 'Start'}
@@ -195,7 +195,7 @@ export function HomeRankRow({ task: t, no, ...options }: RowProps & { no: number
               <MoveButtons h={h} title={t.title} className="op-ic" />
               <button type="button" className="op-box" data-done={h.done} aria-label={h.completeLabel} onClick={h.toggleDone}><span><CheckIcon /></span></button>
             </span>
-            <span className="op-swap t-num">{h.time || '0m'}</span>
+            <span className="op-swap t-num">{h.time || '0m'}{h.live && <span title="Timer running"> +{h.sessionTime}</span>}</span>
             <PlayButton h={h} className="op-play" />
             <HomeAvatar task={t} />
           </div>
@@ -235,7 +235,7 @@ export function HomeTile({ task: t, child = false, onAcknowledge, ...options }: 
               <CheckIcon />Reviewed
             </button>
           )}
-          <span className="tp-log t-num">{h.time}</span>
+          <span className="tp-log t-num">{h.time}{h.live && <span title="Timer running"> +{h.sessionTime}</span>}</span>
           <span className="tp-acts"><MoveButtons h={h} title={t.title} className="tp-act" /></span>
           <PlayButton h={h} className="tp-play" />
         </div>
@@ -264,7 +264,7 @@ export function HomeDayHero({ task: t, ...options }: RowProps) {
         <div className="dy-btns">
           <button type="button" className="dy-go" data-live={h.live} aria-label={h.timerLabel} onClick={h.toggleTimer}>
             {h.live ? <StopIcon /> : <PlayIcon />}{h.live ? 'Stop' : h.totalSecs > 0 ? 'Continue' : 'Start timer'}
-            {h.time && <span className="t-num">{h.live ? `${h.sessionTime} current · ${h.time} total` : `${h.time} logged`}</span>}
+            {h.time && <span className="t-num">{h.live ? `${h.sessionTime} current · ${h.time} logged` : `${h.time} logged`}</span>}
           </button>
           <button type="button" className="dy-ic" title="Mark done" aria-label={h.completeLabel} onClick={h.toggleDone}><CheckIcon size={18} width={2.2} /></button>
           <button type="button" className="dy-ic" title="Move" aria-label={`Move ${t.title}`} aria-expanded={h.panel === 'move'} onClick={h.togglePanel('move')}><MoveIcon size={18} /></button>
