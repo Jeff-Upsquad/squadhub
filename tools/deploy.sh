@@ -180,7 +180,10 @@ if [ -n "$SERVICES" ]; then
     echo "---"
     # Separate commands: a failed build in an && list bypasses Bash's set -e.
     # Never tag old images or report success after a failed build/start.
-    docker compose build $SERVICES
+    # Build one service at a time to limit CPU and memory pressure on the VPS.
+    for svc in $SERVICES; do
+        docker compose build "$svc"
+    done
     docker compose up -d $SERVICES
     for svc in $SERVICES; do
         expected_image=$(docker image inspect "squadhub-${svc}:latest" --format '{{.Id}}')
