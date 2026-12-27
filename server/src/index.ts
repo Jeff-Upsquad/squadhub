@@ -186,9 +186,9 @@ app.use(cors({
 }));
 app.use(apiErrors);
 // Invitation URLs carry a one-use credential. Never put it in access logs.
-morgan.token('path', (req) => req.url?.split('?')[0]);
+morgan.token<express.Request, express.Response>('path', (req) => req.originalUrl.split('?')[0]);
 const accessLogFormat = ':method :path :status :response-time ms request_id=:res[x-request-id]';
-app.use(morgan(accessLogFormat, { skip: (req) => req.url?.split('?')[0] === '/auth/invite/verify' }));
+app.use(morgan<express.Request, express.Response>(accessLogFormat, { skip: (req) => req.originalUrl.split('?')[0] === '/auth/invite/verify' }));
 // Squad Hub SaaS bridge — HMAC-signed server-to-server API. Mounted before the
 // app-wide JSON parser so its own parser can keep the raw body for signing.
 app.use('/bridge/v1', bridgeJsonParser, saasBridgeRoutes);
