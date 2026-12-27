@@ -3069,6 +3069,7 @@ button.tbn-title:hover { text-decoration: underline; text-underline-offset: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.lv-tracked-value > span { display: block; line-height: 1.15; }
 .lv-cell[data-empty="true"] .lv-cell-value { color: var(--sh-ink-4); }
 
 /* Priority cell — colored dot + label, click opens the PriorityPicker */

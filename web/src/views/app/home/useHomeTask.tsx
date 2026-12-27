@@ -122,8 +122,9 @@ export function useHomeTask(t: Task, {
     const id = setInterval(update, 1000);
     return () => clearInterval(id);
   }, [live, startedAt]);
-  const totalSecs = Math.max(0, (t.time_tracked || 0) + (live ? (liveSecs ?? tick) : 0));
-  const time = live ? formatClock(totalSecs) : totalSecs > 0 ? formatTracked(totalSecs) || '<1m' : '';
+  const loggedSeconds = Math.max(0, t.time_tracked || 0);
+  const totalSecs = loggedSeconds + (live ? (liveSecs ?? tick) : 0);
+  const time = loggedSeconds > 0 ? (formatTracked(loggedSeconds) || '<1m') : live ? '0m' : '';
 
   // ── completion ──
   const isDone = isTaskCompleted(t);
