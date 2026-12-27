@@ -1,3 +1,4 @@
+import { apiErrors, logApiError } from './middleware/apiErrors';
 import { startRequirementDeliveryWorker } from './utils/requirementDelivery';
 import { startTaskRemindersCron } from './cron/task-reminders-cron';
 import { startContentBriefCrmCron } from './cron/content-brief-crm-cron';
@@ -181,13 +182,17 @@ app.use(helmet());
 app.use(cors({
   origin: [config.clientUrl, config.adminUrl, config.cashbookUrl, config.desktopUrl].filter(Boolean),
   credentials: true,
+  exposedHeaders: ['X-Request-ID'],
 }));
+app.use(apiErrors);
+// Invitation URLs carry a one-use credential. Never put it in access logs.
+morgan.token('path', (req) => req.url?.split('?')[0]);
+const accessLogFormat = ':method :path :status :response-time ms request_id=:res[x-request-id]';
+app.use(morgan(accessLogFormat, { skip: (req) => req.url?.split('?')[0] === '/auth/invite/verify' }));
 // Squad Hub SaaS bridge — HMAC-signed server-to-server API. Mounted before the
 // app-wide JSON parser so its own parser can keep the raw body for signing.
-app.use('/bridge/v1', morgan('dev'), bridgeJsonParser, saasBridgeRoutes);
+app.use('/bridge/v1', bridgeJsonParser, saasBridgeRoutes);
 app.use(express.json({ limit: '10mb' }));
-// Invitation URLs carry a one-use credential. Never put it in access logs.
-app.use(morgan('dev', { skip: (req) => req.url?.split('?')[0] === '/auth/invite/verify' }));
 
 // Health check
 app.get('/health', (_req, res) => {
@@ -364,8 +369,15 @@ app.use((_req, res) => {
 });
 
 // Global error handler
-app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error('Unhandled error:', err);
+app.use((err: Error & { type?: string }, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) return next(err);
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, code: 'INVALID_JSON', error: 'The request contains invalid JSON.' });
+  }
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ success: false, code: 'REQUEST_TOO_LARGE', error: 'The request is too large.' });
+  }
+  logApiError(req, err);
   res.status(500).json({ success: false, error: 'Internal server error' });
 });
 

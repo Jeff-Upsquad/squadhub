@@ -64,6 +64,17 @@ admin.squadhub.in {
 }
 
 api.squadhub.in {
+	log {
+		level ERROR
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
 	# Independent PostgreSQL / identity transport, used by browser SDK clients.
 	# The data gateway attaches to this network only after verified cutover.
 	handle_path /local-data/* {
@@ -118,6 +129,14 @@ api.squadhub.in {
 		header @apk Content-Type application/vnd.android.package-archive
 
 		file_server
+	}
+
+	handle_errors 5xx {
+		log_append request_id {err.id}
+		log_append upstream_error {err.message}
+		header Content-Type application/json
+		header X-Request-ID {err.id}
+		respond `{"success":false,"code":"GATEWAY_ERROR","error":"SquadHub is temporarily unavailable. Please try again shortly.","request_id":"{err.id}"}` {err.status_code}
 	}
 
 	reverse_proxy server:4000
