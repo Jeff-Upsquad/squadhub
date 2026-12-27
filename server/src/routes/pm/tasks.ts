@@ -1,3 +1,4 @@
+import { logApiError } from '../../middleware/apiErrors';
 import { prepareTaskReminder, ReminderValidationError } from '../../services/taskReminders';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
@@ -2787,7 +2788,7 @@ router.post('/tasks', async (req: Request, res: Response) => {
       res.status(400).json({ success: false, error: err.errors[0].message });
       return;
     }
-    console.error('Create task error:', err);
+    logApiError(req, err);
     res.status(500).json({ success: false, error: 'Internal server error' });
   } finally {
     if (inflightKey) {
