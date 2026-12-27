@@ -6,6 +6,7 @@ import GlobalTaskDetailPanel from '../../views/app/home/GlobalTaskDetailPanel';
 import GlobalTaskPeekPanel from '../../views/app/home/GlobalTaskPeekPanel';
 import GroupRunDetailPanel from '../../views/app/pm/GroupRunDetailPanel';
 import TimerConflictDialog from '../../components/TimerConflictDialog';
+import type { WorkBlockRun } from '../../hooks/useWorkBlocks';
 import { usePMStore } from '../../stores/pmStore';
 import { installPreviewApi, type PreviewResponder } from '../day-planner-preview/mockApi';
 
@@ -45,7 +46,20 @@ const subtask = (parent: string, id: string, title: string, extra: Record<string
   id: `hr-${id}`, title, parent_task_id: `hr-${parent}`, status: 'todo', assignee_ids: [ME.id], space: PRODUCT, list: WEB, folder: { id: 'f-preview', name: 'Product delivery' }, metadata: {}, ...extra,
 });
 
+const workBlocks = [
+  { id: 'hr-general-block', title: 'General Works', start_minute: 540, end_minute: 600 },
+  { id: 'hr-coding-block', title: 'Coding Block', start_minute: 660, end_minute: 780 },
+].map((block) => ({
+  ...block, assignees: [ME], list: WEB, list_id: WEB.id, space: PRODUCT,
+  task_type_key: 'work_block', status: 'todo', today_seconds: 0, today_copy: null,
+}));
+
+const routineCopy = { id: 'hr-daily-planning-today', title: 'Daily planning', list: WEB, list_id: WEB.id, space: PRODUCT, assignees: [ME], status: 'todo', time_tracked: 0 };
+const routine = { ...routineCopy, id: 'hr-daily-planning', recurrence: { kind: 'daily' }, today_copy: routineCopy };
+
 const samples = [
+  ...workBlocks,
+  routineCopy,
   subtask('pipeline', 'pipeline-a', 'Reproduce with a shared list', { status: 'done', display_number: 413, due_date: at(-2), time_tracked: 2700 }),
   subtask('pipeline', 'pipeline-b', 'List every query that joins on lists', { status: 'done', display_number: 414, due_date: at(-1), time_tracked: 4500 }),
   subtask('pipeline', 'pipeline-c', 'Write the regression test', { display_number: 415, due_date: at(3), work_date: at(0), time_tracked: 1512, description: 'Cover a task that lives in two lists, and one that lives in three.' }),
@@ -149,7 +163,30 @@ const timeEntries = [
 const reviewed = new Set<string>();
 let clock: Record<string, unknown> | null = null;
 
+let activeBlock: { task: typeof workBlocks[number]; run: WorkBlockRun } | null = null;
+
 const respond: PreviewResponder = (method, path, body, tasks) => {
+  if (path === '/pm/work-blocks') return workBlocks;
+  if (path === '/pm/work-blocks/active') return activeBlock;
+  if (path === '/pm/routines' && method === 'get') return [routine];
+  const block = workBlocks.find((item) => path === `/pm/work-blocks/${item.id}` || path === `/pm/work-blocks/${item.id}/runs`);
+  if (block && method === 'get') return { config: null, links: [], runs: activeBlock?.task.id === block.id ? [activeBlock.run] : [] };
+  if (block && method === 'post') {
+    const now = new Date().toISOString();
+    const run = {
+      id: `preview-run-${Date.now()}`, task_id: block.id, user_id: ME.id,
+      started_at: now, created_at: now, ended_at: null, duration_seconds: null,
+    };
+    activeBlock = { task: block, run };
+    return run;
+  }
+  if (activeBlock && method === 'patch' && path === `/pm/work-blocks/runs/${activeBlock.run.id}`) {
+    const { task, run } = activeBlock;
+    const duration_seconds = Math.floor((Date.now() - Date.parse(run.started_at)) / 1000);
+    task.today_seconds += duration_seconds;
+    activeBlock = null;
+    return { ...run, ended_at: new Date().toISOString(), duration_seconds };
+  }
   if (path === '/timer/start') { clock = { id: 'clock', user_id: ME.id, timer_type: body.timer_type, start_time: new Date().toISOString(), end_time: null }; return { session: clock }; }
   if (path === '/timer/stop') { clock = null; return {}; }
   if (path === '/timer/active') return { session: clock };

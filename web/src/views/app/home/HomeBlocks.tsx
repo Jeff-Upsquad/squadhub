@@ -3,6 +3,8 @@ import { useActiveWorkBlockRun, useStopWorkBlockRun, useWorkBlocks } from '../..
 import { useRoutines } from '../../../hooks/useRoutines';
 import { useParallelTimers } from '../../../hooks/useParallelTimers';
 import { useStartToday } from '../../../hooks/useStartToday';
+import { useSlidePresence } from '../../../hooks/useSlidePresence';
+import { usePMStore } from '../../../stores/pmStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { planBlocks, planMeta, planRoutines, type PlanItem } from '../../../lib/todayPlan';
 import { formatTracked } from '../../../lib/formatDuration';
@@ -121,30 +123,40 @@ export function RunningBars() {
 
 export function BlocksButton({ plan }: { plan: TodayPlan }) {
   const { current, open } = plan;
-  const elapsed = current ? plan.sessionSecondsOf(current) : 0;
+  const { shown } = useSlidePresence(current);
+  const { shown: startedAt } = useSlidePresence(current ? plan.liveFrom(current) : null);
+  const elapsed = startedAt == null ? 0 : since(startedAt);
   const clock = fmtClock(elapsed);
-  const total = fmtClock((current?.seconds ?? 0) + elapsed);
+  const total = fmtClock((shown?.seconds ?? 0) + elapsed);
   return (
-    <button
-      type="button"
-      className="wc-blocks"
-      data-type="blocks"
-      data-on={!!current}
-      onClick={() => plan.setOpen(!open)}
-      title="Work blocks and routines"
-      aria-label={current ? `Work blocks and routines, ${current.title} running, ${clock} current, ${total} total` : 'Work blocks and routines'}
-      aria-haspopup="dialog"
-      aria-expanded={open}
-    >
-      {current ? (
-        <>
-          <RunningBars />
-          <span className="wc-two"><span>{current.title}</span><b className="t-num">{clock} <small>{total} total</small></b></span>
-        </>
-      ) : (
-        <><BlocksIcon /><span>Blocks</span><ChevronIcon size={13} down /></>
-      )}
-    </button>
+    <div className="wc-blocks" data-on={!!current} data-open={open}>
+      <span className="wc-block-details" aria-hidden={!current}>
+        {shown && (
+          <button
+            type="button"
+            className="wc-block-stop"
+            disabled={!current || plan.busy}
+            title={`Stop ${shown.title}`}
+            aria-label={`Stop ${shown.title}`}
+            onClick={() => { if (current) void plan.toggle(current); }}
+          >
+            <RunningBars />
+            <span className="wc-two"><span>{shown.title}</span><b className="t-num">{clock} <small>{total} total</small></b></span>
+          </button>
+        )}
+      </span>
+      <button
+        type="button"
+        className="wc-block-dropdown"
+        onClick={() => plan.setOpen(!open)}
+        title="Work blocks and routines"
+        aria-label="Work blocks and routines"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+      >
+        <ChevronIcon size={13} down />
+      </button>
+    </div>
   );
 }
 
@@ -164,10 +176,18 @@ const blockHeight = (min: number | null) => (!min || min < 60 ? 44 : min < 90 ? 
 export function BlocksPanel({ plan }: { plan: TodayPlan }) {
   const ref = useRef<HTMLDivElement>(null);
   const { setOpen } = plan;
+  const setActiveTask = usePMStore((s) => s.setActiveTask);
+  const setActiveDashboardTab = usePMStore((s) => s.setActiveDashboardTab);
+
+  const openItem = (item: PlanItem) => {
+    setOpen(false);
+    setActiveDashboardTab(null);
+    setActiveTask(item.taskId ?? item.id);
+  };
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       const el = e.target as Element;
-      // The button closes the panel itself.
+      // The dropdown closes the panel itself.
       if (!ref.current?.contains(el) && !el.closest?.('.wc-blocks')) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
@@ -199,12 +219,12 @@ export function BlocksPanel({ plan }: { plan: TodayPlan }) {
                   <span className="wp-at t-num">{b.startMinute == null ? 'Any time' : formatMinute(b.startMinute)}</span>
                   <i className="wp-dot" aria-hidden="true" />
                   <div className="wp-card">
-                    <div className="wp-text">
-                      <div className="wp-name" title={b.title}>{b.title}</div>
-                      <div className="wp-meta t-num">
+                    <button type="button" className="wp-text wp-open" onClick={() => openItem(b)}>
+                      <span className="wp-name" title={b.title}>{b.title}</span>
+                      <span className="wp-meta t-num">
                         {live ? `${fmtClock(plan.secondsOf(b))}${b.minutes ? ` of ${formatTracked(b.minutes * 60)}` : ''}` : planMeta(b)}
-                      </div>
-                    </div>
+                      </span>
+                    </button>
                     <GoButton item={b} live={live} plan={plan} />
                   </div>
                 </div>
@@ -221,10 +241,10 @@ export function BlocksPanel({ plan }: { plan: TodayPlan }) {
             return (
               <div key={r.id} className="wp-routine" data-run={live || undefined} data-done={done || undefined}>
                 <span className="wp-tick" role="img" aria-label={done ? 'Done' : 'Not done yet'}>{done && <CheckIcon size={12} width={2.4} />}</span>
-                <div className="wp-text">
-                  <div className="wp-name" title={r.title}>{r.title}</div>
-                  <div className="wp-meta t-num">{live ? fmtClock(plan.secondsOf(r)) : planMeta(r)}</div>
-                </div>
+                <button type="button" className="wp-text wp-open" onClick={() => openItem(r)}>
+                  <span className="wp-name" title={r.title}>{r.title}</span>
+                  <span className="wp-meta t-num">{live ? fmtClock(plan.secondsOf(r)) : planMeta(r)}</span>
+                </button>
                 <GoButton item={r} live={live} plan={plan} />
               </div>
             );
