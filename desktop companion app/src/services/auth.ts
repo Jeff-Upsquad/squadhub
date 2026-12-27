@@ -1,4 +1,9 @@
+import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
+import { formatApiFailure } from '@squadhub/shared';
+
 const API_URL = 'https://api.squadhub.in';
+
+export class DesktopAuthError extends Error {}
 
 interface LoginResponse {
   success: boolean;
@@ -24,20 +29,29 @@ interface RefreshResponse {
   error?: string;
 }
 
-export async function login(email: string, password: string): Promise<LoginResponse> {
-  const res = await fetch(`${API_URL}/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  });
-  return res.json();
+async function authRequest<T>(path: string, payload: Record<string, string>): Promise<T> {
+  const options = { path, method: 'POST', fallback: "Couldn't sign you in. Try again shortly." };
+  let res: Response;
+  try {
+    res = await tauriFetch(`${API_URL}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new DesktopAuthError(formatApiFailure(options));
+  }
+  const body = await res.json().catch(() => null);
+  if (res.ok && body?.success) return body as T;
+  const error = formatApiFailure({ ...options, status: res.status, body, reference: res.headers.get('X-Request-ID') });
+  if (res.status >= 500) throw new DesktopAuthError(error);
+  return { success: false, error } as T;
 }
 
-export async function refreshTokens(refreshToken: string): Promise<RefreshResponse> {
-  const res = await fetch(`${API_URL}/auth/refresh`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refresh_token: refreshToken }),
-  });
-  return res.json();
+export function login(email: string, password: string): Promise<LoginResponse> {
+  return authRequest('/auth/login', { email, password });
+}
+
+export function refreshTokens(refreshToken: string): Promise<RefreshResponse> {
+  return authRequest('/auth/refresh', { refresh_token: refreshToken });
 }

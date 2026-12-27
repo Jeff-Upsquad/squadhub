@@ -849,7 +849,7 @@ export default function TaskCreatePanel({
       onClose();
     } catch (err) {
       console.error('Failed to create task:', err);
-      showToast((err as any)?.response?.data?.error || 'Could not create task. Your draft is still here.');
+      showToast(err instanceof Error ? err.message : 'Could not confirm that the task was created. Your draft is still here.');
     } finally {
       setSubmitting(false);
     }

@@ -1,6 +1,7 @@
+import { formatApiFailure } from '@squadhub/shared';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { useAuthStore } from '../stores/authStore';
-import { refreshTokens } from './auth';
+import { DesktopAuthError, refreshTokens } from './auth';
 import { refreshWorkspaceAccessToken, unified } from './workspace';
 
 const API_URL = 'https://api.squadhub.in';
@@ -16,7 +17,7 @@ export async function apiFetch(
   allowRetry = true,
 ): Promise<Response> {
   const { accessToken, userId } = useAuthStore.getState();
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await tauriFetch(`${API_URL}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -51,11 +52,20 @@ export async function apiFetch(
  * Thin wrapper over apiFetch for the API's standard `{ success, data, error }`
  * envelope: returns `data` on success, throws the server's error otherwise.
  */
-async function apiJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await apiFetch(path, init);
+export async function apiJson<T>(path: string, init: RequestInit = {}, fallback?: string): Promise<T> {
+  const options = { method: init.method, path, fallback };
+  let res: Response;
+  try {
+    res = await apiFetch(path, init);
+  } catch (error) {
+    if (init.signal?.aborted || error instanceof DesktopAuthError) throw error;
+    throw new Error(formatApiFailure(options));
+  }
   const json = await res.json().catch(() => ({} as any));
-  if (!res.ok || !json.success) {
-    throw new Error(json.error || `Request failed (${res.status})`);
+  if (!res.ok || !json?.success) {
+    throw new Error(formatApiFailure({
+      ...options, status: res.status, body: json, reference: res.headers.get('X-Request-ID'),
+    }));
   }
   return json.data as T;
 }

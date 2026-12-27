@@ -30,7 +30,7 @@ import {
   type TaskType,
   type LabelPickerGroup,
 } from './services/api';
-import { login } from './services/auth';
+import { DesktopAuthError, login } from './services/auth';
 import { openWorkspaceSignIn, unified } from './services/workspace';
 import { getRecentLists, pushRecentList, type RecentList } from './services/recents';
 import { formatDuration, parseDuration } from './timeDuration';
@@ -977,8 +977,8 @@ export default function QuickAdd() {
       } else {
         setLoginError(res.error || 'Login failed');
       }
-    } catch {
-      setLoginError('Could not connect to server');
+    } catch (error) {
+      setLoginError(error instanceof DesktopAuthError ? error.message : 'Could not sign in.');
     } finally {
       setLoginLoading(false);
     }

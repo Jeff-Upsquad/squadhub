@@ -5577,3 +5577,5 @@ export * from './contentRoles';
 export { REMINDER_TYPE_KEY, hasReminderIntent, parseReminderTitle, reminderDescription } from './reminders';
 
 export * from './requirementWorkflow';
+
+export { formatApiFailure } from './apiFailure';
