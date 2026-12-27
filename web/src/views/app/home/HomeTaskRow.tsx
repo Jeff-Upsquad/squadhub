@@ -159,7 +159,11 @@ export function HomeLeadTask({ task: t, ...options }: RowProps) {
             <button type="button" className="op-ic" title="Mark done" aria-label={h.completeLabel} onClick={h.toggleDone}><CheckIcon size={17} width={2.2} /></button>
             <MoveButtons h={h} title={t.title} className="op-ic" />
           </div>
-          <div className="op-logged"><span className="t-stat op-num">{h.time || '0m'}</span><small>logged</small></div>
+          <div className="op-logged">
+            <span className="t-stat op-num">{h.live ? h.sessionTime : h.time || '0m'}</span>
+            <small>{h.live ? 'current' : 'logged'}</small>
+            {h.live && <small className="t-num">{h.time} total</small>}
+          </div>
           <button type="button" className="op-go" aria-label={h.timerLabel} onClick={h.toggleTimer}>
             {h.live ? <StopIcon size={12} /> : <PlayIcon size={13} />}{h.live ? 'Stop' : h.totalSecs > 0 ? 'Resume' : 'Start'}
           </button>
@@ -260,7 +264,7 @@ export function HomeDayHero({ task: t, ...options }: RowProps) {
         <div className="dy-btns">
           <button type="button" className="dy-go" data-live={h.live} aria-label={h.timerLabel} onClick={h.toggleTimer}>
             {h.live ? <StopIcon /> : <PlayIcon />}{h.live ? 'Stop' : h.totalSecs > 0 ? 'Continue' : 'Start timer'}
-            {h.time && <span className="t-num">{h.live ? h.time : `${h.time} logged`}</span>}
+            {h.time && <span className="t-num">{h.live ? `${h.sessionTime} current · ${h.time} total` : `${h.time} logged`}</span>}
           </button>
           <button type="button" className="dy-ic" title="Mark done" aria-label={h.completeLabel} onClick={h.toggleDone}><CheckIcon size={18} width={2.2} /></button>
           <button type="button" className="dy-ic" title="Move" aria-label={`Move ${t.title}`} aria-expanded={h.panel === 'move'} onClick={h.togglePanel('move')}><MoveIcon size={18} /></button>

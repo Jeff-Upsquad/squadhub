@@ -70,10 +70,12 @@ export function useTodayPlan() {
     }
     return timers.find((t) => t.taskId === item.taskId)?.startedAt ?? null;
   };
-  const secondsOf = (item: PlanItem) => {
+  const sessionSecondsOf = (item: PlanItem) => {
     const from = liveFrom(item);
-    return item.seconds + (from == null ? 0 : since(from));
+    return from == null ? 0 : since(from);
   };
+
+  const secondsOf = (item: PlanItem) => item.seconds + sessionSecondsOf(item);
 
   const current = blocks.find((b) => liveFrom(b) != null) ?? routines.find((r) => liveFrom(r) != null) ?? null;
 
@@ -103,7 +105,7 @@ export function useTodayPlan() {
   };
 
   return {
-    open, setOpen, busy, blocks, routines, current, liveFrom, secondsOf, stop, toggle,
+    open, setOpen, busy, blocks, routines, current, liveFrom, sessionSecondsOf, secondsOf, stop, toggle,
     loading: blocksQuery.isLoading || routinesQuery.isLoading,
     blocksFailed: blocksQuery.isError && !blocksQuery.data,
     routinesFailed: routinesQuery.isError && !routinesQuery.data,
@@ -119,7 +121,9 @@ export function RunningBars() {
 
 export function BlocksButton({ plan }: { plan: TodayPlan }) {
   const { current, open } = plan;
-  const clock = current ? fmtClock(plan.secondsOf(current)) : '';
+  const elapsed = current ? plan.sessionSecondsOf(current) : 0;
+  const clock = fmtClock(elapsed);
+  const total = fmtClock((current?.seconds ?? 0) + elapsed);
   return (
     <button
       type="button"
@@ -128,14 +132,14 @@ export function BlocksButton({ plan }: { plan: TodayPlan }) {
       data-on={!!current}
       onClick={() => plan.setOpen(!open)}
       title="Work blocks and routines"
-      aria-label={current ? `Work blocks and routines, ${current.title} running (${clock})` : 'Work blocks and routines'}
+      aria-label={current ? `Work blocks and routines, ${current.title} running, ${clock} current, ${total} total` : 'Work blocks and routines'}
       aria-haspopup="dialog"
       aria-expanded={open}
     >
       {current ? (
         <>
           <RunningBars />
-          <span className="wc-two"><span>{current.title}</span><b className="t-num">{clock}</b></span>
+          <span className="wc-two"><span>{current.title}</span><b className="t-num">{clock} <small>{total} total</small></b></span>
         </>
       ) : (
         <><BlocksIcon /><span>Blocks</span><ChevronIcon size={13} down /></>
