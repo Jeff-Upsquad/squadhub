@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { openWorkspace } from './services/workspace';
 import type { Notification, NotificationsReadPayload } from '@squadhub/shared';
-import { apiFetch } from './services/api';
+import { apiFetch, apiJson } from './services/api';
 
 export function useCompanionReminders(enabled: boolean) {
   const [items, setItems] = useState<Notification[]>([]);
@@ -40,11 +40,12 @@ export default function ReminderCard({ reminder: n, dismiss }: { reminder: Notif
   const act = async (action: string) => {
     setBusy(true); setError('');
     try {
-      const res = await apiFetch(`/pm/tasks/${n.reference_id}/reminder-action`, { method: 'POST', body: JSON.stringify({ notification_id: n.id, action, minutes }) });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Could not update reminder');
+      await apiJson(`/pm/tasks/${n.reference_id}/reminder-action`, {
+        method: 'POST',
+        body: JSON.stringify({ notification_id: n.id, action, minutes }),
+      }, "Couldn't update the reminder.");
       dismiss(n.id);
-    } catch (e: any) { setError(e.message); }
+    } catch (e: unknown) { setError(e instanceof Error ? e.message : "Couldn't update the reminder."); }
     finally { setBusy(false); }
   };
   return <section className="companion-reminder" role="alert">

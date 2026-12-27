@@ -48,7 +48,10 @@
     "store:allow-has",
     {
       "identifier": "http:default",
-      "allow": [{ "url": "https://*.r2.cloudflarestorage.com/*" }]
+      "allow": [
+        { "url": "https://*.r2.cloudflarestorage.com/*" },
+        { "url": "https://api.squadhub.in/*" }
+      ]
     }
   ]
 }

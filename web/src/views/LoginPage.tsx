@@ -48,7 +48,7 @@ export default function LoginPage() {
         router.replace(loginRedirect(window.location.search));
       }
     } catch (err: any) {
-      setError(err.response?.data?.error || 'Login failed');
+      setError(err.response?.data?.error || err.message || 'Login failed');
     } finally {
       setLoading(false);
     }

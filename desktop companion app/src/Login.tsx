@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { openWorkspaceSignIn, unified } from './services/workspace';
-import { login } from './services/auth';
+import { DesktopAuthError, login } from './services/auth';
 import { useAuthStore } from './stores/authStore';
 
 export default function Login() {
@@ -29,8 +29,8 @@ export default function Login() {
       } else {
         setError(res.error || 'Login failed');
       }
-    } catch {
-      setError('Could not connect to server');
+    } catch (error) {
+      setError(error instanceof DesktopAuthError ? error.message : 'Could not sign in.');
     } finally {
       setLoading(false);
     }

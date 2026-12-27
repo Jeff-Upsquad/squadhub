@@ -42,7 +42,7 @@ export default function MobileLoginView() {
       setAuth(user, access_token, refresh_token);
       router.push('/m/subscription-cards');
     } catch (err: any) {
-      setError(err.response?.data?.error || 'Login failed');
+      setError(err.response?.data?.error || err.message || 'Login failed');
     } finally {
       setLoading(false);
     }

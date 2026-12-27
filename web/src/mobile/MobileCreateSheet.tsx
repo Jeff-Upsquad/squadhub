@@ -171,11 +171,7 @@ export default function MobileCreateSheet({
       onCreated?.(task?.id);
       onClose();
     } catch (e) {
-      setError(
-        e instanceof Error && e.message
-          ? `Couldn't create the task — ${e.message}`
-          : "Couldn't create the task. Try again.",
-      );
+      setError(e instanceof Error ? e.message : "Couldn't confirm that the task was created. Check the list before trying again.");
     }
   };
 

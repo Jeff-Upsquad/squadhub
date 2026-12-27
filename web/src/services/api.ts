@@ -1,3 +1,4 @@
+import { formatApiFailure } from '@squadhub/shared';
 import axios, { AxiosError, AxiosRequestConfig } from 'axios';
 import { useAuthStore } from '../stores/authStore';
 
@@ -157,5 +158,29 @@ if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
   });
   window.addEventListener('squadhub:desktop-sign-out', () => useAuthStore.getState().logout());
 }
+
+const formattedErrors = new WeakSet<AxiosError>();
+
+api.interceptors.response.use(undefined, (error: unknown) => {
+  if (!axios.isAxiosError(error) || axios.isCancel(error) || formattedErrors.has(error)) return Promise.reject(error);
+  formattedErrors.add(error);
+
+  const { response, config } = error;
+  const message = formatApiFailure({
+    status: response?.status,
+    body: response?.data,
+    reference: response?.headers['x-request-id'],
+    method: config?.method,
+    path: config?.url,
+  });
+  error.message = message;
+  if (response) {
+    const data = response.data;
+    response.data = typeof data === 'object' && data !== null && !Array.isArray(data)
+      ? { ...data, error: message }
+      : { success: false, error: message };
+  }
+  return Promise.reject(error);
+});
 
 export default api;
