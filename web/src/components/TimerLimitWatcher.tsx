@@ -18,10 +18,10 @@ export default function TimerLimitWatcher() {
       try {
         const stopped = await latest.current();
         for (const t of stopped) {
-          showToastCard({ subtitle: 'Timer stopped after 6 hours', title: t.taskTitle, durationMs: 15_000 });
+          showToastCard({ subtitle: 'Timer stopped after 8 hours', title: t.taskTitle, durationMs: 15_000 });
         }
       } catch (err) {
-        console.error('Could not stop timers at the 6-hour limit:', err);
+        console.error('Could not stop timers at the 8-hour limit:', err);
       } finally {
         checking = false;
       }

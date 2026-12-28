@@ -93,10 +93,10 @@ export async function overlapsWorkBlockRun(
   return !!run;
 }
 
-// Task timer sessions stop at 6 hours (see MAX_TIMER_SESSION_MS on the web). The
+// Task timer sessions stop at 8 hours (see MAX_TIMER_SESSION_MS on the web). The
 // server enforces it too, so an out-of-date client can't log a forgotten timer.
 // Manually logged time is the user's own statement and isn't capped.
-export const MAX_TIMER_ENTRY_SECONDS = 6 * 60 * 60;
+export const MAX_TIMER_ENTRY_SECONDS = 8 * 60 * 60;
 
 export function capTimerSeconds(seconds: number, source: string): number {
   return source === 'timer' ? Math.min(seconds, MAX_TIMER_ENTRY_SECONDS) : seconds;
