@@ -47,7 +47,7 @@ export const MAX_PARALLEL_TIMERS = MAX_SECONDARY_TIMERS + 1;
 
 // A task timer session stops itself after this long, so a forgotten timer can't
 // log days of time. Mirrored on the server by MAX_TIMER_ENTRY_SECONDS.
-export const MAX_TIMER_SESSION_MS = 6 * 60 * 60 * 1000;
+export const MAX_TIMER_SESSION_MS = 8 * 60 * 60 * 1000;
 
 // One task's slice of a closed timer segment. Wall-clock time between two
 // timer start/stop events is divided evenly among every timer that was running
