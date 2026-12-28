@@ -230,6 +230,34 @@
 .op-tray .dy-day .dy-dim { color: rgba(255,255,255,.6); }
 .op-lead .dy-day { background: rgba(0,0,0,.06); color: #0A0A0A; }
 .op-lead .dy-day .dy-dim { color: #5C5C5C; }
+/* Move panel: --mv-ink / --mv-bg are the text and the surface behind it. */
+.dy-move { --mv-ink: var(--sh-ink); --mv-bg: var(--card); display: block; container-type: inline-size; letter-spacing: -.012em; }
+.dy-hero .dy-move { --mv-ink: var(--tabink); --mv-bg: var(--tabon); }
+.op-tray .dy-move { --mv-ink: #fff; --mv-bg: #0A0A0A; }
+.op-lead .dy-move,
+.op-rk[data-live="true"] .dy-move { --mv-ink: #0A0A0A; --mv-bg: #fff; }
+.mv-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)) auto; align-items: center; }
+.tl .mv-pick { min-height: 28px; margin: 0 -8px; padding: 0 8px; border-radius: 8px; font-size: 12px; font-weight: 400; white-space: nowrap; color: color-mix(in srgb,var(--mv-ink) 64%,transparent); }
+.tl .mv-day { min-height: 30px; font-size: 13.5px; font-weight: 600; color: color-mix(in srgb,var(--mv-ink) 88%,transparent); }
+.mv-date { margin-left: 4px; font-size: 12px; font-weight: 400; color: color-mix(in srgb,var(--mv-ink) 64%,transparent); }
+.tl .mv-pick:hover,
+.tl .mv-day[data-here] { color: var(--mv-ink); }
+.tl .mv-pick[aria-pressed="true"] { background: var(--mv-ink); color: var(--mv-bg); }
+.tl .mv-pick:not(.mv-day)[aria-pressed="true"] { font-weight: 500; }
+.mv-pick[aria-pressed="true"] .mv-date { color: color-mix(in srgb,var(--mv-bg) 72%,transparent); }
+.mv-slots,
+.mv-acts { display: flex; gap: 18px; }
+.mv-acts { align-self: end; }
+@media (min-width:768px) {
+  .tp-tile > .dy-move.dy-days { padding-left: 64px; }
+}
+@container (max-width:600px) {
+  .mv-grid { grid-template-columns: repeat(2,minmax(0,1fr)); row-gap: 8px; }
+  .mv-acts { grid-column: 1 / -1; }
+}
+@media (pointer:coarse) {
+  .tl .mv-pick { min-height: 44px; }
+}
 .op-rank { display: grid; grid-template-columns: 64px minmax(0,1fr) auto; align-items: center; min-height: 62px; padding: 0 14px 0 0; }
 .op-rk { position: relative; }
 .op-slot { position: relative; }
