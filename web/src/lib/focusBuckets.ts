@@ -7,6 +7,10 @@
 // same section.
 export type FocusBucket = 'evening' | 'night' | 'focus';
 
+// A section chosen for a later day ("Tomorrow evening"). It waits in
+// `focusPlans` and becomes the task's focusBuckets entry when that day starts.
+export interface FocusPlan { date: string; bucket: FocusBucket }
+
 // Sections on My Home that share the collapsible bucket-card header. Evening
 // and Night are triage buckets; Snoozed is a separate list rendered in the
 // same card style at the bottom of the page.

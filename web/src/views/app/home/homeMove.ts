@@ -1,0 +1,95 @@
+import type { Task } from '@squadhub/shared';
+import { computeSnoozeTargets } from '../../../hooks/useDayPlanner';
+import { useUpdateTask } from '../../../hooks/useTasks';
+import { toLocalDateKey } from '../../../lib/formatDuration';
+import type { FocusBucket, FocusPlan } from '../../../lib/focusBuckets';
+import { effectiveFocusBucket, todayKey, usePMStore } from '../../../stores/pmStore';
+
+export type MoveSlot = 'evening' | 'night';
+export interface MoveDay { name: string; iso: string; key: string }
+export interface MovePlace { key: string; slot: MoveSlot | null }
+
+/** The four days every Move panel on My Home offers. */
+export function moveDays(now = new Date()): MoveDay[] {
+  const t = computeSnoozeTargets(now);
+  return [
+    { name: 'Today', iso: t.today.iso },
+    { name: 'Tomorrow', iso: t.tomorrow.iso },
+    { name: 'Weekend', iso: t.saturday.iso },
+    { name: 'Next week', iso: t.nextMonday.iso },
+  ].map((d) => ({ ...d, key: toLocalDateKey(d.iso) }));
+}
+
+// Date-only values are already local days, not UTC midnight.
+const workDay = (t: Task) => (t.work_date ? (t.work_date.length === 10 ? t.work_date : toLocalDateKey(t.work_date)) : null);
+
+const slotOf = (bucket: FocusBucket | undefined): MoveSlot | null => (bucket === 'evening' || bucket === 'night' ? bucket : null);
+
+/** Where a task sits now, so the panel can mark it. Null when it is on none of the offered days. */
+export function currentPlace(t: Task, bucket: FocusBucket | undefined, plan: FocusPlan | undefined, inFocus: boolean): MovePlace | null {
+  // An undated starred task counts as today: that is where the Focus list shows it.
+  const key = workDay(t) ?? (inFocus ? todayKey() : null);
+  if (!key) return null;
+  if (key === todayKey()) return { key, slot: slotOf(bucket) };
+  return { key, slot: plan?.date === key ? slotOf(plan.bucket) : null };
+}
+
+/**
+ * Moves a task to a day and, optionally, that day's Evening or Night. Today's
+ * slot applies at once; a later day's slot waits in `focusPlans` until then.
+ */
+export function useMoveTask() {
+  const updateTask = useUpdateTask(null);
+  return (t: Task, day: MoveDay, slot: MoveSlot | null, { inFocus, isInProgress, datesOnly = false }: { inFocus: boolean; isInProgress: boolean; datesOnly?: boolean }) => {
+    const store = usePMStore.getState();
+    const parent = t.recurring_parent_id ?? undefined;
+    const own = store.focusBuckets[t.id];
+    const plan = store.focusPlans[t.id];
+    const template = parent ? store.recurringFocusBuckets[parent] : undefined;
+
+    if (datesOnly) {
+      store.setFocusPlan(t.id, null);
+    } else if (day.key === todayKey()) {
+      // Worked tasks need an explicit Focus placement to leave In progress.
+      const next = slot ?? (inFocus && isInProgress ? 'focus' : null);
+      if (next || plan || effectiveFocusBucket(t, store.focusBuckets, store.recurringFocusBuckets, isInProgress)) {
+        // Recurring tasks also store the section on their template, so future
+        // copies inherit it and it survives the midnight rollover.
+        store.setFocusBucket(t.id, next, parent);
+      }
+    } else {
+      if (own) store.setFocusBucket(t.id, null);
+      // Without a slot, a routine's own Evening / Night would still apply on the day.
+      const bucket = slot ?? (slotOf(template) ? 'focus' : null);
+      store.setFocusPlan(t.id, bucket ? { date: day.key, bucket } : null);
+    }
+
+    const star = (inFocus || !!slot) && !t.focused_at;
+    const redate = workDay(t) !== day.key;
+    const restorePlace = () => {
+      if (parent && usePMStore.getState().recurringFocusBuckets[parent] !== template) store.setFocusBucket(t.id, template ?? null, parent);
+      if (usePMStore.getState().focusBuckets[t.id] !== own) store.setFocusBucket(t.id, own ?? null);
+      store.setFocusPlan(t.id, plan ?? null);
+    };
+    const saved: Promise<unknown> = star || redate
+      ? updateTask.mutateAsync({
+        id: t.id,
+        ...(redate ? { work_date: day.iso } : {}),
+        ...(star ? { focused_at: new Date().toISOString() } : {}),
+      } as any).catch((err) => { restorePlace(); throw err; })
+      : Promise.resolve();
+    const undo = () => {
+      restorePlace();
+      if (star || redate) {
+        updateTask.mutate({
+          id: t.id,
+          ...(redate ? { work_date: t.work_date ?? null } : {}),
+          ...(star ? { focused_at: null } : {}),
+        } as any);
+      }
+    };
+    return { saved, undo };
+  };
+}
+
+export const placeName = (day: MoveDay, slot: MoveSlot | null) => (slot ? `${day.name} · ${slot === 'evening' ? 'Evening' : 'Night'}` : day.name);

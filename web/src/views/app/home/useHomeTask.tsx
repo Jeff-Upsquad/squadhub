@@ -7,8 +7,8 @@ import { useCompletionGate } from '../../../hooks/useCompletionGate';
 import { useParallelTimers } from '../../../hooks/useParallelTimers';
 import { useTaskTypes } from '../../../hooks/useTaskTypes';
 import { useActiveWorkBlockRun, useStopWorkBlockRun } from '../../../hooks/useWorkBlocks';
-import { computeSnoozeTargets, useFocusTask } from '../../../hooks/useDayPlanner';
-import { usePMStore, type FocusBucket } from '../../../stores/pmStore';
+import { useFocusTask } from '../../../hooks/useDayPlanner';
+import { usePMStore } from '../../../stores/pmStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { formatClock, formatTracked } from '../../../lib/formatDuration';
 import { isTaskCompleted, isTaskFocused } from '../../../lib/taskGrouping';
@@ -16,7 +16,8 @@ import { formatTaskDates } from '../pm/taskHelpers';
 import AssigneePicker from '../pm/AssigneePicker';
 import IncompleteItemsDialog from '../pm/IncompleteItemsDialog';
 import NoAssigneeCompleteDialog from '../pm/NoAssigneeCompleteDialog';
-import { SnoozeDays, DayTiles, type DayTile } from './HomeDays';
+import { MovePicker, SnoozeDays, type MoveAction } from './HomeDays';
+import { currentPlace, moveDays, placeName, useMoveTask, type MoveDay, type MoveSlot } from './homeMove';
 import { offerHomeUndo } from './homeUndo';
 
 function daysLate(iso: string | null | undefined): number {
@@ -159,39 +160,31 @@ export function useHomeTask(t: Task, {
   };
 
   // ── moving ──
-  const targets = useMemo(() => computeSnoozeTargets(), []);
-  const dateLabel = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  const moveToBucket = (next: FocusBucket | null, name: string) => {
-    const before = bucket ?? null;
-    // Recurring tasks also store the section on their template, so future
-    // copies inherit it and it survives the midnight rollover.
-    setFocusBucket(t.id, next, t.recurring_parent_id ?? undefined);
-    if (moves !== 'focus' && next && !isTaskFocused(t)) focusTask.mutate({ id: t.id, focused: true });
+  const moveTask = useMoveTask();
+  const plan = usePMStore((s) => s.focusPlans[t.id]);
+  // Recomputed on open, so a page left open overnight offers the right days.
+  const dayChoices = useMemo(() => moveDays(), [panel]);
+  const inFocus = moves === 'focus';
+  const place = inFocus && isInProgress && !bucket ? null : currentPlace(t, bucket, plan, inFocus);
+  const pickPlace = (day: MoveDay, slot: MoveSlot | null) => {
     setPanel(null);
-    offerHomeUndo(`Moved ${t.title} to ${name}`, () => setFocusBucket(t.id, before, t.recurring_parent_id ?? undefined));
-  };
-  const moveToDate = (iso: string, name: string) => {
-    const inFocus = moves === 'focus';
-    const before = { work_date: t.work_date ?? null, focused_at: t.focused_at ?? null };
-    setPanel(null);
-    if (inFocus) {
-      if (bucket) setFocusBucket(t.id, null);
-      // A future work date drops the task from the focus list; hide it now and
-      // let the refetch unmount it.
-      if (iso !== targets.today.iso) setHidden(true);
-    }
+    if (place?.key === day.key && place.slot === slot) return;
+    const { saved, undo } = moveTask(t, day, slot, { inFocus, isInProgress, datesOnly: moves === 'dates' });
+    // A future work date drops the task from the focus list; hide it now and
+    // let the refetch unmount it.
+    if (inFocus && day.key !== dayChoices[0].key) setHidden(true);
     // Promise callbacks: the row usually unmounts before the save returns, and
     // `mutate`'s own callbacks don't run for an unmounted component.
-    updateTask
-      .mutateAsync({ id: t.id, work_date: iso, ...(inFocus ? { focused_at: t.focused_at ?? new Date().toISOString() } : {}) } as any)
-      .then(
-        () => offerHomeUndo(`Moved ${t.title} to ${name}`, () => {
-          setHidden(false);
-          if (inFocus && ownBucket) setFocusBucket(t.id, ownBucket);
-          updateTask.mutate({ id: t.id, work_date: before.work_date, ...(inFocus ? { focused_at: before.focused_at } : {}) } as any);
-        }),
-        () => setHidden(false),
-      );
+    saved.then(
+      () => offerHomeUndo(`Moved ${t.title} to ${placeName(day, slot)}`, () => { setHidden(false); undo(); }),
+      () => setHidden(false),
+    );
+  };
+  const backToInProgress = () => {
+    const before = bucket ?? null;
+    setPanel(null);
+    setFocusBucket(t.id, null, t.recurring_parent_id ?? undefined);
+    offerHomeUndo(`Moved ${t.title} to In progress`, () => setFocusBucket(t.id, before, t.recurring_parent_id ?? undefined));
   };
   const removeFromFocus = () => {
     setPanel(null);
@@ -200,29 +193,13 @@ export function useHomeTask(t: Task, {
     // A running timer keeps the task visible while it is tracked.
     if (!live) dismissInProgressTask(t.id);
   };
-  const dateTiles: DayTile[] = [
-    { label: 'Today', dim: dateLabel(targets.today.iso), onPick: () => moveToDate(targets.today.iso, 'today') },
-    { label: 'Tomorrow', dim: dateLabel(targets.tomorrow.iso), onPick: () => moveToDate(targets.tomorrow.iso, 'tomorrow') },
-    { label: 'Weekend', dim: dateLabel(targets.saturday.iso), onPick: () => moveToDate(targets.saturday.iso, 'the weekend') },
-    { label: 'Next week', dim: dateLabel(targets.nextMonday.iso), onPick: () => moveToDate(targets.nextMonday.iso, 'next week') },
-  ];
-  const laterTiles: DayTile[] = [
-    { label: 'Evening', dim: 'after 3 PM', active: bucket === 'evening', onPick: () => moveToBucket('evening', 'Evening') },
-    { label: 'Night', dim: 'after 7 PM', active: bucket === 'night', onPick: () => moveToBucket('night', 'Night') },
-  ];
-  const moveTiles: DayTile[] = moves === 'dates' ? dateTiles
-    : moves !== 'focus' ? [...dateTiles, ...laterTiles]
-    : [
-      ...(isInProgress && bucket ? [{ label: 'In progress', dim: 'section', onPick: () => moveToBucket(null, 'In progress') }] : []),
-      ...(isInProgress && bucket !== 'focus' ? [{ label: 'Focus list', dim: 'section', onPick: () => moveToBucket('focus', 'Focus list') }] : []),
-      ...(!isInProgress && (bucket === 'evening' || bucket === 'night') ? [{ label: 'Focus list', dim: 'section', onPick: () => moveToBucket(null, 'Focus list') }] : []),
-      ...laterTiles.filter((tile) => !tile.active),
-      ...dateTiles,
-      { label: 'Remove', dim: 'from focus list', onPick: removeFromFocus },
-    ];
+  const moveActions: MoveAction[] = inFocus ? [
+    ...(isInProgress && bucket ? [{ label: 'In progress', title: 'Move back to In progress', onPick: backToInProgress }] : []),
+    { label: 'Remove', title: 'Remove from focus list', onPick: removeFromFocus },
+  ] : [];
 
   const days = panel === 'move'
-    ? <DayTiles tiles={moveTiles} label={`Move ${t.title}`} />
+    ? <MovePicker days={dayChoices} current={place} onPick={pickPlace} slots={moves !== 'dates'} actions={moveActions} label={`Move ${t.title}`} />
     : panel === 'snooze' ? <SnoozeDays task={t} onClose={() => setPanel(null)} /> : null;
 
   // Portaled to <body>: cards clip their overflow and sliders are transformed,

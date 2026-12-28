@@ -8,7 +8,10 @@ import { useUpdateTask } from '../../../hooks/useTasks';
 import { computeSnoozeTargets, useFocusTask } from '../../../hooks/useDayPlanner';
 import { useActiveGroupRun, useStartGroupRun, useStopGroupRun } from '../../../hooks/useGroupRuns';
 import DatePicker from '../pm/DatePicker';
-import { DayTiles, type DayTile } from './HomeDays';
+import { MovePicker, type MoveAction } from './HomeDays';
+import { currentPlace, moveDays, placeName, useMoveTask, type MoveDay, type MoveSlot } from './homeMove';
+import { offerHomeUndo } from './homeUndo';
+import { showToast } from '../../../components/Toast';
 import { openProps } from './useHomeTask';
 import { ChevronIcon, MoveIcon, OpenIcon, PlayIcon, StopIcon } from './homeUi';
 import {
@@ -56,6 +59,8 @@ export default function GroupedTaskRow({
   const setGroupRunPanel = usePMStore((s) => s.setGroupRunPanel);
   const setFocusBucket = usePMStore((s) => s.setFocusBucket);
   const focusBuckets = usePMStore((s) => s.focusBuckets);
+  const focusPlans = usePMStore((s) => s.focusPlans);
+  const moveTask = useMoveTask();
   const recurringFocusBuckets = usePMStore((s) => s.recurringFocusBuckets);
   const updateTask = useUpdateTask(null);
   const focusTask = useFocusTask();
@@ -171,6 +176,7 @@ export default function GroupedTaskRow({
   // future work_date drops a task from the focus list, so the whole group
   // slides off after the refetch.
   const snoozeTargets = useMemo(() => computeSnoozeTargets(), []);
+  const dayChoices = useMemo(() => moveDays(), [moveOpen]);
   const moveWorkDate = (e: React.MouseEvent, iso: string) => {
     e.stopPropagation();
     setMenuPos(null);
@@ -200,24 +206,22 @@ export default function GroupedTaskRow({
   };
 
   if (variant) {
-    const run = (action: (e: React.MouseEvent) => void) => (e: React.MouseEvent) => { action(e); setMoveOpen(false); };
-    const day = (label: string, target: { iso: string }): DayTile => ({
-      label,
-      dim: new Date(target.iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      onPick: run((e) => moveWorkDate(e, target.iso)),
-    });
-    const tiles: DayTile[] = [
-      ...(groupBucket ? [{ label: 'Focus list', dim: 'section', onPick: run((e) => moveTo(e, null)) }] : []),
-      ...(groupBucket !== 'evening' ? [{ label: 'Evening', dim: 'after 3 PM', onPick: run((e) => moveTo(e, 'evening')) }] : []),
-      ...(groupBucket !== 'night' ? [{ label: 'Night', dim: 'after 7 PM', onPick: run((e) => moveTo(e, 'night')) }] : []),
-      day('Today', snoozeTargets.today),
-      day('Tomorrow', snoozeTargets.tomorrow),
-      day('Weekend', snoozeTargets.saturday),
-      day('Next week', snoozeTargets.nextMonday),
-      { label: 'Pick a date', dim: `all ${row.count} tasks`, onPick: (e) => { e.stopPropagation(); setDateAnchor(e.currentTarget.getBoundingClientRect()); } },
-      { label: 'Remove', dim: 'from focus list', onPick: run(removeFromFocus) },
-    ];
     const name = row.container.name;
+    const pick = (day: MoveDay, slot: MoveSlot | null) => {
+      setMoveOpen(false);
+      const done = row.tasks.map((t) => moveTask(t, day, slot, { inFocus: true, isInProgress: variant === 'tray' }));
+      Promise.all(done.map((d) => d.saved)).then(
+        () => offerHomeUndo(`Moved ${name} to ${placeName(day, slot)}`, () => done.forEach((d) => d.undo())),
+        () => showToast('Some tasks could not be moved. Try again.', 'error'),
+      );
+    };
+    // Marked only when the whole group sits in the same place.
+    const places = variant === 'tray' ? [] : row.tasks.map((t) => currentPlace(t, effectiveFocusBucket(t, focusBuckets, recurringFocusBuckets), focusPlans[t.id], true));
+    const shared = places.length > 0 && places.every((p) => p?.key === places[0]?.key && p?.slot === places[0]?.slot) ? places[0] : null;
+    const actions: MoveAction[] = [
+      { label: 'Pick a date', title: `Pick a date for all ${row.count} tasks`, onPick: (e) => { e.stopPropagation(); setDateAnchor(e.currentTarget.getBoundingClientRect()); } },
+      { label: 'Remove', title: 'Remove from focus list', onPick: (e) => { removeFromFocus(e); setMoveOpen(false); } },
+    ];
     const count = `${row.count} ${row.count === 1 ? 'task' : 'tasks'}`;
     const chevron = (className: string) => (
       <button type="button" className={className} aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Expand'} ${name}`}
@@ -235,7 +239,7 @@ export default function GroupedTaskRow({
       <button type="button" className={className} title={isRunningHere ? 'Stop group session' : 'Start group session'}
         aria-label={`${isRunningHere ? 'Stop' : 'Start'} group session for ${name}`} onClick={toggleTimer}>{isRunningHere ? <StopIcon /> : <PlayIcon />}</button>
     );
-    const days = moveOpen && <DayTiles tiles={tiles} label={`Move group ${name}`} />;
+    const days = moveOpen && <MovePicker days={dayChoices} current={shared} onPick={pick} actions={actions} label={`Move group ${name}`} />;
     const opens = openProps(openPanel, `${name} group session`);
     return (
       <>

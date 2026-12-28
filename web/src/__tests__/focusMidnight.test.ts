@@ -90,4 +90,27 @@ describe('Focus placement across midnight', () => {
     }
     expect(usePMStore.getState().recurringFocusBuckets).toEqual({ routine: 'night' });
   });
+
+  it('applies a section planned for a later day when that day starts', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 9, 18, 12, 0));
+    const store = usePMStore.getState();
+    store.reset();
+    store.setFocusPlan('tomorrow', { date: '2026-10-19', bucket: 'evening' });
+    store.setFocusPlan('later', { date: '2026-10-24', bucket: 'night' });
+    store.setFocusPlan('replaced', { date: '2026-10-19', bucket: 'night' });
+    store.setFocusBucket('replaced', null);
+    expect(usePMStore.getState().focusBuckets).toEqual({});
+
+    vi.setSystemTime(new Date(2026, 9, 19, 0, 1));
+    store.rolloverFocusBuckets();
+    expect(usePMStore.getState().focusBuckets).toEqual({ tomorrow: 'evening' });
+    expect(usePMStore.getState().focusPlans).toEqual({ later: { date: '2026-10-24', bucket: 'night' } });
+
+    // The day itself was missed: the task is late, not in tonight's section.
+    vi.setSystemTime(new Date(2026, 9, 26, 9, 0));
+    store.rolloverFocusBuckets();
+    expect(usePMStore.getState().focusBuckets).toEqual({ tomorrow: 'focus' });
+    expect(usePMStore.getState().focusPlans).toEqual({});
+  });
 });

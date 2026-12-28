@@ -5,6 +5,7 @@ import { isTaskSnoozed } from '../../../hooks/useTaskSnoozes';
 import SnoozeMenu, { snoozePresets } from '../day-planner/SnoozeMenu';
 import { showToast } from '../../../components/Toast';
 import { offerHomeUndo } from './homeUndo';
+import type { MoveDay, MovePlace, MoveSlot } from './homeMove';
 
 export interface DayTile { label: string; dim: string; active?: boolean; onPick: (e: React.MouseEvent<HTMLButtonElement>) => void }
 
@@ -17,6 +18,49 @@ export function DayTiles({ tiles, label }: { tiles: DayTile[]; label: string }) 
           {tile.label}<span className="dy-dim t-num">{tile.dim}</span>
         </button>
       ))}
+    </div>
+  );
+}
+
+const SLOTS: { slot: MoveSlot; name: string; hint: string }[] = [
+  { slot: 'evening', name: 'Evening', hint: 'after 3 PM' },
+  { slot: 'night', name: 'Night', hint: 'after 7 PM' },
+];
+
+export interface MoveAction { label: string; title: string; onPick: (e: React.MouseEvent<HTMLButtonElement>) => void }
+
+/** The Move panel under a row: a day, or that day's Evening or Night, in one click. */
+export function MovePicker({ days, current, onPick, slots = true, actions = [], label }: {
+  days: MoveDay[]; current: MovePlace | null; onPick: (day: MoveDay, slot: MoveSlot | null) => void;
+  /** Off for rows that only reschedule. */
+  slots?: boolean; actions?: MoveAction[]; label: string;
+}) {
+  // Tomorrow and Weekend can be the same date; mark only the first.
+  const at = days.find((d) => d.key === current?.key);
+  const on = (day: MoveDay, slot: MoveSlot | null) => day === at && current?.slot === slot;
+  return (
+    <div className="dy-days dy-move" role="group" aria-label={label} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <div className="mv-grid">
+        {days.map((day) => (
+          <div key={day.name} role="group" aria-label={day.name}>
+            <button type="button" className="mv-pick mv-day" data-here={day === at || undefined} aria-pressed={on(day, null)} onClick={() => onPick(day, null)}>
+              {day.name}<span className="mv-date t-num">{shortDate(new Date(day.iso))}</span>
+            </button>
+            {slots && (
+              <div className="mv-slots">
+                {SLOTS.map(({ slot, name, hint }) => (
+                  <button key={slot} type="button" className="mv-pick" title={hint} aria-label={`${day.name} ${slot}, ${hint}`} aria-pressed={on(day, slot)} onClick={() => onPick(day, slot)}>{name}</button>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+        {actions.length > 0 && (
+          <div className="mv-acts">
+            {actions.map((a) => <button key={a.label} type="button" className="mv-pick" title={a.title} aria-label={a.title} onClick={a.onPick}>{a.label}</button>)}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

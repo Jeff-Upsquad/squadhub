@@ -22,6 +22,7 @@ import {
   effectiveFocusBucket,
   type CollapsibleFocusSection,
   type FocusBucket,
+  type FocusPlan,
 } from '../lib/focusBuckets';
 
 export { EVENING_START_HOUR, NIGHT_START_HOUR, focusBucketForMinute, effectiveFocusBucket };
@@ -246,6 +247,8 @@ interface PMState {
   // focusBuckets it survives the midnight rollover, so each day's freshly
   // spawned copy of a recurring task reappears in the same section.
   recurringFocusBuckets: Record<string, FocusBucket>;
+  // Sections chosen for a later day; applied by rolloverFocusBuckets.
+  focusPlans: Record<string, FocusPlan>;
   // Local date (todayKey) the per-instance focusBuckets were last rolled over.
   // When it goes stale, rolloverFocusBuckets moves Evening/Night tasks to Focus.
   // Explicit main Focus placements and recurringFocusBuckets stay untouched.
@@ -348,6 +351,7 @@ interface PMState {
   setLastView: (section: string, homeView: string) => void;
   toggleFocusToday: (taskId: string) => void;
   setFocusBucket: (taskId: string, bucket: FocusBucket | null, recurringParentId?: string | null) => void;
+  setFocusPlan: (taskId: string, plan: FocusPlan | null) => void;
   rolloverFocusBuckets: () => void;
   dismissInProgressTask: (taskId: string) => void;
   rolloverDismissedInProgress: () => void;
@@ -442,6 +446,7 @@ export const usePMStore = create<PMState>()(
       focusedTodayDate: todayKey(),
       focusBuckets: {},
       recurringFocusBuckets: {},
+      focusPlans: {},
       focusBucketsRolloverDate: todayKey(),
       removedFromFocusIds: [],
       dismissedInProgressIds: [],
@@ -944,13 +949,24 @@ export const usePMStore = create<PMState>()(
             else r[recurringParentId] = bucket;
             recurringFocusBuckets = r;
           }
+          // A new placement replaces one waiting for a later day.
+          const { [taskId]: _replaced, ...focusPlans } = state.focusPlans;
           return {
-            focusBuckets: next, recurringFocusBuckets,
+            focusBuckets: next, recurringFocusBuckets, focusPlans,
             ...(bucket !== null ? {
               removedFromFocusIds: state.removedFromFocusIds.filter((id) => id !== taskId),
               dismissedInProgressIds: state.dismissedInProgressIds.filter((id) => id !== taskId),
             } : {}),
           };
+        });
+        triggerSave();
+      },
+      setFocusPlan: (taskId, plan) => {
+        if (!plan && !get().focusPlans[taskId]) return;
+        set((state) => {
+          const { [taskId]: _previous, ...focusPlans } = state.focusPlans;
+          if (plan) focusPlans[taskId] = plan;
+          return { focusPlans };
         });
         triggerSave();
       },
@@ -966,10 +982,16 @@ export const usePMStore = create<PMState>()(
         set((state) => {
           if (state.focusBucketsRolloverDate === today) return state;
           changed = true;
-          const focusBuckets = Object.fromEntries(
+          const focusBuckets: Record<string, FocusBucket> = Object.fromEntries(
             Object.keys(state.focusBuckets).map((id) => [id, 'focus' as const]),
           );
-          return { focusBuckets, focusBucketsRolloverDate: today };
+          // Sections planned for today take effect; ones for a missed day lapse.
+          const focusPlans: Record<string, FocusPlan> = {};
+          for (const [id, plan] of Object.entries(state.focusPlans)) {
+            if (plan.date === today) focusBuckets[id] = plan.bucket;
+            else if (plan.date > today) focusPlans[id] = plan;
+          }
+          return { focusBuckets, focusPlans, focusBucketsRolloverDate: today };
         });
         if (changed) triggerSave();
       },
@@ -1048,6 +1070,9 @@ export const usePMStore = create<PMState>()(
         if (prefs.recurringFocusBuckets && typeof prefs.recurringFocusBuckets === 'object') {
           patch.recurringFocusBuckets = prefs.recurringFocusBuckets as Record<string, FocusBucket>;
         }
+        if (prefs.focusPlans && typeof prefs.focusPlans === 'object') {
+          patch.focusPlans = prefs.focusPlans as Record<string, FocusPlan>;
+        }
         if (typeof prefs.focusBucketsRolloverDate === 'string') {
           patch.focusBucketsRolloverDate = prefs.focusBucketsRolloverDate as string;
         }
@@ -1118,6 +1143,7 @@ export const usePMStore = create<PMState>()(
           focusedTodayDate: s.focusedTodayDate,
           focusBuckets: s.focusBuckets,
           recurringFocusBuckets: s.recurringFocusBuckets,
+          focusPlans: s.focusPlans,
           focusBucketsRolloverDate: s.focusBucketsRolloverDate,
           removedFromFocusIds: s.removedFromFocusIds,
           dismissedInProgressIds: s.dismissedInProgressIds,
@@ -1134,7 +1160,7 @@ export const usePMStore = create<PMState>()(
           sidebarSectionOrder: s.sidebarSectionOrder,
         };
       },
-      reset: () => set({ activeSpaceId: null, activeListId: null, activeFolderId: null, activeSpacePageId: null, activeTaskId: null, activeDesignFolderId: null, activeDashboardTab: null, activeSecondaryCard: null, newTasksOpen: false, newTaskFabVisible: false, homeView: 'hub', contextListId: null, viewMode: 'list', activeViewIdByList: {}, listGroupBy: 'status', myTasksOnly: false, collapsedGroups: {}, groupedExpanded: {}, focusBucketCollapsed: {}, focusBucketAutoOpenedDate: {}, sidebarSectionsExpanded: DEFAULT_SIDEBAR_SECTIONS, expandedSpaces: {}, expandedFolders: {}, expandedClients: {}, favoriteItemsOrder: [], appFavoritesOrder: [], sidebarSectionOrder: DEFAULT_SIDEBAR_SECTION_ORDER, selectedTasks: [], fadingTaskIds: new Map<string, string>(), peekTaskId: null, subtaskTrail: [], groupRunPanel: null, timers: [], timerSegmentStart: null, pausedTimers: [], pendingTimerStart: null, pendingTimeSync: [], filtersByScope: {}, quickFiltersByScope: {}, columnPrefsByScope: {}, focusedTodayIds: [], focusedTodayDate: todayKey(), focusBuckets: {}, recurringFocusBuckets: {}, focusBucketsRolloverDate: todayKey(), removedFromFocusIds: [], dismissedInProgressIds: [], dismissedInProgressDate: todayKey(), groupByScope: {}, sortByScope: {}, focusTodayScope: {}, groupDirByScope: {}, secondaryCardGroupBy: {}, todayListGroupBy: 'none', todayListView: 'list', topPriorityOrder: [], lastActiveSection: 'home', lastHomeView: 'hub' }),
+      reset: () => set({ activeSpaceId: null, activeListId: null, activeFolderId: null, activeSpacePageId: null, activeTaskId: null, activeDesignFolderId: null, activeDashboardTab: null, activeSecondaryCard: null, newTasksOpen: false, newTaskFabVisible: false, homeView: 'hub', contextListId: null, viewMode: 'list', activeViewIdByList: {}, listGroupBy: 'status', myTasksOnly: false, collapsedGroups: {}, groupedExpanded: {}, focusBucketCollapsed: {}, focusBucketAutoOpenedDate: {}, sidebarSectionsExpanded: DEFAULT_SIDEBAR_SECTIONS, expandedSpaces: {}, expandedFolders: {}, expandedClients: {}, favoriteItemsOrder: [], appFavoritesOrder: [], sidebarSectionOrder: DEFAULT_SIDEBAR_SECTION_ORDER, selectedTasks: [], fadingTaskIds: new Map<string, string>(), peekTaskId: null, subtaskTrail: [], groupRunPanel: null, timers: [], timerSegmentStart: null, pausedTimers: [], pendingTimerStart: null, pendingTimeSync: [], filtersByScope: {}, quickFiltersByScope: {}, columnPrefsByScope: {}, focusedTodayIds: [], focusedTodayDate: todayKey(), focusBuckets: {}, recurringFocusBuckets: {}, focusPlans: {}, focusBucketsRolloverDate: todayKey(), removedFromFocusIds: [], dismissedInProgressIds: [], dismissedInProgressDate: todayKey(), groupByScope: {}, sortByScope: {}, focusTodayScope: {}, groupDirByScope: {}, secondaryCardGroupBy: {}, todayListGroupBy: 'none', todayListView: 'list', topPriorityOrder: [], lastActiveSection: 'home', lastHomeView: 'hub' }),
     }),
     {
       name: 'squadhub-pm',
@@ -1162,6 +1188,7 @@ export const usePMStore = create<PMState>()(
         focusedTodayDate: state.focusedTodayDate,
         focusBuckets: state.focusBuckets,
         recurringFocusBuckets: state.recurringFocusBuckets,
+        focusPlans: state.focusPlans,
         focusBucketsRolloverDate: state.focusBucketsRolloverDate,
         removedFromFocusIds: state.removedFromFocusIds,
         dismissedInProgressIds: state.dismissedInProgressIds,
