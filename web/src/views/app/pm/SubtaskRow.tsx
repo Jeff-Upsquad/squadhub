@@ -319,7 +319,13 @@ function DateChooser({ subtask, mode, onMode, onUpdate, onClose }: {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const value = mode === 'due' ? subtask.due_date : mode === 'work' ? subtask.work_date : isTaskSnoozed(subtask) ? subtask.snoozed_until : null;
-  const selected = parseTaskDate(value);
+  const savedDate = parseTaskDate(value);
+  const [snoozeDay, setSnoozeDay] = useState(() => savedDate ?? today);
+  const [snoozeTime, setSnoozeTime] = useState(() => savedDate
+    ? `${String(savedDate.getHours()).padStart(2, '0')}:${String(savedDate.getMinutes()).padStart(2, '0')}`
+    : '');
+  const [timeError, setTimeError] = useState('');
+  const selected = mode === 'snooze' ? snoozeDay : savedDate;
   const [month, setMonth] = useState(() => new Date((selected ?? today).getFullYear(), (selected ?? today).getMonth(), 1));
   const day = (offset: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
   const nextMonday = day((8 - today.getDay()) % 7 || 7);
@@ -328,13 +334,29 @@ function DateChooser({ subtask, mode, onMode, onUpdate, onClose }: {
   const pick = (date: Date | null) => {
     if (mode === 'snooze') {
       if (!date) return;
-      const nine = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 9);
-      snooze.mutate({ id: subtask.id, until: nine.toISOString(), notify: false }, { onSuccess: onClose });
+      setSnoozeDay(date);
+      setMonth(new Date(date.getFullYear(), date.getMonth(), 1));
+      setTimeError('');
       return;
     }
     const next = date && moveToDay(date, value);
     onUpdate(mode === 'due' ? { due_date: next } : { work_date: next });
     onClose();
+  };
+  const saveSnooze = () => {
+    if (!snoozeTime || snooze.isPending) return;
+    const [hours, minutes] = snoozeTime.split(':').map(Number);
+    const until = new Date(snoozeDay.getFullYear(), snoozeDay.getMonth(), snoozeDay.getDate(), hours, minutes);
+    if (until.getHours() !== hours || until.getMinutes() !== minutes) {
+      setTimeError('That time is unavailable on the selected date.');
+      return;
+    }
+    if (until.getTime() <= Date.now()) {
+      setTimeError('Choose a time that is still in the future.');
+      return;
+    }
+    setTimeError('');
+    snooze.mutate({ id: subtask.id, until: until.toISOString(), notify: false }, { onSuccess: onClose });
   };
   const step = (by: number) => setMonth(new Date(month.getFullYear(), month.getMonth() + by, 1));
 
@@ -360,7 +382,7 @@ function DateChooser({ subtask, mode, onMode, onUpdate, onClose }: {
             className="t-num"
             aria-label={d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}
             aria-pressed={selected?.toDateString() === d.toDateString()}
-            disabled={mode === 'snooze' && (d <= today || snooze.isPending)}
+            disabled={mode === 'snooze' && (d < today || snooze.isPending)}
             data-out={d.getMonth() !== month.getMonth() || undefined}
             data-td={d.getTime() === today.getTime() || undefined}
             onClick={() => pick(d)}
@@ -368,11 +390,35 @@ function DateChooser({ subtask, mode, onMode, onUpdate, onClose }: {
         ))}
       </div>
       <div className="tx-qk">
-        {quick.filter(([label]) => mode !== 'snooze' || label !== 'Today').map(([label, date]) => (
+        {quick.map(([label, date]) => (
           <button key={label} type="button" disabled={snooze.isPending} onClick={() => pick(date)}>{label}</button>
         ))}
         {mode !== 'snooze' && <button type="button" className="tx-cz" disabled={!value} onClick={() => pick(null)}>Clear</button>}
       </div>
+      {mode === 'snooze' && (
+        <form className="tx-snooze-time" onSubmit={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          saveSnooze();
+        }}>
+          <label>
+            Time for {snoozeDay.toLocaleDateString([], { month: 'short', day: 'numeric' })}
+            <input
+              type="time"
+              value={snoozeTime}
+              required
+              disabled={snooze.isPending}
+              aria-invalid={Boolean(timeError)}
+              onChange={(event) => {
+                setSnoozeTime(event.target.value);
+                setTimeError('');
+              }}
+            />
+          </label>
+          <button type="submit" className="tx-go" disabled={!snoozeTime || snooze.isPending}>Snooze</button>
+        </form>
+      )}
+      {timeError && <p className="tx-pn tx-late" role="alert">{timeError}</p>}
       {snooze.isError && <p className="tx-pn tx-late" role="alert">Could not change the snooze. Try again.</p>}
     </>
   );
