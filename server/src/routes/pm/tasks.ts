@@ -2148,6 +2148,127 @@ async function handleTaskCompletionDependencies(taskId: string, userId: string, 
   }
 }
 
+/**
+ * When the last open subtask of a task is completed, mark the parent as
+ * unblocked the same way a completed blocker unblocks a waiting task — and
+ * undo that when a subtask is reopened (unless the parent was moved since).
+ */
+export async function handleSubtaskCompletionUnblock(taskId: string, userId: string, isCompleted: boolean): Promise<void> {
+  try {
+    const { data: subtask } = await supabaseAdmin
+      .from('tasks')
+      .select('id, parent_task_id')
+      .eq('id', taskId)
+      .maybeSingle();
+    const parentId = (subtask as any)?.parent_task_id as string | null | undefined;
+    if (!parentId) return;
+
+    const { data: parent } = await supabaseAdmin
+      .from('tasks')
+      .select('id, status, list_id, metadata')
+      .eq('id', parentId)
+      .maybeSingle();
+    if (!parent) return;
+
+    const parentStatus = ((parent as any).status || '') as string;
+    const parentListId = ((parent as any).list_id || null) as string | null;
+    const meta = { ...(((parent as any).metadata || {}) as Record<string, any>) };
+
+    if (isCompleted) {
+      const parentDone = await isTaskStatusDone(parentListId, parentStatus);
+      if (parentDone || parentStatus.trim().toLowerCase() === 'cancelled') return;
+      // Already waiting on another blocker or marked unblocked.
+      if (parentStatus === 'waiting_on_dependency' || parentStatus === 'unblocked') return;
+      if (meta.dependency_unblocked_at || meta.auto_unblocked_stage) return;
+
+      const { data: subtasks } = await supabaseAdmin
+        .from('tasks')
+        .select('id, status, list_id')
+        .eq('parent_task_id', parentId);
+      for (const s of (subtasks || []) as any[]) {
+        if (!(await isTaskStatusDone(s.list_id || parentListId, s.status))) return;
+      }
+
+      const info = await getListStageInfo(parentListId);
+      const parked = { ...meta };
+      if (parentStatus && !info.placeholders.has(parentStatus)) parked.original_status = parentStatus;
+      delete parked.auto_unblocked_stage;
+      delete parked.dependency_unblocked_at;
+      delete parked.subtask_unblocked_at;
+      const next = await unblockedPatch({ status: parentStatus, list_id: parentListId, metadata: parked });
+      const now = new Date().toISOString();
+      next.metadata.dependency_unblocked_at = now;
+      next.metadata.subtask_unblocked_at = now;
+
+      const { data: updated, error } = await supabaseAdmin
+        .from('tasks')
+        .update({ status: next.status, metadata: next.metadata, last_modified_by: userId })
+        .eq('id', parentId)
+        .eq('status', parentStatus)
+        .select('id')
+        .maybeSingle();
+      if (error) throw error;
+      if (!updated) return;
+
+      if (next.status !== parentStatus) {
+        await logTaskActivity(parentId, userId, [
+          {
+            event_type: 'field_change',
+            field: 'status',
+            old_value: parentStatus,
+            new_value: next.status,
+          },
+        ]);
+      }
+      return;
+    }
+
+    // A subtask was reopened: undo an untouched subtask-driven unblock.
+    if (!meta.subtask_unblocked_at) return;
+
+    if (meta.auto_unblocked_stage && parentStatus === meta.auto_unblocked_stage) {
+      const nextMeta = { ...meta };
+      delete nextMeta.auto_unblocked_stage;
+      delete nextMeta.dependency_unblocked_at;
+      delete nextMeta.subtask_unblocked_at;
+      await supabaseAdmin
+        .from('tasks')
+        .update({ metadata: nextMeta, last_modified_by: userId })
+        .eq('id', parentId)
+        .eq('status', parentStatus);
+      return;
+    }
+
+    if (parentStatus === 'unblocked') {
+      const prev = typeof meta.original_status === 'string' && meta.original_status !== 'unblocked'
+        ? meta.original_status
+        : null;
+      const nextMeta = { ...meta };
+      delete nextMeta.auto_unblocked_stage;
+      delete nextMeta.dependency_unblocked_at;
+      delete nextMeta.subtask_unblocked_at;
+      delete nextMeta.original_status;
+      await supabaseAdmin
+        .from('tasks')
+        .update({ ...(prev ? { status: prev } : {}), metadata: nextMeta, last_modified_by: userId })
+        .eq('id', parentId)
+        .eq('status', parentStatus);
+      if (prev) {
+        await logTaskActivity(parentId, userId, [
+          {
+            event_type: 'field_change',
+            field: 'status',
+            old_value: parentStatus,
+            new_value: prev,
+          },
+        ]);
+      }
+    }
+  } catch (err) {
+    console.error('Error handling subtask completion unblock:', err);
+  }
+}
+
 // GET /pm/tasks/:id/relationships — get waiting_on and blocks tasks
 router.get('/tasks/:id/relationships', async (req: Request, res: Response) => {
   try {
@@ -2305,6 +2426,7 @@ router.post('/tasks/:id/relationships', async (req: Request, res: Response) => {
       const parked = { ...meta };
       if (task.status && !info.placeholders.has(task.status)) parked.original_status = task.status;
       delete parked.auto_unblocked_stage;
+      delete parked.subtask_unblocked_at;
       if (!blockerDone) {
         delete parked.dependency_unblocked_at;
         return { status: 'waiting_on_dependency', metadata: parked };
@@ -2497,6 +2619,7 @@ router.post('/tasks/:id/reminder-action', async (req: Request, res: Response) =>
     await logTaskActivity(task.id, req.userId!, [{ event_type: 'field_change', field: action === 'complete' ? 'status' : 'due_date', old_value: action === 'complete' ? task.status : task.due_date, new_value: action === 'complete' ? data.status : data.due_date }]);
     if (action === 'complete') await Promise.allSettled([
       recordWorkBlockCompletionIfActive(req.userId!, task.id), recordGroupRunCompletionIfActive(req.userId!, task.id),
+      handleSubtaskCompletionUnblock(task.id, req.userId!, true),
     ]);
     res.json({ success: true, data });
   } catch (err) {
@@ -2931,8 +3054,13 @@ router.put('/tasks/:id', async (req: Request, res: Response) => {
       } else {
         delete nextMeta.original_status;
       }
-      // A manual status change ends the "auto-returned from WAITING" link.
-      if (body.status !== priorStatus) delete nextMeta.auto_unblocked_stage;
+      // A manual status change ends the "auto-returned from WAITING" link and
+      // clears any auto-unblock marker (so it leaves the Home Unblocked card).
+      if (body.status !== priorStatus) {
+        delete nextMeta.auto_unblocked_stage;
+        delete nextMeta.dependency_unblocked_at;
+        delete nextMeta.subtask_unblocked_at;
+      }
       updatePayload.metadata = nextMeta;
     } else if (body.metadata !== undefined || movedStamp) {
       updatePayload.metadata = nextMeta;
@@ -2994,10 +3122,12 @@ router.put('/tasks/:id', async (req: Request, res: Response) => {
           recordWorkBlockCompletionIfActive(req.userId!, id),
           recordGroupRunCompletionIfActive(req.userId!, id),
           handleTaskCompletionDependencies(id, req.userId!, true),
+          handleSubtaskCompletionUnblock(id, req.userId!, true),
         ]);
       } else if (!isNowDone && wasDone) {
         await Promise.allSettled([
           handleTaskCompletionDependencies(id, req.userId!, false),
+          handleSubtaskCompletionUnblock(id, req.userId!, false),
         ]);
       }
     }
