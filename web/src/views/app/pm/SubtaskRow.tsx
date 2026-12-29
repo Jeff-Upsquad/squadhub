@@ -308,6 +308,22 @@ function SnoozeList({ subtask, snoozed, onPickDate, onClose }: { subtask: Task; 
   );
 }
 
+function pad2(n: number) { return String(n).padStart(2, '0'); }
+function nextSnoozeTime(now: Date) {
+  const next = new Date(now.getTime() + 30 * 60_000);
+  if (next.toDateString() !== now.toDateString()) return `${pad2(now.getHours())}:55`;
+  next.setMinutes(Math.ceil(next.getMinutes() / 5) * 5, 0, 0);
+  return `${pad2(next.getHours())}:${pad2(next.getMinutes())}`;
+}
+function timeParts(time: string) {
+  const [hours, minutes] = time.split(':').map(Number);
+  return { hour12: hours % 12 || 12, minute: minutes, meridiem: hours >= 12 ? 'PM' : 'AM' };
+}
+function formatSnoozeTime(hour12: number, minute: number, meridiem: string) {
+  const hours = meridiem === 'AM' ? (hour12 === 12 ? 0 : hour12) : (hour12 === 12 ? 12 : hour12 + 12);
+  return `${pad2(hours)}:${pad2(minute)}`;
+}
+
 function DateChooser({ subtask, mode, onMode, onUpdate, onClose }: {
   subtask: Task;
   mode: DateMode;
@@ -322,9 +338,14 @@ function DateChooser({ subtask, mode, onMode, onUpdate, onClose }: {
   const savedDate = parseTaskDate(value);
   const [snoozeDay, setSnoozeDay] = useState(() => savedDate ?? today);
   const [snoozeTime, setSnoozeTime] = useState(() => savedDate
-    ? `${String(savedDate.getHours()).padStart(2, '0')}:${String(savedDate.getMinutes()).padStart(2, '0')}`
-    : '');
+    ? `${pad2(savedDate.getHours())}:${pad2(savedDate.getMinutes())}`
+    : nextSnoozeTime(now));
   const [timeError, setTimeError] = useState('');
+  const { hour12, minute, meridiem } = timeParts(snoozeTime);
+  const setTime = (next: { hour12?: number; minute?: number; meridiem?: string }) => {
+    setSnoozeTime(formatSnoozeTime(next.hour12 ?? hour12, next.minute ?? minute, next.meridiem ?? meridiem));
+    setTimeError('');
+  };
   const selected = mode === 'snooze' ? snoozeDay : savedDate;
   const [month, setMonth] = useState(() => new Date((selected ?? today).getFullYear(), (selected ?? today).getMonth(), 1));
   const day = (offset: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
@@ -343,14 +364,9 @@ function DateChooser({ subtask, mode, onMode, onUpdate, onClose }: {
     onUpdate(mode === 'due' ? { due_date: next } : { work_date: next });
     onClose();
   };
-  const saveSnooze = (timeValue: string) => {
+  const saveSnooze = () => {
     if (snooze.isPending) return;
-    setSnoozeTime(timeValue);
-    if (!timeValue) {
-      setTimeError('Choose a time to snooze until.');
-      return;
-    }
-    const [hours, minutes] = timeValue.split(':').map(Number);
+    const [hours, minutes] = snoozeTime.split(':').map(Number);
     const until = new Date(snoozeDay.getFullYear(), snoozeDay.getMonth(), snoozeDay.getDate(), hours, minutes);
     if (until.getHours() !== hours || until.getMinutes() !== minutes) {
       setTimeError('That time is unavailable on the selected date.');
@@ -404,24 +420,39 @@ function DateChooser({ subtask, mode, onMode, onUpdate, onClose }: {
         <form className="tx-snooze-time" onSubmit={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          const input = event.currentTarget.elements.namedItem('snoozeTime');
-          saveSnooze(input instanceof HTMLInputElement ? input.value : snoozeTime);
+          saveSnooze();
         }}>
-          <label>
-            Time for {snoozeDay.toLocaleDateString([], { month: 'short', day: 'numeric' })}
-            <input
-              type="time"
-              name="snoozeTime"
-              value={snoozeTime}
-              required
-              disabled={snooze.isPending}
-              aria-invalid={Boolean(timeError)}
-              onChange={(event) => {
-                setSnoozeTime(event.target.value);
-                setTimeError('');
-              }}
-            />
-          </label>
+          <div className="tx-snooze-pick">
+            <span>Time for {snoozeDay.toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>
+            <div className="tx-snooze-fields">
+              <select
+                aria-label="Hour"
+                value={hour12}
+                disabled={snooze.isPending}
+                onChange={(event) => setTime({ hour12: Number(event.target.value) })}
+              >
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((h) => <option key={h} value={h}>{pad2(h)}</option>)}
+              </select>
+              <span className="tx-snooze-sep" aria-hidden>:</span>
+              <select
+                aria-label="Minute"
+                value={minute}
+                disabled={snooze.isPending}
+                onChange={(event) => setTime({ minute: Number(event.target.value) })}
+              >
+                {Array.from({ length: 60 }, (_, m) => m).map((m) => <option key={m} value={m}>{pad2(m)}</option>)}
+              </select>
+              <select
+                aria-label="AM or PM"
+                value={meridiem}
+                disabled={snooze.isPending}
+                onChange={(event) => setTime({ meridiem: event.target.value })}
+              >
+                <option value="AM">AM</option>
+                <option value="PM">PM</option>
+              </select>
+            </div>
+          </div>
           <button type="submit" className="tx-go" disabled={snooze.isPending}>Snooze</button>
         </form>
       )}
