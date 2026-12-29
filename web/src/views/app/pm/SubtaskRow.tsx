@@ -343,9 +343,14 @@ function DateChooser({ subtask, mode, onMode, onUpdate, onClose }: {
     onUpdate(mode === 'due' ? { due_date: next } : { work_date: next });
     onClose();
   };
-  const saveSnooze = () => {
-    if (!snoozeTime || snooze.isPending) return;
-    const [hours, minutes] = snoozeTime.split(':').map(Number);
+  const saveSnooze = (timeValue: string) => {
+    if (snooze.isPending) return;
+    setSnoozeTime(timeValue);
+    if (!timeValue) {
+      setTimeError('Choose a time to snooze until.');
+      return;
+    }
+    const [hours, minutes] = timeValue.split(':').map(Number);
     const until = new Date(snoozeDay.getFullYear(), snoozeDay.getMonth(), snoozeDay.getDate(), hours, minutes);
     if (until.getHours() !== hours || until.getMinutes() !== minutes) {
       setTimeError('That time is unavailable on the selected date.');
@@ -399,12 +404,14 @@ function DateChooser({ subtask, mode, onMode, onUpdate, onClose }: {
         <form className="tx-snooze-time" onSubmit={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          saveSnooze();
+          const input = event.currentTarget.elements.namedItem('snoozeTime');
+          saveSnooze(input instanceof HTMLInputElement ? input.value : snoozeTime);
         }}>
           <label>
             Time for {snoozeDay.toLocaleDateString([], { month: 'short', day: 'numeric' })}
             <input
               type="time"
+              name="snoozeTime"
               value={snoozeTime}
               required
               disabled={snooze.isPending}
@@ -415,7 +422,7 @@ function DateChooser({ subtask, mode, onMode, onUpdate, onClose }: {
               }}
             />
           </label>
-          <button type="submit" className="tx-go" disabled={!snoozeTime || snooze.isPending}>Snooze</button>
+          <button type="submit" className="tx-go" disabled={snooze.isPending}>Snooze</button>
         </form>
       )}
       {timeError && <p className="tx-pn tx-late" role="alert">{timeError}</p>}
