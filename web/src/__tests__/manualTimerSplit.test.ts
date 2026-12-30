@@ -62,7 +62,7 @@ describe('manual timer split with running timers', () => {
 
     // Task A's second segment (2:30 PM to 3:00 PM = 30 minutes = 1800s)
     expect(stopRes!.shares).toEqual([
-      { taskId: 'task-a', listId: 'list-1', startedAt: t230pm, seconds: 1800 },
+      { taskId: 'task-a', listId: 'list-1', startedAt: t230pm, seconds: 1800, managedSegment: 1 },
     ]);
 
     // Total time for Task A = 900s (15m from overlap) + 1800s (30m from solo run) = 2700s (45m)
@@ -106,7 +106,7 @@ describe('manual timer split with running timers', () => {
     // Stop Task A at 3:00 PM -> gets 2:45 to 3:00 = 15m (900s)
     const stopRes = usePMStore.getState().stopParallelTimer('task-a');
     expect(stopRes!.shares).toEqual([
-      { taskId: 'task-a', listId: 'list-1', startedAt: t245pm, seconds: 900 },
+      { taskId: 'task-a', listId: 'list-1', startedAt: t245pm, seconds: 900, managedSegment: 1 },
     ]);
 
     // Total Task A: 15m + 15m + 15m = 45m (2700s)

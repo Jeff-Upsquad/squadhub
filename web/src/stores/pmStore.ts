@@ -55,6 +55,8 @@ export const MAX_TIMER_SESSION_MS = 8 * 60 * 60 * 1000;
 // through that segment; callers persist each share as a task time entry.
 export interface TimerShare {
   exclusiveSegment?: boolean;
+  /** How many timers shared this segment; set when the phone could have stopped it. */
+  managedSegment?: number;
   taskId: string;
   listId: string;
   /** Segment start (ms epoch) — becomes the time entry's started_at. */
@@ -71,6 +73,8 @@ export interface ManualSplitResult {
 
 export interface PendingTimeSyncItem {
   exclusiveSegment?: boolean;
+  /** How many timers shared this segment; set when the phone could have stopped it. */
+  managedSegment?: number;
   id: string;
   taskId: string;
   listId: string;
@@ -100,10 +104,12 @@ export interface PendingTimerStart {
 function closeSegmentShares(timers: TimerState[], segmentStart: number | null, now: number): TimerShare[] {
   if (!timers.length || segmentStart === null) return [];
   const elapsed = (now - segmentStart) / 1000;
+  const managed = timers.every(timer => timer.allowDetachedStop);
   if (timers.length === 1) {
     const [timer] = timers;
     const seconds = Math.round(elapsed);
     return seconds < 1 ? [] : [{ taskId: timer.taskId, listId: timer.listId, startedAt: segmentStart, seconds,
+      ...(managed ? { managedSegment: timers.length } : {}),
       ...(timer.allowDetachedStop && segmentStart === timer.startedAt && !timer.elapsedBefore
         ? { exclusiveSegment: true } : {}) }];
   }
@@ -116,6 +122,7 @@ function closeSegmentShares(timers: TimerState[], segmentStart: number | null, n
     listId: timer.listId,
     startedAt: segmentStart,
     stoppedAt: now,
+    ...(managed ? { managedSegment: timers.length } : {}),
     seconds: perTimer + (index < remainder ? 1 : 0),
   })).filter((share) => share.seconds > 0);
 }
@@ -787,6 +794,7 @@ export const usePMStore = create<PMState>()(
             startedAt: s.startedAt,
             stoppedAt: s.stoppedAt,
             exclusiveSegment: s.exclusiveSegment,
+            managedSegment: s.managedSegment,
             seconds: s.seconds,
             createdAt: now,
           }));

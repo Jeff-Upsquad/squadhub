@@ -1,6 +1,6 @@
 import type { RequirementReview } from './requirementWorkflow';
 export * from './taskTimerBridge';
-import type { CompanionTaskTimer, CompanionTimerSnapshot, CompanionTimerCommand, CompanionTimerReply } from './taskTimerBridge';
+import type { CompanionTaskTimer, CompanionTimerSnapshot, CompanionTimerCommand, CompanionTimerReply, CompanionTimerSegment } from './taskTimerBridge';
 import { SPECIALIST_ROLES } from './contentRoles';
 import type { SquadBotHomeApp } from '@squad-bots/core/types';
 // ============================================================
@@ -2151,7 +2151,7 @@ export interface ServerToClientEvents {
 }
 
 export interface ClientToServerEvents {
-  companion_timer_publish: (timers: CompanionTaskTimer[]) => void;
+  companion_timer_publish: (timers: CompanionTaskTimer[], segment?: CompanionTimerSegment) => void;
   companion_timer_unpublish: () => void;
   companion_timer_watch: () => void;
   companion_timer_control: (command: CompanionTimerCommand, reply: (result: CompanionTimerReply) => void) => void;
