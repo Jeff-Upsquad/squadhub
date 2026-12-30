@@ -3,6 +3,7 @@ import { Server as HttpServer } from 'http';
 import { Server, Socket } from 'socket.io';
 import { config } from '../config';
 import { installCompanionTimers } from './companionTimers';
+import { stopDisconnectedCompanionTimer } from '../utils/companionTimerSave';
 import { supabaseAdmin, supabaseAuth } from '../supabase';
 import { sendPartnerPush } from '../push/partnerPush';
 import { sendWebPush } from '../push/webPush';
@@ -94,7 +95,7 @@ export function setupSocketIO(httpServer: HttpServer) {
   socketAccountSweep.unref();
   io.engine.on('close', () => clearInterval(socketAccountSweep));
 
-  installCompanionTimers(io);
+  installCompanionTimers(io, undefined, stopDisconnectedCompanionTimer);
 
   io.on('connection', async (socket: Socket) => {
     const userId = (socket as any).userId as string;

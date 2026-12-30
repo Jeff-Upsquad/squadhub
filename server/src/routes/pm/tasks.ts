@@ -14,6 +14,7 @@ import { copiedFieldsChanged, removeTomorrowCopy, spawnRoutineInstance, syncTomo
 import { validateWorkRange } from '../../utils/taskWorkRange';
 import { todayIST } from '../../utils/ist';
 import { logTaskTimeEntry, capTimerSeconds, MAX_TIMER_ENTRY_SECONDS, ensureAssigneeOnTimeLogged, addDailyWorkSeconds, overlapsWorkBlockRun, getOverlappingWorkBlockRun, consolidateContiguousEntries } from '../../utils/taskTime';
+import { closeCompanionSegment } from '../../utils/companionTimerSave';
 import { getExcludedTaskIds } from '../../utils/taskViewReporting';
 import { logTaskActivity, type TaskActivityEvent } from '../../utils/taskActivity';
 import { getUserSkillLevel, checkLoggedTimeChange, isUserAdmin } from '../../utils/skills';
@@ -1247,6 +1248,23 @@ router.get('/tasks/my-time-entries', async (req: Request, res: Response) => {
   }
 });
 
+// A reconnecting browser uses this receipt to discard an already saved clock.
+router.get('/tasks/:id/companion-segment-stop', async (req: Request, res: Response) => {
+  const parsed = z.string().datetime().safeParse(req.query.started_at);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, error: 'Invalid segment start' });
+    return;
+  }
+  const { data, error } = await supabaseAdmin.from('companion_timer_segment_receipts')
+    .select('stopped_at').eq('user_id', req.userId!).eq('task_id', req.params.id as string)
+    .eq('started_at', parsed.data).maybeSingle();
+  if (error) {
+    res.status(500).json({ success: false, error: 'Could not check the timer' });
+    return;
+  }
+  res.json({ success: true, data });
+});
+
 // POST /pm/tasks/:id/time-entries — record one timer session. Creates a row
 // in task_time_entries AND atomically bumps tasks.time_tracked so existing
 // aggregate UIs (task detail "Logged" field) stay in sync.
@@ -1258,12 +1276,13 @@ const createTimeEntrySchema = z.object({
   duration_seconds: z.number().int().min(1, 'Negative time entries are disabled'),
   note: z.string().trim().max(500).optional().nullable(),
   source: z.enum(['timer', 'manual']).optional(),
+  exclusive_segment: z.boolean().optional(),
 });
 
 router.post('/tasks/:id/time-entries', async (req: Request, res: Response) => {
   try {
     const taskId = req.params.id as string;
-    const { started_at, stopped_at, duration_seconds: requestedSeconds, note, source } = createTimeEntrySchema.parse(req.body);
+    const { started_at, stopped_at, duration_seconds: requestedSeconds, note, source, exclusive_segment } = createTimeEntrySchema.parse(req.body);
     const duration_seconds = capTimerSeconds(requestedSeconds, source ?? 'timer');
 
     // Access control: caller must have access to the task's list.
@@ -1308,6 +1327,12 @@ router.post('/tasks/:id/time-entries', async (req: Request, res: Response) => {
     ).toISOString();
     const overlappingWbRun = await getOverlappingWorkBlockRun(req.userId!, started_at, stoppedAt);
     const withinBlock = !!overlappingWbRun;
+
+    if (exclusive_segment && !stopped_at && source !== 'manual' && !note && userLevel && meetsAccessLevel(userLevel, 'member') && !overlappingWbRun) {
+      const result = await closeCompanionSegment(req.userId!, taskId, started_at, duration_seconds);
+      res.json({ success: true, data: { id: result.id } });
+      return;
+    }
 
     const result = await logTaskTimeEntry({
       taskId,
