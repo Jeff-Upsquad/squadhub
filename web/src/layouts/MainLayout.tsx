@@ -1692,6 +1692,7 @@ export default function MainLayout() {
           // Emergencies + running timers share one in-flow strip (no tab bar
           // on mobile, so timers always live here).
           banner={<EmergencyBanner after={<ActiveTimerTiles />} />}
+          homeBanner={<EmergencyBanner />}
         />
 
         <TimerConflictDialog />

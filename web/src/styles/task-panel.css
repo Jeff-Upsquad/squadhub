@@ -1,5 +1,5 @@
-/* Desktop task panel (views/app/pm/TaskDetailPanel.tsx). Everything is scoped to
-   `.tdx`; the phone layout keeps its own `td-*` styles. */
+/* Task panel (views/app/pm/TaskDetailPanel.tsx): a slider on desktop, full screen
+   on phones ([data-phone], at the end). Everything is scoped to `.tdx`. */
 @layer base {
   :where(.tdx) button { font: inherit; border: 0; background: none; color: inherit; cursor: pointer; padding: 0; text-align: left; }
   :where(.tdx) svg { display: block; flex: none; }
@@ -510,3 +510,151 @@
   .tx-sr .tx-hv { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .tdx { transition: none; } }
+
+/* ── Phones: the same panel, full screen ──
+   One page that scrolls, with the composer and the timer fixed below it. */
+.slide-root[data-phone]:has(> .tdx) { z-index: 95; }
+.tdx[data-phone] {
+  inset: 0; width: 100%; max-width: none; border-radius: 0; font-size: 14px;
+  padding-top: env(safe-area-inset-top, 0px); box-shadow: -14px 0 40px rgba(0,0,0,.18);
+}
+.tdx[data-phone] .tx-hd { gap: 2px; height: auto; padding: 10px 12px 8px 6px; }
+.tdx[data-phone] .tx-hd .tx-ib { width: 44px; height: 44px; }
+.tx-crumb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; }
+.tdx[data-phone] .tx-tb { height: 44px; padding: 0 2px; }
+.tdx[data-phone] .tx-tb .tx-ib svg { width: 20px; height: 20px; }
+.tdx[data-phone] .td-more-menu-panel { top: 50px; width: 230px; }
+.tdx[data-phone] .td-more-menu-item { min-height: 46px; font-size: 14.5px; }
+/* The list pickers open from the ⋮ menu: only their popup shows, under the header. */
+.tdx[data-phone] .tx-lists { position: absolute; top: 100%; left: 14px; right: 14px; }
+.tdx[data-phone] .tx-lists > * { position: static; }
+.tdx[data-phone] .tx-lists > * > .tx-ib { display: none !important; }
+.tdx[data-phone] .tx-lists > * > :not(.tx-ib) { left: 0; right: 0; width: auto; margin-top: 0; }
+
+.tdx[data-phone] .tx-body { display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.tdx[data-phone] .tx-body > * { flex: none; }
+.tdx[data-phone] .tx-main { overflow: visible; padding: 8px 14px 11px; }
+
+/* Title: the tick sits beside the name, the description runs the full width. */
+.tdx[data-phone] .tx-hw { grid-template-columns: 35px minmax(0,1fr); column-gap: 0; margin: 0; padding: 0 4px 4px; }
+.tdx[data-phone] .tx-ln { display: none; }
+.tdx[data-phone] .tx-cx { grid-column: 1 / -1; flex-direction: column; align-items: flex-start; min-height: 0; margin-bottom: 5px; font-size: 13px; }
+.tdx[data-phone] :is(.tx-cx, .tx-path) .tx-pa { height: 28px; }
+.tdx[data-phone] .tx-em { width: 18px; height: 18px; margin-right: 1px; font-size: 10.5px; font-style: normal; }
+.tdx[data-phone] .tx-al { max-width: 100%; padding: 0; border: 0; overflow: hidden; }
+.tdx[data-phone] .tx-al .tx-ib { width: 32px; height: 32px; }
+.tdx[data-phone] .tx-name { display: contents; }
+.tdx[data-phone] .tx-name > * { grid-column: 1 / -1; }
+.tdx[data-phone] .tx-name > :first-child { grid-column: 2; }
+.tdx[data-phone] .tx-hw .tx-tk { justify-self: start; width: 44px; height: 44px; margin: -5px 0 0 -9px; }
+.tdx[data-phone] .tx-hw .tx-tk > span { width: 27px; height: 27px; }
+.tdx[data-phone] .tx-ed { margin: 0; padding: 0; border-radius: 6px; }
+.tdx[data-phone] .tx-ed:hover { background: none; }
+.tdx[data-phone] .tx-tt { padding: 2px 0; font-size: 25px; line-height: 31px; letter-spacing: -.034em; }
+.tdx[data-phone] .tx-dd { margin-top: 8px; font-size: 14.5px; line-height: 22px; }
+.tdx[data-phone] textarea.tx-ed { width: 100%; padding: 4px 8px; border-radius: 11px; }
+.tdx[data-phone] textarea.tx-dd { font-size: 16px; }
+.tdx[data-phone] .tx-more { justify-self: start; min-height: 44px; margin-bottom: -10px; font-size: 13px; }
+
+/* Stage and status, then the key facts */
+.tdx[data-phone] .tx-main > * { order: 1; }
+.tdx[data-phone] .tx-main > .tx-fx { order: 2; }
+.tdx[data-phone] .stg-v { flex-wrap: nowrap; gap: 8px; }
+.tdx[data-phone] .stg-stage { flex: none; max-width: 48%; height: 44px; gap: 7px; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 20%, transparent); }
+.tdx[data-phone] .stg-stage-dot { width: 8px; height: 8px; }
+.tdx[data-phone] .stg-seg { flex: 1 1 0; flex-wrap: nowrap; min-width: 0; height: 44px; overflow-x: auto; scrollbar-width: none; }
+.tdx[data-phone] .stg-status { flex: 1 1 auto; justify-content: center; height: 38px; padding: 0 8px; font-weight: 600; white-space: nowrap; }
+.tdx[data-phone] .stg-status > .stg-status-dot { display: none; }
+@media (max-width: 374px) { .tdx[data-phone] .stg-status { padding: 0 5px; font-size: 12px; } }
+.tdx[data-phone] .tx-fx { border-radius: 22px; overflow: hidden; }
+.tdx[data-phone] .tx-fx > div { min-width: 0; padding: 12px 15px 13px; }
+.tdx[data-phone] .tx-fx .tx-l { font-size: 12.5px; line-height: 16px; }
+.tdx[data-phone] .tx-fx .tx-l button { overflow: hidden; text-overflow: ellipsis; }
+.tdx[data-phone] .tx-fx .tx-b { margin-top: 2px; font-size: 20px; line-height: 26px; }
+.tdx[data-phone] .tx-fx .tx-s { margin-left: 6px; font-size: 12.5px; }
+.tdx[data-phone] .tx-fx[data-live] .tx-f1 { border-radius: 19px 0 0 0; }
+
+/* Cards */
+.tdx[data-phone] .tx-sh { min-height: 50px; padding: 0 5px 0 17px; }
+.tdx[data-phone] .tx-sh h3 { font-size: 16.5px; line-height: 22px; }
+.tdx[data-phone] .tx-sh .tx-n { font-size: 13px; }
+.tdx[data-phone] .tx-sh .tx-bar { width: 64px; height: 5px; }
+.tdx[data-phone] .tx-total { display: none; }
+.tdx[data-phone] .tx-tg { flex: 1; justify-content: space-between; min-height: 50px; padding-right: 12px; }
+.tdx[data-phone] .td-entry-split-main { display: none; }
+.tdx[data-phone] .td-entry-split-toggle { width: 44px; height: 44px; justify-content: center; }
+.tdx[data-phone] .td-entry-split-menu button { height: 44px; font-size: 14px; }
+.tdx[data-phone] .tx-rows { padding-bottom: 5px; }
+.tdx[data-phone] .tx-sc { padding: 13px 17px 5px; font-size: 13px; }
+.tdx[data-phone] .tx-ok { width: 21px; height: 21px; }
+.tdx[data-phone] .tx-in { gap: 14px; min-height: 48px; padding: 0 17px 0 18px; font-size: 14px; }
+.tdx[data-phone] .tx-in input { height: 44px; font-size: 16px; }
+
+.tdx[data-phone] .tx-sr { gap: 0; min-height: 58px; margin: 0 5px; padding: 0 4px 0 0; border-radius: 15px; }
+.tdx[data-phone] .tx-sr::before { left: 46px; right: 4px; }
+.tdx[data-phone] .tx-sr:hover { background: none; }
+.tx-okb { flex: none; width: 46px; height: 48px; display: grid !important; place-items: center; }
+.tdx[data-phone] .tx-sr .tx-t { align-self: auto; min-height: 44px; margin: 0; padding: 9px 8px 9px 0; font-size: 14.5px; line-height: 19px; letter-spacing: -.012em; white-space: normal; text-decoration: none; }
+.tdx[data-phone] .tx-sr .tx-t > * { display: block; overflow-wrap: anywhere; }
+.tdx[data-phone] .tx-sr[data-done] .tx-t > span { text-decoration: line-through; }
+.tdx[data-phone] .tx-sr small { margin-top: 1px; font-size: 12.5px; line-height: 17px; font-weight: 400; letter-spacing: 0; color: var(--dim); }
+.tdx[data-phone] .tx-sr small [data-late] { color: var(--red); }
+.tdx[data-phone] .tx-sr .tx-pb { width: 44px; height: 44px; color: inherit; background: none; }
+.tdx[data-phone] .tx-sr[data-live] { background: #FFFF99; color: #0A0A0A; --dim: #4d4d2a; --red: #B3261E; --box: #6b6b3a; }
+.tdx[data-phone] .tx-sr[data-live]::after, .tdx[data-phone] .tx-sr[data-live]::before { display: none; }
+
+/* Files: a strip that scrolls sideways */
+.tdx[data-phone] .tx-add { position: relative; margin-left: auto; width: 44px; height: 44px; color: var(--dim); overflow: hidden; }
+.tx-add input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.tdx[data-phone] .tx-fr { display: flex; gap: 8px; padding: 0 12px 11px; overflow-x: auto; scrollbar-width: none; }
+.tdx[data-phone] .tx-fr[data-empty], .tdx[data-phone] .tx-fr .tx-dz { display: none !important; }
+.tdx[data-phone] .tx-fr .tx-fl { flex: none; width: 196px; gap: 10px; padding: 8px 4px 8px 8px; border-radius: 14px; }
+.tdx[data-phone] .tx-fr .tx-e { width: 36px; height: 42px; padding-bottom: 7px; font-size: 10px; }
+.tdx[data-phone] .tx-fr .tx-fl b { font-size: 13px; }
+.tdx[data-phone] .tx-fl-x { width: 36px; height: 42px; opacity: 1; }
+
+/* Details, checklist */
+.tdx[data-phone] .tx-kv { padding: 0 17px 6px; }
+.tdx[data-phone] .tx-kv > div { gap: 0; min-height: 46px; font-size: 14px; }
+.tdx[data-phone] .tx-k { width: 104px; }
+.tdx[data-phone] .tx-val .tx-av { width: 24px; height: 24px; }
+.tdx[data-phone] .tx-val .tx-ch { height: 28px; padding: 0 10px; border-radius: 9px; font-size: 12.5px; }
+.tdx[data-phone] .tx-val .tx-ib { width: 40px; height: 40px; }
+.tdx[data-phone] :is(.tx-vb, .td-prop-chip) { min-height: 40px; font-size: 14px; }
+.tdx[data-phone] .tx-item { min-height: 46px; padding: 0 5px 0 17px; }
+.tdx[data-phone] .tx-item::before { left: 51px; right: 17px; }
+.tdx[data-phone] .tx-item .tx-t { font-size: 14.5px; }
+.tdx[data-phone] :is(.tx-item .tx-x, .tx-cl button) { width: 40px; height: 40px; display: grid; place-items: center; opacity: .7; }
+.tdx[data-phone] .tx-cl { justify-content: space-between; padding: 0 5px 0 17px; }
+.tdx[data-phone] .td-design-form { padding: 4px 17px 17px; }
+.tdx[data-phone] .wb-sections { padding: 2px 17px 17px; }
+
+/* Comments, and the bar below the page */
+.tdx[data-phone] .tx-side { margin: 0 14px 20px; overflow: visible; }
+.tdx[data-phone] .tx-side .tx-scr { max-height: none; overflow: visible; gap: 16px; padding: 0 17px 15px; }
+.tdx[data-phone] .tx-side .tx-none { font-size: 14px; line-height: 20px; }
+.tdx[data-phone] .tx-dg h4 { position: static; padding-block: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.tdx[data-phone] .tx-cm > .tx-av { width: 28px; height: 28px; font-size: 12px; }
+.tdx[data-phone] .tx-cm .tx-h { min-height: 18px; font-size: 13px; line-height: 18px; }
+.tdx[data-phone] .tx-cm p { font-size: 14.5px; line-height: 21px; }
+.tdx[data-phone] .tx-cm:hover { background: none; }
+.tdx[data-phone] .tx-mo { top: 0; right: 0; }
+.tdx[data-phone] .tx-mo .tx-ib { width: 40px; height: 40px; }
+.tdx[data-phone] .tx-foot {
+  position: sticky; bottom: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: auto;
+  padding: 10px 14px calc(18px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); background: var(--pan);
+}
+.tdx[data-phone] .tx-foot > :first-child:not(.tx-cp) { flex: 1 0 100%; margin: 0; }
+.tdx[data-phone] .tx-foot .tx-cp { flex: 1; min-width: 0; min-height: 48px; padding: 13px 18px; border-radius: 24px; background: var(--solidcard); }
+.tdx[data-phone] .tx-cp textarea { font-size: 16px; line-height: 22px; max-height: 132px; field-sizing: content; }
+.tdx[data-phone] .tx-foot:not([data-writing]) .tx-r { display: none; }
+.tdx[data-phone] .tx-foot[data-writing] .tx-cp { padding-bottom: 4px; }
+.tdx[data-phone] .tx-cp .tx-r { margin: 4px 0 0 -13px; }
+.tdx[data-phone] .tx-cp .tx-r .tx-ib { width: 44px; height: 40px; }
+.tdx[data-phone] .tx-foot .tx-bt { flex: none; min-width: 118px; height: 48px; padding: 0 18px; gap: 9px; font-size: 15px; font-weight: 700; }
+.tx-send { flex: none; width: 48px; height: 48px; display: grid !important; place-items: center; border-radius: 50%; background: var(--solid); color: var(--onsolid); }
+.tx-send:disabled { opacity: .5; }
+.tdx[data-phone] .tx-th::before { display: none; }
+.tdx[data-phone] .tx-mut + .tx-ib, .tdx[data-phone] .tx-val > .tx-ib:only-child { margin-left: -13px; }
+.tdx[data-phone][data-depth] { width: 100%; min-width: 0; }
+.tdx[data-phone] .tx-val .td-prop-chip { background: none; }

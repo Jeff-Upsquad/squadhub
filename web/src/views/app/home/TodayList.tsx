@@ -19,7 +19,7 @@ import GroupedTaskRow from './GroupedTaskRow';
 import HomeCalendar from './HomeCalendar';
 import HomeUndoBar from './HomeUndoBar';
 import { HomeLeadTask, HomeListRow, HomeTrayRow } from './HomeTaskRow';
-import { SECONDARY_GROUP_SCOPE } from './HomeViewControls';
+import HomeViewControls, { SECONDARY_GROUP_SCOPE } from './HomeViewControls';
 import { ChevronIcon, ClockIcon, WakeIcon } from './homeUi';
 import { openProps } from './useHomeTask';
 
@@ -481,6 +481,7 @@ export default function TodayList({
           )}
         </section>
       )}
+      {view === 'calendar' && isMobile && <div className="hs-head mh-calhead"><h2 className="t-h4">Calendar</h2><HomeViewControls /></div>}
       {view === 'calendar' && <HomeCalendar date={viewDate} today={today} onDateChange={setViewDate} tasks={focusTasks} onOpen={openTask} />}
       <HomeTopPriorityGoals tasks={topPriorityTasks} liveByTask={liveByTask} />
 
@@ -489,6 +490,7 @@ export default function TodayList({
           <div className="hs-head">
             <h2 className="t-h4">Focus list</h2>
             {loaded && <span className="t-num hr-n">{mainTasks.length}</span>}
+            {isMobile && <HomeViewControls />}
           </div>
           {isLoading && <div className="hr-skels" role="status" aria-label="Loading tasks"><div className="tp-skel" /><div className="tp-skel" /><div className="tp-skel" /></div>}
           {isError && !isLoading && (

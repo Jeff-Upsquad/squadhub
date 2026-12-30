@@ -47,9 +47,9 @@ const ICONS: Record<TimerType, React.ReactNode> = {
   no_work: <NoWorkIcon />,
 };
 
-export default function HomeTimer() {
+/** The day clock's state and actions, so phones can also show it in their top bar. */
+export function useWorkClock() {
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const calendar = useSlidePresence(calendarOpen || null);
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace?.id);
   // Match the context the user's own Daily Check-In uses (MainLayout passes
   // 'partners'/'teammates'), so the home clock and the Check-In Time-Tracking
@@ -79,8 +79,6 @@ export default function HomeTimer() {
     const id = setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(id);
   }, [activeSession?.id, plan.current?.id]);
-
-  if (!workspaceId) return null;
 
   const elapsed = activeSession
     ? Math.max(0, Math.floor((Date.now() - new Date(activeSession.start_time).getTime()) / 1000))
@@ -129,8 +127,21 @@ export default function HomeTimer() {
   // to show once a timer has run.
   const ringPct = Math.round(hasCommitment ? workPct : tracked > 0 ? (work / tracked) * 100 : 0);
 
+  return {
+    workspaceId, context: scope.context, plan, calendarOpen, setCalendarOpen, activeSession, activeType, elapsed,
+    work, commitment, hasCommitment, workPct, breakPct, noWorkPct, ringPct, busy, handleClick,
+  };
+}
+
+type WorkClock = ReturnType<typeof useWorkClock>;
+
+/** The clock card itself: ring, day total, meter and the timer buttons. */
+export function WorkClockCard({ clock }: { clock: WorkClock }) {
+  const {
+    plan, calendarOpen, setCalendarOpen, activeSession, activeType, elapsed,
+    work, commitment, hasCommitment, workPct, breakPct, noWorkPct, ringPct, busy, handleClick,
+  } = clock;
   return (
-    <>
     <div className="wc" data-state={activeType || 'idle'} style={{ '--pct': `${ringPct}%` } as React.CSSProperties}>
       <button type="button" className="wc-ring" onClick={() => setCalendarOpen(true)} title="View tracked time calendar" aria-label="View tracked time calendar" aria-haspopup="dialog" aria-expanded={calendarOpen}>
         <span className="t-num">{ringPct}<small>%</small></span>
@@ -178,8 +189,28 @@ export default function HomeTimer() {
         <BlocksButton plan={plan} />
       </div>
     </div>
-    {plan.open && <BlocksPanel plan={plan} />}
-    {calendar.shown && <TimeActivityPanel closing={calendar.closing} workspaceId={workspaceId} context={scope.context} onClose={() => setCalendarOpen(false)} />}
+  );
+}
+
+/** What the clock card opens: today's blocks and the tracked-time calendar. */
+export function WorkClockPanels({ clock }: { clock: WorkClock }) {
+  const { plan, workspaceId, context, calendarOpen, setCalendarOpen } = clock;
+  const calendar = useSlidePresence(calendarOpen || null);
+  return (
+    <>
+      <BlocksPanel plan={plan} />
+      {calendar.shown && workspaceId && <TimeActivityPanel closing={calendar.closing} workspaceId={workspaceId} context={context} onClose={() => setCalendarOpen(false)} />}
+    </>
+  );
+}
+
+export default function HomeTimer() {
+  const clock = useWorkClock();
+  if (!clock.workspaceId) return null;
+  return (
+    <>
+      <WorkClockCard clock={clock} />
+      <WorkClockPanels clock={clock} />
     </>
   );
 }

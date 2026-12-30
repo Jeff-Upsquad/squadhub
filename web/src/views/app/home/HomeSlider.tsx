@@ -1,34 +1,48 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { Task } from '@squadhub/shared';
 import { usePMStore } from '../../../stores/pmStore';
 import { useIsMobile } from '../../../hooks/useIsMobile';
+import { useSwipeBack } from '../../../hooks/useSwipeBack';
 import { useTaskTypes } from '../../../hooks/useTaskTypes';
 import { GROUP_BY_OPTIONS, collapseGroupedTasks, groupTasks, isGroupedRow, type GroupBy, type GroupedRow } from '../../../lib/taskGrouping';
 import GroupedTaskRow from './GroupedTaskRow';
 import HomeUndoBar from './HomeUndoBar';
 import { HomeTile } from './HomeTaskRow';
 import { useDismiss } from './HomeViewControls';
-import { CheckIcon, ChevronIcon, CloseIcon } from './homeUi';
+import { BackIcon, CheckIcon, ChevronIcon, CloseIcon } from './homeUi';
 
-/** Right-hand slider shared by the number tiles, the chips and Goals. */
+/**
+ * Right-hand slider shared by the number tiles, the chips and Goals. On phones
+ * it is a full screen with a back button, and lives on the body so the Home
+ * underneath can slide aside (see `.mh-scroll` in mobile-home.css).
+ */
 export default function HomeSlider({ title, sub, alert, actions, closing, onClose, children }: {
   title: string; sub: ReactNode; alert?: string; actions?: ReactNode; closing?: boolean; onClose: () => void; children: ReactNode;
 }) {
-  return (
-    <div className="sl-wrap slide-root tl tp" data-closing={closing || undefined}>
+  const isMobile = useIsMobile();
+  const swipe = useSwipeBack(onClose, isMobile);
+  const slider = (
+    <div className="sl-wrap slide-root tl tp" data-phone={isMobile || undefined} data-closing={closing || undefined}>
       <button type="button" className="sl-back slide-backdrop" tabIndex={-1} aria-label="Close" onClick={onClose} />
-      <aside className="sl slide-panel" role="dialog" aria-label={title}>
+      <aside className="sl slide-panel" role="dialog" aria-label={title} {...swipe}>
         <div className="sl-head">
+          {isMobile && <button type="button" className="sl-prev" aria-label="Back" onClick={onClose}><BackIcon /></button>}
           <div><h2 className="t-h3">{title}</h2><p className="t-num">{sub}{alert && <em> · {alert}</em>}</p></div>
           {actions}
-          <span aria-hidden="true" className="sl-esc">esc</span>
-          <button type="button" className="sl-x" aria-label="Close" title="Close" onClick={onClose}><CloseIcon /></button>
+          {!isMobile && (
+            <>
+              <span aria-hidden="true" className="sl-esc">esc</span>
+              <button type="button" className="sl-x" aria-label="Close" title="Close" onClick={onClose}><CloseIcon /></button>
+            </>
+          )}
         </div>
         <div className="sl-body sh-view">{children}</div>
         <HomeUndoBar />
       </aside>
     </div>
   );
+  return isMobile ? createPortal(slider, document.body) : slider;
 }
 
 export function GroupMenu({ value, onChange }: { value: GroupBy; onChange: (next: GroupBy) => void }) {
@@ -61,7 +75,7 @@ export function SliderLoading() {
   return <div className="tp-list" role="status" aria-label="Loading tasks"><div className="tp-skel" /><div className="tp-skel" /><div className="tp-skel" /></div>;
 }
 
-interface TileExtras { onOpen?: () => void; onAcknowledge?: () => void; completeInResource?: boolean }
+interface TileExtras { onOpen?: () => void; onAcknowledge?: () => void; acknowledged?: boolean; completeInResource?: boolean }
 
 /** Tasks as tiles, grouped and with "Group tasks" containers stacked into one. */
 export function TileList({ tasks, groupBy, moves = 'dates', onOpenContainer, extras }: {

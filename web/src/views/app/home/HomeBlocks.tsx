@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useActiveWorkBlockRun, useStopWorkBlockRun, useWorkBlocks } from '../../../hooks/useWorkBlocks';
 import { useRoutines } from '../../../hooks/useRoutines';
 import { useParallelTimers } from '../../../hooks/useParallelTimers';
 import { useStartToday } from '../../../hooks/useStartToday';
+import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useSlidePresence } from '../../../hooks/useSlidePresence';
 import { usePMStore } from '../../../stores/pmStore';
 import { useAuthStore } from '../../../stores/authStore';
@@ -173,7 +175,22 @@ const leftToday = (items: PlanItem[]) => (items.length ? `${items.filter((i) => 
 // Longer blocks stand taller, so the list reads like the day.
 const blockHeight = (min: number | null) => (!min || min < 60 ? 44 : min < 90 ? 52 : min < 120 ? 62 : 72);
 
+/** Today's blocks and routines: a popover under the clock, a bottom sheet on phones. */
 export function BlocksPanel({ plan }: { plan: TodayPlan }) {
+  const isMobile = useIsMobile();
+  const sheet = useSlidePresence(plan.open || null);
+  if (!isMobile) return plan.open ? <BlocksList plan={plan} /> : null;
+  if (!sheet.shown) return null;
+  return createPortal(
+    <div className="wp-sheet tl tp" data-closing={sheet.closing || undefined}>
+      <button type="button" className="wp-scrim" tabIndex={-1} aria-label="Close" onClick={() => plan.setOpen(false)} />
+      <BlocksList plan={plan} />
+    </div>,
+    document.body,
+  );
+}
+
+function BlocksList({ plan }: { plan: TodayPlan }) {
   const ref = useRef<HTMLDivElement>(null);
   const { setOpen } = plan;
   const setActiveTask = usePMStore((s) => s.setActiveTask);
@@ -215,7 +232,7 @@ export function BlocksPanel({ plan }: { plan: TodayPlan }) {
             {plan.blocks.map((b) => {
               const live = plan.liveFrom(b) != null;
               return (
-                <div key={b.id} className="wp-block" style={{ minHeight: blockHeight(b.minutes) }} data-run={live || undefined} data-done={(b.done && !live) || undefined} data-now={b.now || undefined}>
+                <div key={b.id} className="wp-block" style={{ minHeight: blockHeight(b.minutes) }} data-run={live || undefined} data-done={(b.done && !live) || undefined} data-now={b.now || undefined} data-long={(b.minutes ?? 0) >= 90 || undefined}>
                   <span className="wp-at t-num">{b.startMinute == null ? 'Any time' : formatMinute(b.startMinute)}</span>
                   <i className="wp-dot" aria-hidden="true" />
                   <div className="wp-card">

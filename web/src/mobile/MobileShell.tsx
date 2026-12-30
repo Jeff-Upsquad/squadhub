@@ -17,6 +17,9 @@
  * `renderPane`. That keeps one implementation of lists, chat, the inbox and
  * task details, so the mobile view can't drift behind the desktop one.
  *
+ * Everyone except clients gets the redesigned work Home (MobileWorkHome), which
+ * brings its own top bar and floating bar; the other tabs keep this chrome.
+ *
  * Drilled-in screens hide the bottom bar, gain a back app bar, and — as on
  * Android — respond to a right-swipe and the hardware/browser Back button.
  */
@@ -31,7 +34,7 @@ import { useIsClient, useIsPartner } from '../hooks/useUserType';
 import { useAuthStore } from '../stores/authStore';
 import { usePMStore } from '../stores/pmStore';
 import MobileHome, { applyOpenTarget } from './MobileHome';
-import MobilePartnerHome from './MobilePartnerHome';
+import MobileWorkHome, { HomeNav, HomePlacesSheet } from './MobileWorkHome';
 import MobileChat from './MobileChat';
 import MobileDiscover from './MobileDiscover';
 import MobileMore, { MobileSettings, type MoreTarget } from './MobileMore';
@@ -85,6 +88,8 @@ export interface MobileShellProps {
   /** In-flow banners (emergency tasks, running timers) — they're not fixed, so
       they have to live inside the sheet rather than behind it. */
   banner?: ReactNode;
+  /** The same strip for the work Home, which already lists running timers. */
+  homeBanner?: ReactNode;
   /** Fixed-position widgets that must stack inside the shell's context. */
   floating?: ReactNode;
 }
@@ -105,11 +110,11 @@ export default function MobileShell({
   onNewDm,
   onLogout,
   banner,
+  homeBanner,
   floating,
 }: MobileShellProps) {
-  // Business app UI (spaces-first Home) for client AND client_staff. Partner
-  // app UI (Focus/Favorites Home) for everyone else — internal, partner,
-  // partner_employee.
+  // Business app UI (spaces-first Home) for client AND client_staff. The work
+  // Home for everyone else — internal, partner, partner_employee.
   // Partner roles use the redesigned five-tab shell; the Business app keeps
   // its established four-tab navigation.
   const isClient = useIsClient();
@@ -171,6 +176,7 @@ export default function MobileShell({
     conversation?: Conversation;
   } | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [places, setPlaces] = useState<'favorites' | 'workspaces' | null>(null);
   // null = closed; otherwise the space the sheet should pre-target (undefined
   // for the FAB, which starts with no space chosen).
   const [creating, setCreating] = useState<{ preset: OpenTarget | null } | null>(null);
@@ -215,6 +221,16 @@ export default function MobileShell({
     setSection({ title, target, bare, conversation });
     window.history.pushState({ mshSection: true }, '');
   }, []);
+
+  // "All goals" on Home asks for the Goals page; MainLayout points the pane at
+  // it, and the phone still has to open that pane as a screen.
+  const goalsRequest = useGoalsUI((s) => s.goalsViewRequest);
+  const goalsSeen = useRef(goalsRequest);
+  useEffect(() => {
+    if (goalsRequest === goalsSeen.current) return;
+    goalsSeen.current = goalsRequest;
+    if (!isClient && sectionRef.current === null) openSection('Goals');
+  }, [goalsRequest, isClient, openSection]);
 
   useEffect(() => {
     const onPop = () => {
@@ -321,7 +337,8 @@ export default function MobileShell({
 
   // ---- Chrome decisions ------------------------------------------------
   const onSection = section !== null;
-  const carbonHeader = !onSection && CARBON_TABS.has(tab);
+  const workHome = !onSection && tab === 'home' && !isClient;
+  const carbonHeader = !onSection && !workHome && CARBON_TABS.has(tab);
   // Inbox and More paint their own large-title / profile chrome, matching the
   // native apps. Only drilled-in screens use the generic back app bar.
   const showAppBar = onSection;
@@ -330,7 +347,7 @@ export default function MobileShell({
   // Home always offers create; inside a space/list the + files straight into it.
   const fabTarget = onSection ? section.target : null;
   const showFab = onSection ? !!fabTarget : tab === 'home';
-  const tabBar = !onSection && (
+  const tabBar = !onSection && !workHome && (
     <nav className="msh-tabbar" data-tour="tabbar">
       <div className="msh-tabbar-row">
         {tabs.map((t) => {
@@ -367,7 +384,7 @@ export default function MobileShell({
   const surfaceDiscoverBadge = discoverUnread;
 
   return (
-    <div className="msh" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+    <div className="msh" data-work-home={(workHome && !(isPartner && (workLocked || surface === 'discover'))) || undefined} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
       {/* Talent discovery is exclusive to partner accounts. Keep the whole
           surface—not only its API request—out of every other mobile shell. */}
       {isPartner && (
@@ -420,6 +437,16 @@ export default function MobileShell({
             onOpenChannel={(id, kind, title) => openConversation(id, kind, title)}
           />
         </div>
+      ) : workHome ? (
+        <>
+          <MobileWorkHome banner={homeBanner} onOpenMenu={() => setDrawerOpen(true)} onOpenSearch={onOpenSearch} />
+          <HomeNav
+            chatUnread={supportUnread}
+            inboxUnread={inboxUnread}
+            onTab={selectTab}
+            onCreate={() => setCreating({ preset: null })}
+          />
+        </>
       ) : (
         <>
           {carbonHeader && (
@@ -505,16 +532,7 @@ export default function MobileShell({
             ) : (
               <div className="msh-scroll">
                 {tab === 'home' ? (
-                  isClient ? (
-                    <MobileHome workspaceId={workspaceId} onOpen={openTarget} onCreateIn={createIn} />
-                  ) : (
-                    <MobilePartnerHome
-                      workspaceId={workspaceId}
-                      onOpen={openTarget}
-                      onCreateIn={createIn}
-                      onOpenFavorite={openPartnerFavorite}
-                    />
-                  )
+                  <MobileHome workspaceId={workspaceId} onOpen={openTarget} onCreateIn={createIn} />
                 ) : tab === 'chat' ? (
                   <MobileChat
                     channels={channels}
@@ -579,10 +597,25 @@ export default function MobileShell({
         />
       )}
 
+      {places && (
+        <HomePlacesSheet
+          kind={places}
+          workspaceId={workspaceId}
+          onClose={() => setPlaces(null)}
+          onOpen={openTarget}
+          onCreateIn={createIn}
+          onOpenFavorite={openPartnerFavorite}
+        />
+      )}
+
       {drawerOpen && (
         <AccountDrawer
           user={user}
           onClose={() => setDrawerOpen(false)}
+          onOpenPlaces={isClient ? undefined : (kind) => {
+            setDrawerOpen(false);
+            setPlaces(kind);
+          }}
           onOpenResources={() => {
             setDrawerOpen(false);
             setTab('more');
@@ -609,12 +642,15 @@ export default function MobileShell({
 function AccountDrawer({
   user,
   onClose,
+  onOpenPlaces,
   onOpenResources,
   onOpenSettings,
   onLogout,
 }: {
   user: User | null;
   onClose: () => void;
+  /** Favorites and workspaces, for everyone whose Home doesn't list them. */
+  onOpenPlaces?: (kind: 'favorites' | 'workspaces') => void;
   onOpenResources: () => void;
   onOpenSettings: () => void;
   onLogout: () => void;
@@ -640,6 +676,12 @@ function AccountDrawer({
         </div>
 
         <div className="msh-drawer-body">
+          {onOpenPlaces && (
+            <>
+              <MRow icon={MIcon.bookmark} title="Favorites" onClick={() => onOpenPlaces('favorites')} />
+              <MRow icon={MIcon.space} title="Workspaces" onClick={() => onOpenPlaces('workspaces')} />
+            </>
+          )}
           <MRow icon={MIcon.profile} title="Profile" onClick={onClose} />
           <MRow
             icon={MIcon.bell}

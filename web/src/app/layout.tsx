@@ -4,6 +4,7 @@ import '../styles/globals.css';
 import '../styles/home-redesign.css';
 import '../styles/task-panel.css';
 import '../styles/mobile.css';
+import '../styles/mobile-home.css';
 import '../styles/typography.css';
 import Providers from './providers';
 
