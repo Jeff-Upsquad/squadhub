@@ -855,11 +855,6 @@
 /* Hide desktop-only affordances that make no sense on a phone. */
 .msh-pane .lv-newtask-fab { display: none; }
 
-/* The channel intro is sized for a wide column; on a 375px screen its title
-   wraps to three lines and pushes the first message off-screen. */
-.msh-pane .sqc-intro__title { font-size: 21px; line-height: 1.25; }
-.msh-pane .sqc-intro__desc { font-size: 13.5px; }
-
 /* ── Task create panel grid ────────────────────────────────────────────────
  * The panel is a portal, not a child of .msh-pane, so these are guarded by
  * the same breakpoint the shell switches on rather than by the .msh scope.
@@ -1123,18 +1118,10 @@
 .mmt-flag[data-p='emergency'] { background: #ef4444; }
 
 /* Chat — a thread opens as its own full-screen layer above the
-   conversation. The pane's wrapper is position:relative, so anchoring is
-   self-contained; the panel keeps its own ✕ close control. */
-.msh-pane .sqc-thread-panel {
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  width: auto !important;
-  border-left: none;
-}
-.msh-pane .sqc-thread-resize {
-  display: none;
-}
+   conversation, and the cards go edge to edge. The panel keeps its own ✕. */
+.msh-pane .sqc-thread-slot { position: absolute; z-index: 30; inset: 0; width: auto !important; max-width: none; margin: 0; padding: 0; }
+.msh-pane .sqc-thread-resize { display: none; }
+.msh-pane :is(.sqc-main, .sqc-thread-panel, .sqc-empty) { border: 0 !important; border-radius: 0 !important; }
 
 /* Inbox — tapping a notification drills in: the list swaps to a full-width
    reading screen with a back chip ([data-detail] is set by InboxView from

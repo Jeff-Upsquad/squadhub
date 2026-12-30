@@ -101,16 +101,16 @@ export default function EmojiPicker({ onPick, onClose, className }: Props) {
   return (
     <div
       ref={containerRef}
-      className={`z-50 w-[320px] rounded-[8px] border border-divider bg-surface shadow-xl ${className || ''}`}
+      className={`z-50 w-[320px] sqc-emoji ${className || ''}`}
     >
-      <div className="border-b border-divider p-2">
+      <div className="p-2 pb-0">
         <input
           ref={inputRef}
           type="text"
           placeholder="Search emoji…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          className="w-full rounded-[4px] border border-divider bg-background px-2 py-[6px] text-[13px] text-foreground outline-none focus:border-[#1264A3]"
+          className="w-full sqc-emoji__search"
         />
       </div>
       <div className="max-h-[280px] overflow-y-auto p-2">
@@ -119,7 +119,7 @@ export default function EmojiPicker({ onPick, onClose, className }: Props) {
         )}
         {filtered.map((cat) => (
           <div key={cat.name} className="mb-2 last:mb-0">
-            <p className="px-1 pb-1 text-[10px] uppercase tracking-wide text-foreground-muted">{cat.name}</p>
+            <p className="px-1 pb-1 text-[12px] font-semibold text-foreground-muted">{cat.name}</p>
             <div className="grid grid-cols-8 gap-[2px]">
               {cat.emojis.map((em) => (
                 <button
@@ -130,7 +130,7 @@ export default function EmojiPicker({ onPick, onClose, className }: Props) {
                     onClose();
                   }}
                   title={em.n}
-                  className="rounded-[4px] p-1 text-[20px] leading-none transition hover:bg-surface-alt"
+                  className="rounded-[10px] p-1 text-[20px] leading-none transition hover:bg-surface-alt"
                 >
                   {em.e}
                 </button>

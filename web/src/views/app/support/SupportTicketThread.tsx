@@ -166,16 +166,14 @@ export default function SupportTicketThread({
       {/* Conversation — real chat bubbles */}
       <div ref={scrollRef} className="flex flex-1 flex-col overflow-y-auto pb-3">
         {root && (
-          <>
-            <div className="pt-2">
-              <MessageBubble message={root} inThread />
-            </div>
+          <div className={`sqc-thread-root pt-4${replies.length > 0 ? ' has-replies' : ''}`}>
+            <MessageBubble message={root} inThread />
             {replies.length > 0 && (
               <div className="sqc-thread-divider">
                 {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
               </div>
             )}
-          </>
+          </div>
         )}
         {replies.map((r) => (
           <MessageBubble key={r.id} message={r} inThread />

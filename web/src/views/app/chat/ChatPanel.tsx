@@ -1,106 +1,41 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../../../services/api';
 import { connectSocket, subscribeToChannelRoom } from '../../../services/socket';
 import type { Message } from '@squadhub/shared';
-import MessageBubble, { DateSeparator, getActivityMeta } from './MessageBubble';
+import DayDivider, { startOfDay } from './DayDivider';
+import MessageBubble, { getActivityMeta } from './MessageBubble';
 import MessageComposer, { type MessageComposerHandle } from './MessageComposer';
 import ThreadPanel from './ThreadPanel';
 import { usePanelFileDrop } from '../pm/usePanelFileDrop';
 import { useWorkspaceStore, type ChatKind } from '../../../stores/workspaceStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { UNREAD_SUMMARY_QUERY_KEY } from '../../../hooks/useUnreadSummary';
-import { useIsOnline } from '../../../stores/presenceStore';
 import type { Notification } from '../InboxView';
 import TypingIndicator, { useTypingUsers } from './TypingIndicator';
 
-// Stable gradient for users without an avatar — same hash as MessageBubble.
-function hashGradient(id: string) {
-  let h = 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360;
-  return `linear-gradient(135deg, hsl(${h} 70% 55%), hsl(${(h + 40) % 360} 65% 45%))`;
-}
-
-// ---- Slack-style conversation intros (top of history) ----
+// ---- Conversation intros (top of history) ----
 function ChannelIntro({ channelId }: { channelId: string }) {
   const channel = useWorkspaceStore((s) => s.channels.find((c) => c.id === channelId));
   if (!channel) return null;
   return (
-    <div className="sqc-intro">
-      <h2 className="sqc-intro__title">
-        <span className="wave">👋</span>
-        <span>
-          Welcome to the <span className="sqc-intro__hashlink"># {channel.name}</span> channel
-        </span>
-      </h2>
-      <p className="sqc-intro__desc">
-        {channel.description ? (
-          channel.description
-        ) : (
-          <>
-            This channel is for everything <span className="sqc-intro__hashlink">#{channel.name}</span>.{' '}
-            <span className="muted">Hold meetings, share docs, and make decisions together. Keep your team informed!</span>
-          </>
-        )}
-      </p>
-    </div>
+    <p className="sqc-intro">
+      This is the start of #{channel.name}. Share work, meet and decide together.
+    </p>
   );
 }
 
 function DmIntro({ dmId }: { dmId: string }) {
   const dm = useWorkspaceStore((s) => s.dmConversations.find((d) => d.id === dmId));
   const meId = useAuthStore((s) => s.user?.id);
-  const others = (dm?.participants || []).filter((p) => p.id !== meId);
-  const first = others[0];
-  const online = useIsOnline(first?.id);
   if (!dm) return null;
-
-  // Note-to-self conversation
-  if (others.length === 0) {
-    const me = (dm.participants || [])[0];
-    return (
-      <div className="sqc-intro sqc-intro--dm">
-        <span className="sqc-intro__avatar" style={{ background: me?.avatar_url ? undefined : hashGradient(me?.id || 'me') }}>
-          {me?.avatar_url ? <img src={me.avatar_url} alt="" /> : (me?.display_name?.[0] || 'Y').toUpperCase()}
-        </span>
-        <div className="sqc-intro__namerow">
-          <span className="sqc-intro__name">{me?.display_name || 'You'} <span className="muted">(you)</span></span>
-        </div>
-        <p className="sqc-intro__desc muted">
-          This is your space. Draft messages, list your to-dos, or keep links and files handy.
-        </p>
-      </div>
-    );
-  }
-
-  const names = others.map((p, i) => (
-    <span key={p.id}>
-      <span className="sqc-mention-chip">@{p.display_name}</span>
-      {i < others.length - 1 ? ', ' : ''}
-    </span>
-  ));
-
+  const names = (dm.participants || []).filter((p) => p.id !== meId).map((p) => p.display_name);
   return (
-    <div className="sqc-intro sqc-intro--dm">
-      <span className="sqc-intro__avatar" style={{ background: first?.avatar_url ? undefined : hashGradient(first?.id || 'x') }}>
-        {first?.avatar_url ? <img src={first.avatar_url} alt="" /> : (first?.display_name?.[0] || '?').toUpperCase()}
-      </span>
-      <div className="sqc-intro__namerow">
-        <span className="sqc-intro__name">
-          {others.map((p) => p.display_name).join(', ')}
-        </span>
-        {others.length === 1 && (
-          <span
-            className={`sqc-presence${online ? ' is-online' : ''}`}
-            title={online ? 'Active' : 'Away'}
-          />
-        )}
-      </div>
-      <p className="sqc-intro__desc">
-        This conversation is just between {names} and you. Check out {others.length === 1 ? 'their' : 'everyone’s'} profile to
-        learn more about them.
-      </p>
-    </div>
+    <p className="sqc-intro">
+      {names.length === 0
+        ? 'This is your space. Draft messages, list your to-dos, or keep links and files handy.'
+        : `This conversation is just between ${names.join(', ')} and you.`}
+    </p>
   );
 }
 
@@ -126,33 +61,48 @@ function isConversationActivelyViewed(paneActive: boolean): boolean {
   return paneActive && document.visibilityState === 'visible' && document.hasFocus();
 }
 
-// ---- Format date for separator ----
-function formatDateLabel(dateStr: string): string {
-  const date = new Date(dateStr);
-  const today = new Date();
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-
-  if (date.toDateString() === today.toDateString()) return 'Today';
-  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-
-  return date.toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  });
+interface DayGroup {
+  /** Local start-of-day timestamp. */
+  ts: number;
+  messages: Message[];
 }
+
+// Tag a message as "grouped" when the message right before it (same day) is
+// from the same author and within 5 minutes.
+function isGroupedWith(prev: Message | undefined, cur: Message): boolean {
+  if (!prev) return false;
+  // Activity lines and bot doubt cards break the stacking chain — each
+  // doubt gets its own avatar, header, and card.
+  if (
+    getActivityMeta(prev) ||
+    getActivityMeta(cur) ||
+    prev.metadata?.kind === 'bot_doubt' ||
+    cur.metadata?.kind === 'bot_doubt'
+  ) {
+    return false;
+  }
+  if (prev.sender_id !== cur.sender_id) return false;
+  const dt = new Date(cur.created_at).getTime() - new Date(prev.created_at).getTime();
+  return dt >= 0 && dt < 5 * 60 * 1000;
+}
+
+// How long the thread panel's slide in / slide out runs (see chat.css).
+const THREAD_IN_MS = 520;
+const THREAD_OUT_MS = 300;
 
 export default function ChatPanel({
   channelId,
   kind = 'channel',
   soloGuard = false,
   active = true,
+  header,
 }: {
   channelId: string;
   kind?: ChatKind;
   soloGuard?: boolean;
   active?: boolean;
+  /** Title bar rendered inside the message card, above the history. */
+  header?: ReactNode;
 }) {
   const queryClient = useQueryClient();
   const activeThreadParentId = useWorkspaceStore((s) => s.activeThreadParentId);
@@ -187,6 +137,11 @@ export default function ChatPanel({
   const param = kind === 'dm' ? 'dm_conversation_id' : 'channel_id';
   const queryKey = useMemo(() => ['messages', kind, channelId], [kind, channelId]);
 
+  // Jumping to a date can page through a lot of history, so it asks for bigger
+  // batches. Sticky for the conversation: a refetch re-requests every loaded
+  // page and must not shrink what's on screen.
+  const pageSizeRef = useRef(0);
+
   const {
     data: messagesRes,
     fetchNextPage,
@@ -197,7 +152,9 @@ export default function ChatPanel({
     queryFn: ({ pageParam }) =>
       api
         .get(
-          `/messages?${param}=${channelId}${pageParam ? `&cursor=${encodeURIComponent(pageParam as string)}` : ''}`,
+          `/messages?${param}=${channelId}${pageParam ? `&cursor=${encodeURIComponent(pageParam as string)}` : ''}${
+            pageSizeRef.current ? `&limit=${pageSizeRef.current}` : ''
+          }`,
         )
         .then((r) => r.data),
     enabled: !!channelId,
@@ -429,22 +386,18 @@ export default function ChatPanel({
     return map;
   }, [messages]);
 
-  // Group messages with date separators
-  const messagesWithDates = useMemo(() => {
-    const items: { type: 'date' | 'message'; date?: string; message?: Message }[] = [];
-    let lastDate = '';
-
-    topLevelMessages.forEach((msg) => {
-      const msgDate = new Date(msg.created_at).toDateString();
-      if (msgDate !== lastDate) {
-        items.push({ type: 'date', date: formatDateLabel(msg.created_at) });
-        lastDate = msgDate;
-      }
-      items.push({ type: 'message', message: msg });
-    });
-
-    return items;
+  // One section per day, so each day's date pill can stick while it scrolls by.
+  const days = useMemo(() => {
+    const groups: DayGroup[] = [];
+    for (const message of topLevelMessages) {
+      const ts = startOfDay(message.created_at).getTime();
+      const last = groups[groups.length - 1];
+      if (last?.ts === ts) last.messages.push(message);
+      else groups.push({ ts, messages: [message] });
+    }
+    return groups;
   }, [topLevelMessages]);
+  const loadedDays = useMemo(() => new Set(days.map((d) => d.ts)), [days]);
 
   // Keep the view pinned to the newest message: jump on conversation switch
   // and first load, stick to the bottom on new messages unless the user has
@@ -461,6 +414,14 @@ export default function ChatPanel({
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const jumpProcessedNonce = useRef<number>(-1);
   const jumpFetchCount = useRef(0);
+  // Whether the newest message should stay in view as things change size.
+  const pinnedRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  // Jump-to-date: the start-of-day we're heading for, and the pill that flashes
+  // once we land.
+  const [pendingDay, setPendingDay] = useState<number | null>(null);
+  const [flashDay, setFlashDay] = useState<number | null>(null);
+  const dayFetchCount = useRef(0);
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || topLevelMessages.length === 0) return;
@@ -470,10 +431,45 @@ export default function ChatPanel({
     const isNewConversation = lastChannelRef.current !== channelId;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
     if (isNewConversation || nearBottom) {
+      pinnedRef.current = true;
       el.scrollTop = el.scrollHeight;
       lastChannelRef.current = channelId;
     }
   }, [channelId, topLevelMessages]);
+
+  // The column changes size when a thread slides open or the composer grows, and
+  // the history does when images and cards finish loading. If the newest message
+  // was in view, keep it in view through the reflow.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (pinnedRef.current && el.clientHeight > 0) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
+
+  // Size flags for chat.css. Set from JS rather than container queries because a
+  // query container would trap the full-screen dialogs messages can open.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const main = mainRef.current;
+    if (!root || !main || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      if (!root.offsetWidth) return; // hidden background tab
+      root.toggleAttribute('data-stack', root.offsetWidth < 660);
+      main.toggleAttribute('data-narrow', main.offsetWidth <= 680);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    observer.observe(main);
+    return () => observer.disconnect();
+  }, []);
 
   // After an older batch is prepended, restore the prior scroll offset (before
   // paint) so the messages the user was reading stay put instead of jumping.
@@ -503,7 +499,14 @@ export default function ChatPanel({
   // Pull older messages when the user scrolls near the top of the history.
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
-    if (!el || !hasNextPage || isFetchingNextPage) return;
+    if (!el) return;
+    // Only the reader moving up lets go of the bottom. Content growing also puts
+    // distance below the viewport, and its scroll event can land after the growth.
+    const movedUp = el.scrollTop < lastScrollTopRef.current - 1;
+    lastScrollTopRef.current = el.scrollTop;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 40) pinnedRef.current = true;
+    else if (movedUp) pinnedRef.current = false;
+    if (!hasNextPage || isFetchingNextPage) return;
     if (el.scrollTop < 120) {
       restoreScrollRef.current = el.scrollHeight;
       fetchNextPage();
@@ -519,6 +522,10 @@ export default function ChatPanel({
   useEffect(() => {
     setPendingJumpId(null);
     setHighlightId(null);
+    setPendingDay(null);
+    setFlashDay(null);
+    pinnedRef.current = true;
+    pageSizeRef.current = 0;
   }, [channelId, kind]);
 
   // A jump request in the store that targets THIS conversation seeds the search:
@@ -545,6 +552,7 @@ export default function ChatPanel({
     if (!pendingJumpId) return;
     const el = scrollRef.current?.querySelector(`[data-message-id="${pendingJumpId}"]`);
     if (el) {
+      pinnedRef.current = false;
       (el as HTMLElement).scrollIntoView({ block: 'center' });
       setHighlightId(pendingJumpId);
       setPendingJumpId(null);
@@ -568,27 +576,87 @@ export default function ChatPanel({
   // message so the user can keep seeing what search landed on. It's cleared only
   // when the conversation changes (effect above) or another jump replaces it.
 
-  // Tag a message as "grouped" when the prior visible message is from the
-  // same author and within 5 minutes — matches the Slack-style stacking.
-  const isGrouped = (idx: number) => {
-    if (idx === 0) return false;
-    const prev = messagesWithDates[idx - 1];
-    const cur = messagesWithDates[idx];
-    if (!prev || prev.type !== 'message' || cur.type !== 'message') return false;
-    // Activity lines and bot doubt cards break the stacking chain — each
-    // doubt gets its own avatar, header, and card.
-    if (
-      getActivityMeta(prev.message!) ||
-      getActivityMeta(cur.message!) ||
-      prev.message!.metadata?.kind === 'bot_doubt' ||
-      cur.message!.metadata?.kind === 'bot_doubt'
-    ) {
-      return false;
+  // ---- Jump to a date (from a day pill) ------------------------------------
+  const jumpToDay = useCallback((dayStart: number) => {
+    dayFetchCount.current = 0;
+    pageSizeRef.current = 100;
+    setPendingDay(dayStart);
+  }, []);
+
+  // Load history until the chosen day is fully in, then land on the first
+  // message on or after it. Bounded like the search jump above.
+  useEffect(() => {
+    if (pendingDay === null || days.length === 0) return;
+    const MAX_DAY_PAGES = 40;
+    const covered = days[0].ts < pendingDay || !hasNextPage;
+    if (!covered && dayFetchCount.current < MAX_DAY_PAGES) {
+      if (!isFetchingNextPage) {
+        dayFetchCount.current += 1;
+        fetchNextPage();
+      }
+      return;
     }
-    if (prev.message!.sender_id !== cur.message!.sender_id) return false;
-    const dt = new Date(cur.message!.created_at).getTime() - new Date(prev.message!.created_at).getTime();
-    return dt >= 0 && dt < 5 * 60 * 1000;
-  };
+    const target = days.find((d) => d.ts >= pendingDay) ?? days[days.length - 1];
+    const el = scrollRef.current;
+    const section = el?.querySelector<HTMLElement>(`[data-day="${target.ts}"]`);
+    if (el && section) {
+      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const instant = calm || dayFetchCount.current > 0 || hasNextPage;
+      pinnedRef.current = false;
+      el.scrollTo({ top: section.offsetTop, behavior: instant ? 'auto' : 'smooth' });
+      setFlashDay(target.ts);
+    }
+    setPendingDay(null);
+  }, [pendingDay, days, hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  useEffect(() => {
+    if (flashDay === null) return;
+    const timer = setTimeout(() => setFlashDay(null), 1600);
+    return () => clearTimeout(timer);
+  }, [flashDay]);
+
+  // ---- Thread panel slide --------------------------------------------------
+  // Keep the closing thread mounted while it slides out. Tied to the
+  // conversation, so switching chats drops it at once instead of animating.
+  const [slot, setSlot] = useState<{ parentId: string; channelId: string; phase: 'in' | 'idle' | 'out' } | null>(
+    null,
+  );
+  useEffect(() => {
+    setSlot((cur) => {
+      const mine = cur?.channelId === channelId ? cur : null;
+      if (activeThreadParentId) {
+        const phase = mine && mine.phase !== 'out' ? mine.phase : 'in';
+        return { parentId: activeThreadParentId, channelId, phase };
+      }
+      return mine ? { ...mine, phase: 'out' } : null;
+    });
+  }, [activeThreadParentId, channelId]);
+  const slotPhase = slot?.phase;
+  useEffect(() => {
+    if (slotPhase !== 'in' && slotPhase !== 'out') return;
+    const timer = setTimeout(
+      () => setSlot((cur) => (cur && slotPhase === 'in' ? { ...cur, phase: 'idle' } : null)),
+      slotPhase === 'in' ? THREAD_IN_MS : THREAD_OUT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [slotPhase]);
+
+  // Escape closes the thread in the main chat view — but only when nothing
+  // else on screen (menu, dialog, edit box, recording) would want the key.
+  // Capture phase: look before those handlers close themselves.
+  const ownsEscape = !!header && active && !!activeThreadParentId;
+  useEffect(() => {
+    if (!ownsEscape) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !scrollRef.current?.offsetParent) return;
+      const busy = document.querySelector(
+        '[data-sqc-pop], [role="dialog"], [role="menu"], [role="listbox"], .sqc-rec, .sqc-msg__edit, .fixed.inset-0',
+      );
+      if (!busy) setActiveThread(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [ownsEscape, setActiveThread]);
 
   // Drag a file anywhere over the conversation to stage it on the composer.
   const composerRef = useRef<MessageComposerHandle>(null);
@@ -597,41 +665,56 @@ export default function ChatPanel({
   });
 
   return (
-    <div className="squadhub-chat flex flex-1 overflow-hidden">
+    <div className="squadhub-chat sqc-panel" ref={rootRef}>
       {/* Main message column */}
-      <div className="relative flex flex-1 flex-col min-w-0" {...panelHandlers}>
+      <div className="sqc-main" ref={mainRef} {...panelHandlers}>
+        {header}
         {dragActive && (
           <div aria-hidden className="sqc-drop-overlay">
             <div className="sqc-drop-overlay__label">Drop a file to attach</div>
           </div>
         )}
+        {pendingDay !== null && isFetchingNextPage && (
+          <div className="sqc-jumping" role="status">Finding messages…</div>
+        )}
         {/* Scrollable messages area */}
         <div className="sqc-msg-scroll" ref={scrollRef} onScroll={handleScroll}>
-          {/* Spinner while older history loads in on scroll-up */}
-          {isFetchingNextPage && (
-            <div className="sqc-msg-loadolder" aria-live="polite">
-              Loading earlier messages…
-            </div>
-          )}
-          {/* Slack-style intro — only once the whole history is loaded, so it
-              doesn't flash above messages that haven't scrolled in yet. */}
-          {!hasNextPage &&
-            (kind === 'dm' ? <DmIntro dmId={channelId} /> : <ChannelIntro channelId={channelId} />)}
-          {messagesWithDates.map((item, i) =>
-            item.type === 'date' ? (
-              <DateSeparator key={`date-${i}`} date={item.date!} />
-            ) : (
-              <MessageBubble
-                key={item.message!.id}
-                message={item.message!}
-                grouped={isGrouped(i)}
-                threadMeta={threadIndex.get(item.message!.id)}
-                onOpenThread={() => setActiveThread(item.message!.id)}
-                highlighted={highlightId === item.message!.id}
-                animateIn={arrivingMessageIds.has(item.message!.id)}
-              />
-            )
-          )}
+          <div className="sqc-msg-list">
+            {/* Shown while older history loads in on scroll-up */}
+            {isFetchingNextPage && (
+              <div className="sqc-msg-loadolder" aria-live="polite">
+                Loading earlier messages…
+              </div>
+            )}
+            {/* Only once the whole history is loaded, so it doesn't flash above
+                messages that haven't scrolled in yet. */}
+            {!!messagesRes && !hasNextPage &&
+              (kind === 'dm' ? <DmIntro dmId={channelId} /> : <ChannelIntro channelId={channelId} />)}
+            {days.map((group) => (
+              <section key={group.ts} className="sqc-day" data-day={group.ts}>
+                <DayDivider
+                  day={new Date(group.ts)}
+                  flash={flashDay === group.ts}
+                  loadedDays={loadedDays}
+                  hasMore={!!hasNextPage}
+                  onJump={jumpToDay}
+                />
+                {group.messages.map((message, i) => (
+                  <MessageBubble
+                    key={message.id}
+                    message={message}
+                    grouped={isGroupedWith(group.messages[i - 1], message)}
+                    threadMeta={threadIndex.get(message.id)}
+                    threadOpen={activeThreadParentId === message.id}
+                    onOpenThread={() => setActiveThread(message.id)}
+                    onCloseThread={() => setActiveThread(null)}
+                    highlighted={highlightId === message.id}
+                    animateIn={arrivingMessageIds.has(message.id)}
+                  />
+                ))}
+              </section>
+            ))}
+          </div>
         </div>
         <TypingIndicator users={typingUsers} />
         {/* Composer pinned to bottom */}
@@ -646,11 +729,12 @@ export default function ChatPanel({
       </div>
 
       {/* Thread panel */}
-      {activeThreadParentId && (
+      {slot && slot.channelId === channelId && (
         <ThreadPanel
-          parentId={activeThreadParentId}
+          parentId={slot.parentId}
           channelId={channelId}
           kind={kind}
+          phase={slot.phase}
           onClose={() => setActiveThread(null)}
         />
       )}

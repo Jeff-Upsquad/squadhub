@@ -26,7 +26,8 @@ function VoteButton({
       onClick={onClick}
       disabled={disabled}
       title={count > 0 ? namesOf(voters) : undefined}
-      className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition disabled:opacity-50 ${
+      aria-pressed={active}
+      className={`mtg-vote flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition disabled:opacity-50 ${
         active ? 'border-transparent text-white' : 'border-[#CAD5E2] bg-white text-[#0F172B] hover:border-[#94A3B8]'
       }`}
       style={active ? { backgroundColor: MEETING_ACCENT } : undefined}
@@ -67,11 +68,12 @@ export default function MeetingSlotRow({
 
   return (
     <div
-      className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+      data-confirmed={confirmed || undefined}
+      className={`mtg-slot flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
         confirmed ? 'border-[#0a7d55] bg-[#ecfdf5]' : 'border-[#E2E8F0] bg-[#F8FAFC]'
       }`}
     >
-      <div className="min-w-[8rem]">
+      <div className="mtg-slot__when min-w-[8rem]">
         <div className="text-sm font-medium text-[#0F172B]">{slotTimeLabel(slot)}</div>
         <div className="text-xs text-[#64748B]">
           {formatSlotDate(slot.slot_date)}
@@ -82,7 +84,7 @@ export default function MeetingSlotRow({
       </div>
 
       {confirmed ? (
-        <span className="rounded-md bg-[#0a7d55] px-2 py-1 text-xs font-semibold text-white">Confirmed</span>
+        <span className="mtg-tag rounded-md bg-[#0a7d55] px-2 py-1 text-xs font-semibold text-white">Confirmed</span>
       ) : isSuggestion ? (
         <div className="flex items-center gap-1.5">
           {summary.suggestion?.status === 'rejected' ? (
@@ -120,7 +122,7 @@ export default function MeetingSlotRow({
             </button>
           )}
           {isHost && onConfirm && (
-            <button type="button" onClick={() => onConfirm(slot.id)} className="rounded-md px-2 py-1 text-xs font-medium text-white" style={{ backgroundColor: MEETING_ACCENT }}>
+            <button type="button" onClick={() => onConfirm(slot.id)} className="mtg-vote rounded-md px-2 py-1 text-xs font-medium text-white" style={{ backgroundColor: MEETING_ACCENT }}>
               Lock
             </button>
           )}

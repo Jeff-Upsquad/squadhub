@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import ChatIcon from './ChatIcon';
 
 interface Props {
   onCancel: () => void;
@@ -93,29 +94,15 @@ export default function ScreenRecorder({ onCancel, onComplete }: Props) {
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
   return (
-    <div className="flex w-full items-center gap-3 rounded-[8px] border border-[#6D28D9] bg-[#F5F3FF] px-3 py-2">
-      <button
-        type="button"
-        onClick={handleCancel}
-        className="rounded-[4px] p-1 text-[#5B21B6] hover:bg-[#DDD6FE]"
-        title="Cancel"
-      >
-        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" d="M6 18L18 6M6 6l12 12" />
-        </svg>
+    <div className="sqc-rec">
+      <button type="button" className="sqc-iconbtn" onClick={handleCancel} title="Cancel recording" aria-label="Cancel recording">
+        <ChatIcon name="close" stroke={2} />
       </button>
-
-      <span className="inline-flex h-2 w-2 animate-pulse rounded-full bg-[#6D28D9]" />
-      <span className="font-mono text-[13px] text-[#5B21B6]">{fmt(elapsed)}</span>
-
-      <span className="flex-1 text-[12px] text-[#6D28D9]">Recording screen…</span>
-
-      <button
-        type="button"
-        onClick={handleStop}
-        className="rounded-[4px] bg-[#007A5A] px-3 py-[6px] text-[13px] font-medium text-white hover:bg-[#148567]"
-      >
-        Stop &amp; Send
+      <span className="sqc-rec__dot" />
+      <span className="sqc-rec__time">{fmt(elapsed)}</span>
+      <span className="sqc-rec__label">Recording your screen</span>
+      <button type="button" onClick={handleStop} className="sqc-solidbtn">
+        Stop &amp; send
       </button>
     </div>
   );

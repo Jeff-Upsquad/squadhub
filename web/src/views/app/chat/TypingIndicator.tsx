@@ -127,10 +127,10 @@ export default function TypingIndicator({ users }: { users: TypingUser[] }) {
           </span>
         ))}
       </span>
+      <span className="sqc-typing__label">{label}</span>
       <span className="sqc-typing__bubble" aria-hidden="true">
         <i /><i /><i />
       </span>
-      <span className="sqc-typing__label">{label}<span aria-hidden="true">…</span></span>
     </div>
   );
 }

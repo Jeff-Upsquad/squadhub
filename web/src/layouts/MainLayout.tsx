@@ -19,11 +19,9 @@ import { syncHomeTaskCompletion } from '../hooks/useTasks';
 import { usePresenceStore } from '../stores/presenceStore';
 import ChatPanel from '../views/app/chat/ChatPanel';
 import HuddleDock from '../views/app/huddles/HuddleDock';
-import HuddleHeaderButton from '../views/app/huddles/HuddleHeaderButton';
 import SupportChannelView from '../views/app/support/SupportChannelView';
 import SupportAdminPage from '../views/app/support-admin/SupportAdminPage';
 import { useSupportOverview } from '../hooks/useSupport';
-import ChatSearch from '../views/app/chat/ChatSearch';
 import CreateChannelModal from '../views/app/chat/CreateChannelModal';
 import GlobalCreateTaskModal from '../views/app/pm/GlobalCreateTaskModal';
 import ConvertToTaskModal from '../views/app/pm/ConvertToTaskModal';
@@ -79,7 +77,7 @@ import { useGoalsUI } from '../views/app/goals/goalsStore';
 import GlobalTaskDetailPanel from '../views/app/home/GlobalTaskDetailPanel';
 import GlobalTaskPeekPanel from '../views/app/home/GlobalTaskPeekPanel';
 import ChatSidePanel from '../views/app/chat/ChatSidePanel';
-import ChannelContainerLink from '../views/app/chat/ChannelContainerLink';
+import ChatHeader from '../views/app/chat/ChatHeader';
 import GroupRunDetailPanel from '../views/app/pm/GroupRunDetailPanel';
 import EmergencyBanner from '../views/app/pm/EmergencyBanner';
 import InboxView from '../views/app/InboxView';
@@ -105,7 +103,6 @@ import { useAppBadge } from '../hooks/useAppBadge';
 import { useNotificationFreshness } from '../hooks/useNotificationFreshness';
 import { useBrowserNotifications } from '../hooks/useBrowserNotifications';
 import BrowserNotificationsToggle from '../components/BrowserNotificationsToggle';
-import { ConversationNotificationsButton } from '../components/NotificationSettings';
 import { useNotificationSettingsStore } from '../stores/notificationSettingsStore';
 import { useIsMobile } from '../hooks/useIsMobile';
 import FeatureTipOverlay from '../components/FeatureTipOverlay';
@@ -1402,119 +1399,38 @@ export default function MainLayout() {
     const isDm = kind === 'dm';
     const channel = channels.find((c) => c.id === channelId);
     const activeDm = isDm ? dmConversations.find((d) => d.id === channelId) : null;
-    const meId = user?.id;
-    const otherParticipants = (activeDm?.participants || []).filter((p) => p.id !== meId);
-    const dmTitle = isDm
-      ? (otherParticipants.length === 0
-          ? 'Note to self'
-          : otherParticipants.length === 1
-            ? otherParticipants[0].display_name
-            : `${otherParticipants[0].display_name} +${otherParticipants.length - 1}`)
-      : null;
-    const headerName = isDm ? dmTitle : channel?.name;
-    const memberCount = isDm ? (activeDm?.participants?.length || 0) : null;
-    // For a note-to-self DM there are no "others" — show the user's own avatar.
-    const firstOther = otherParticipants[0] || activeDm?.participants?.[0];
-    const dmOnline = !!firstOther && onlineUserIds.has(firstOther.id);
-    const avatarGradient = (id: string) => {
-      let h = 0;
-      for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360;
-      return `linear-gradient(135deg, hsl(${h} 70% 55%), hsl(${(h + 40) % 360} 65% 45%))`;
-    };
+    const other = (activeDm?.participants || []).find((p) => p.id !== user?.id);
     return (
       // min-h-0 is load-bearing: without it this flex child's automatic
       // minimum is its content height, so a long conversation overflows
       // the viewport and clips the composer instead of scrolling.
-      <div className="squadhub-chat flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
-        {channelId && (
-          <div className="sqc-header">
-            <div className="sqc-header__title" title={isDm ? 'Conversation' : 'Channel details'}>
-              {isDm ? (
-                <span
-                  className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-[6px] text-[11px] font-bold text-white"
-                  style={{ background: firstOther?.avatar_url ? undefined : avatarGradient(firstOther?.id || 'x') }}
-                >
-                  {firstOther?.avatar_url ? (
-                    <img src={firstOther.avatar_url} alt="" className="h-full w-full object-cover" />
-                  ) : (
-                    (firstOther?.display_name?.[0] || '?').toUpperCase()
-                  )}
-                </span>
-              ) : (
-                <span className="text-[18px] font-black leading-none text-[var(--sh-text-2)]">#</span>
-              )}
-              <span>{headerName}</span>
-              {isDm && otherParticipants.length === 1 && (
-                <span
-                  className={`sqc-presence${dmOnline ? ' is-online' : ''}`}
-                  title={dmOnline ? 'Active' : 'Away'}
-                />
-              )}
-              <svg className="h-3.5 w-3.5 text-[var(--sh-text-2)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-              </svg>
-            </div>
-            {!isDm && channel?.description && (
-              <button type="button" className="sqc-header__topic" title="Set channel topic">
-                {channel.description}
-              </button>
-            )}
-            <div className="sqc-header__actions">
-              <HuddleHeaderButton channelId={channelId} kind={kind} />
-              <ChatSearch channelId={channelId} kind={kind} />
-              {isDm && memberCount != null && memberCount > 0 && (
-                <span className="sqc-pill" title={`${memberCount} ${memberCount === 1 ? 'member' : 'members'}`}>
-                  <span className="sqc-pill__avatars">
-                    {(activeDm?.participants || []).slice(0, 3).map((p) => (
-                      <span
-                        key={p.id}
-                        style={{ background: p.avatar_url ? undefined : avatarGradient(p.id) }}
-                        className="overflow-hidden"
-                      >
-                        {p.avatar_url ? (
-                          <img src={p.avatar_url} alt="" className="h-full w-full object-cover" />
-                        ) : (
-                          (p.display_name?.[0] || '?').toUpperCase()
-                        )}
-                      </span>
-                    ))}
-                  </span>
-                  <span>{memberCount}</span>
-                </span>
-              )}
-              {!isDm && <ChannelContainerLink channel={channel} onOpen={openLinkedContainer} />}
-              <ConversationNotificationsButton
-                kind={isDm ? 'dm' : 'channel'}
-                id={channelId}
-                title={headerName || 'Conversation'}
-                className="sqc-pill text-[var(--sh-text-2)]"
+      <div className="squadhub-chat sqc-shell flex flex-1 min-w-0 min-h-0 overflow-hidden">
+        {channelId ? (
+          <ChatPanel
+            channelId={channelId}
+            kind={kind}
+            active={active}
+            header={
+              <ChatHeader
+                channelId={channelId}
+                kind={kind}
+                channel={channel}
+                dm={activeDm}
+                meId={user?.id}
+                online={!!other && onlineUserIds.has(other.id)}
+                settingsOpen={showChannelSettings}
+                onToggleSettings={() => setShowChannelSettings(!showChannelSettings)}
+                onOpenContainer={openLinkedContainer}
               />
-              <button
-                type="button"
-                onClick={() => setShowChannelSettings(!showChannelSettings)}
-                className={`sqc-pill ${showChannelSettings ? 'bg-[var(--sh-bg-hover)]' : ''}`}
-                title="Settings"
-              >
-                <svg className="h-4 w-4 text-[var(--sh-text-2)]" fill="none" stroke="currentColor" strokeWidth={1.6} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.75a.75.75 0 110-1.5.75.75 0 010 1.5zm0 6a.75.75 0 110-1.5.75.75 0 010 1.5zm0 6a.75.75 0 110-1.5.75.75 0 010 1.5z" />
-                </svg>
-              </button>
-            </div>
-          </div>
+            }
+          />
+        ) : (
+          <div className="sqc-empty">Select a channel to start chatting</div>
         )}
-        <div className="flex flex-1 overflow-hidden">
-          {channelId ? (
-            <div className="flex-1 flex flex-col overflow-hidden">
-              <ChatPanel channelId={channelId} kind={kind} active={active} />
-            </div>
-          ) : (
-            <div className="flex flex-1 items-center justify-center text-sm text-foreground-dim">
-              Select a channel to start chatting
-            </div>
-          )}
-          {showChannelSettings && channelId && (() => {
-            const ch = channels.find((c) => c.id === channelId);
-            return ch ? (
+        {showChannelSettings && channelId && (() => {
+          const ch = channels.find((c) => c.id === channelId);
+          return ch ? (
+            <div className="sqc-sidecard">
               <SettingsSlider
                 type="channel"
                 id={ch.id}
@@ -1526,9 +1442,9 @@ export default function MainLayout() {
                   setActiveChannel(null);
                 }}
               />
-            ) : null;
-          })()}
-        </div>
+            </div>
+          ) : null;
+        })()}
       </div>
     );
   };

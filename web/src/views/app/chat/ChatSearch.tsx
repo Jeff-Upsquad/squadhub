@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import ChatIcon from './ChatIcon';
 import { useMessageSearch, type MessageSearchResult } from '../../../hooks/useMessageSearch';
 import { useWorkspaceStore, type ChatKind } from '../../../stores/workspaceStore';
 
@@ -87,53 +88,45 @@ export default function ChatSearch({ channelId, kind }: { channelId: string; kin
     setOpen(false);
   };
 
-  const label = useMemo(() => (kind === 'dm' ? 'this conversation' : 'this channel'), [kind]);
+  const label = 'this conversation';
 
   return (
     <div className="sqc-search" ref={wrapRef}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`sqc-pill ${open ? 'sqc-pill--active' : ''}`}
+        className={`sqc-iconbtn${open ? ' is-active' : ''}`}
         title={`Search ${label}`}
         aria-label={`Search ${label}`}
         aria-expanded={open}
       >
-        <svg className="h-4 w-4 text-[var(--sh-text-2)]" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
-          <circle cx="11" cy="11" r="7" />
-          <path d="m21 21-4.3-4.3" />
-        </svg>
+        <ChatIcon name="search" />
       </button>
 
       {open && (
         <div className="sqc-search__panel" role="dialog" aria-label={`Search ${label}`}>
           <div className="sqc-search__inputrow">
-            <svg className="h-[15px] w-[15px] shrink-0 text-[var(--sh-text-3)]" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
-              <circle cx="11" cy="11" r="7" />
-              <path d="m21 21-4.3-4.3" />
-            </svg>
+            <ChatIcon name="search" size={16} />
             <input
               ref={inputRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={`Search ${label}…`}
+              placeholder="Search messages"
               className="sqc-search__input"
               spellCheck={false}
             />
             {query && (
               <button type="button" className="sqc-search__clear" onClick={() => setQuery('')} aria-label="Clear search">
-                <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
+                <ChatIcon name="close" size={14} stroke={2} />
               </button>
             )}
           </div>
 
           <div className="sqc-search__results">
             {trimmed.length === 0 && (
-              <div className="sqc-search__hint">Search messages in {label}.</div>
+              <div className="sqc-search__hint">Type to search this conversation.</div>
             )}
-            {showEmpty && <div className="sqc-search__hint">No messages match “{trimmed}”.</div>}
+            {showEmpty && <div className="sqc-search__hint">No messages match.</div>}
             {results.map((r) => (
               <button key={r.id} type="button" className="sqc-search__row" onClick={() => pick(r)}>
                 <span

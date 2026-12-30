@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type { Channel } from '@squadhub/shared';
+import ChatIcon from './ChatIcon';
 import api from '../../../services/api';
 import { useSpace } from '../../../hooks/useSpaces';
 import { useFolder } from '../../../hooks/useFolderTasks';
@@ -45,10 +46,8 @@ export default function ChannelContainerLink({
       onClick={() => onOpen(type, id)}
       title={`Open the linked ${type}`}
     >
-      <svg className="h-3.5 w-3.5 text-[var(--sh-text-2)]" fill="none" stroke="currentColor" strokeWidth={1.6} viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-      </svg>
-      <span className="max-w-[160px] truncate">{name || `Open ${label}`}</span>
+      <ChatIcon name="folder" size={16} />
+      <span className="sqc-pill__label">{name || `Open ${label}`}</span>
     </button>
   );
 }
