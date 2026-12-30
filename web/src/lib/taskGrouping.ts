@@ -17,8 +17,8 @@ export const GROUP_BY_OPTIONS: { value: GroupBy; label: string }[] = [
   { value: 'status', label: 'Status' },
   { value: 'task_type', label: 'Task type' },
   { value: 'project', label: 'Project' },
-  { value: 'space', label: 'Space' },
-  { value: 'folder', label: 'Folder' },
+  { value: 'space', label: 'Area' },
+  { value: 'folder', label: 'Space / folder' },
   { value: 'list', label: 'List' },
   { value: 'label', label: 'Label' },
 ];
@@ -31,8 +31,8 @@ export const LIST_GROUP_BY_OPTIONS: { value: GroupBy; label: string }[] = [
   { value: 'priority', label: 'Priority' },
   { value: 'task_type', label: 'Task type' },
   { value: 'project', label: 'Project' },
-  { value: 'space', label: 'Space' },
-  { value: 'folder', label: 'Folder' },
+  { value: 'space', label: 'Area' },
+  { value: 'folder', label: 'Space / folder' },
   { value: 'list', label: 'List' },
   { value: 'label', label: 'Label' },
 ];
@@ -562,7 +562,7 @@ export function groupTasks(
     case 'task_type':
       return groupByTaskType(tasks, taskTypes);
     case 'space':
-      return groupByNamedRef(tasks, (t) => t.space ?? null, 'No space');
+      return groupByNamedRef(tasks, (t) => t.space ?? null, 'No area');
     case 'folder':
       return groupByFolder(tasks);
     case 'list':

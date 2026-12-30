@@ -32,9 +32,9 @@ const PERMISSION_GROUPS: PermissionGroup[] = [
     ),
     permissions: [
       { key: 'can_create_channels', label: 'Create Channels', description: 'Create new channels in workspaces' },
-      { key: 'can_create_lists', label: 'Create Lists', description: 'Create new task lists in spaces' },
+      { key: 'can_create_lists', label: 'Create Lists', description: 'Create new task lists in areas and spaces' },
       { key: 'can_create_folders', label: 'Create Folders', description: 'Create folders to organize lists' },
-      { key: 'can_create_spaces', label: 'Create Spaces', description: 'Create new project spaces' },
+      { key: 'can_create_spaces', label: 'Create Areas & Spaces', description: 'Create new areas, and spaces inside them' },
     ],
   },
   {
@@ -47,7 +47,7 @@ const PERMISSION_GROUPS: PermissionGroup[] = [
     ),
     permissions: [
       { key: 'can_archive_lists', label: 'Archive Lists', description: 'Archive and restore task lists' },
-      { key: 'can_archive_spaces', label: 'Archive Spaces', description: 'Archive and restore project spaces' },
+      { key: 'can_archive_spaces', label: 'Archive Areas', description: 'Archive and restore areas' },
       { key: 'can_archive_folders', label: 'Archive Folders', description: 'Archive and restore folders' },
     ],
   },

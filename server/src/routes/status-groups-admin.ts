@@ -1394,7 +1394,7 @@ router.post('/:id/sync-space/:spaceId', async (req: Request, res: Response) => {
       .eq('id', (req.params.spaceId as string))
       .maybeSingle();
     if (!space) {
-      res.status(404).json({ success: false, error: 'Space not found' });
+      res.status(404).json({ success: false, error: 'Area not found' });
       return;
     }
     const rows = await syncSpaceToGroup((req.params.spaceId as string), (req.params.id as string));

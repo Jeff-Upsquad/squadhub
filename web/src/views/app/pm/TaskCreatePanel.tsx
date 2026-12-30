@@ -1046,7 +1046,7 @@ export default function TaskCreatePanel({
                   type="button"
                   onClick={toggle}
                   className="td-bcrumb td-focus"
-                  title="Choose space, folder, and list"
+                  title="Choose area, space, and list"
                 >
                   <span className="emblem" style={{ background: effectiveSpaceColor || 'var(--sh-ink)' }}>
                     {effectiveSpaceName ? initialOf(effectiveSpaceName)[0] : '+'}

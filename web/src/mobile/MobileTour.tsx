@@ -89,13 +89,13 @@ const STEPS: Record<Audience, Step[]> = {
       anchor: 'fab',
       title: 'Create a task',
       body:
-        "Give it a name, choose the list it belongs in, then set assignee, priority and dates from the chips.\n\nOpen a space or list first and the + is already pointed at it, so you can skip the picker.",
+        "Give it a name, choose the list it belongs in, then set assignee, priority and dates from the chips.\n\nOpen an area or list first and the + is already pointed at it, so you can skip the picker.",
     },
     {
       anchor: 'chat-tab',
       title: 'Channels and DMs',
       body:
-        'Chat holds the channels you belong to and your direct messages.\n\nChannels linked to a space or list are shared with everyone on that work. A DM is a private thread with partners and Squad Managers on the same work. Tap New message to start one, and Support reaches the SquadHub team.',
+        'Chat holds the channels you belong to and your direct messages.\n\nChannels linked to an area or list are shared with everyone on that work. A DM is a private thread with partners and Squad Managers on the same work. Tap New message to start one, and Support reaches the SquadHub team.',
     },
   ],
   internal: [
@@ -120,7 +120,7 @@ const STEPS: Record<Audience, Step[]> = {
       anchor: 'fab',
       title: 'Create a task',
       body:
-        'Give it a name, choose the list it belongs in, then set assignee, priority and dates from the chips.\n\nOpen a space or list first and the + is already pointed at it, so you can skip the picker.',
+        'Give it a name, choose the list it belongs in, then set assignee, priority and dates from the chips.\n\nOpen an area or list first and the + is already pointed at it, so you can skip the picker.',
     },
     {
       anchor: 'chat-tab',

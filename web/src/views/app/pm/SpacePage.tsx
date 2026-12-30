@@ -95,7 +95,7 @@ export default function SpacePage({ spacePageId: propSpacePageId }: { spacePageI
           <svg className="mx-auto mb-3 h-12 w-12 text-[var(--sh-ink-4)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 6a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6z" />
           </svg>
-          <p className="text-sm text-[var(--sh-ink-3)]">Select a space to view tasks</p>
+          <p className="text-sm text-[var(--sh-ink-3)]">Select an area to view tasks</p>
         </div>
       </div>
     );
@@ -104,7 +104,7 @@ export default function SpacePage({ spacePageId: propSpacePageId }: { spacePageI
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       <TaskOverview
-        title={space?.name || 'Space'}
+        title={space?.name || 'Area'}
         tasks={allTasks}
         lists={allLists.map((l) => ({
           id: l.id,

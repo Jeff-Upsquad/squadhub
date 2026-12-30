@@ -41,7 +41,7 @@ export default function MobileHome({
     return (
       <MEmpty
         title="Nothing here yet"
-        body="Spaces you're a member of will show up here. Tap + to create your first task."
+        body="Areas and spaces you're a member of will show up here. Tap + to create your first task."
       />
     );
   }

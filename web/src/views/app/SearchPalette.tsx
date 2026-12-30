@@ -130,8 +130,8 @@ function CategoryIcon({ kind }: { kind: ResultKind }) {
 type SectionKey = ResultKind | 'task-completed';
 
 const SECTION_LABEL: Record<SectionKey, string> = {
-  space: 'Spaces',
-  folder: 'Folders',
+  space: 'Areas',
+  folder: 'Spaces & folders',
   list: 'Lists',
   task: 'Tasks',
   description: 'Description',
@@ -415,7 +415,7 @@ export default function SearchPalette({ workspaceId, onClose, onOpenTab, initial
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Search spaces, lists, tasks, descriptions, messages, people…"
+            placeholder="Search areas, spaces, lists, tasks, descriptions, messages, people…"
             className="min-w-0 flex-1 bg-transparent text-[14px] text-[var(--sh-ink)] outline-none placeholder:text-[var(--sh-ink-4)]"
           />
           {onOpenTab && query.trim() && (

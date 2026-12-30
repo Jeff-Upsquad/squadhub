@@ -195,7 +195,7 @@ export default function AdminResourceManagement() {
       {/* Header */}
       <div className="mb-6">
         <h1 className="font-[family-name:var(--font-display)] text-2xl font-bold text-foreground">Resource Management</h1>
-        <p className="mt-1 text-sm text-foreground-muted">Manage spaces, folders, and lists. Control access, status, and locks.</p>
+        <p className="mt-1 text-sm text-foreground-muted">Manage areas, spaces, folders, and lists. Control access, status, and locks.</p>
       </div>
 
       {/* Tab bar */}
@@ -209,7 +209,7 @@ export default function AdminResourceManagement() {
                 activeTab === t ? 'bg-ink text-white' : 'text-foreground-muted hover:text-foreground'
               }`}
             >
-              {t.charAt(0).toUpperCase() + t.slice(1)}
+              {{ spaces: 'Areas', folders: 'Spaces & folders', lists: 'Lists' }[t]}
             </button>
           ))}
         </div>

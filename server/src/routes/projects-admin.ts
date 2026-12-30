@@ -457,14 +457,14 @@ router.put('/containers/:type/:id/move', async (req: Request, res: Response) => 
       .eq('id', body.space_id)
       .maybeSingle();
     if (!destSpace || destSpace.deleted_at) {
-      res.status(400).json({ success: false, error: 'Destination space does not exist' });
+      res.status(400).json({ success: false, error: 'Destination area does not exist' });
       return;
     }
 
     if (type === 'folder') {
       const current = await getContainer('folder', id);
       if (!current) {
-        res.status(404).json({ success: false, error: 'Folder not found' });
+        res.status(404).json({ success: false, error: 'Folder or space not found' });
         return;
       }
       const { data, error } = await supabaseAdmin
@@ -474,7 +474,7 @@ router.put('/containers/:type/:id/move', async (req: Request, res: Response) => 
         .select()
         .single();
       if (error || !data) {
-        res.status(error ? 500 : 404).json({ success: false, error: error?.message || 'Folder not found' });
+        res.status(error ? 500 : 404).json({ success: false, error: error?.message || 'Folder or space not found' });
         return;
       }
       const { error: cascadeErr } = await supabaseAdmin
@@ -500,11 +500,11 @@ router.put('/containers/:type/:id/move', async (req: Request, res: Response) => 
           .eq('id', body.folder_id)
           .maybeSingle();
         if (!destFolder || destFolder.deleted_at) {
-          res.status(400).json({ success: false, error: 'Destination folder does not exist' });
+          res.status(400).json({ success: false, error: 'Destination folder or space does not exist' });
           return;
         }
         if (destFolder.space_id !== body.space_id) {
-          res.status(400).json({ success: false, error: 'Destination folder is not in the destination space' });
+          res.status(400).json({ success: false, error: 'Destination folder or space is not in the destination area' });
           return;
         }
       }
@@ -522,7 +522,7 @@ router.put('/containers/:type/:id/move', async (req: Request, res: Response) => 
       return;
     }
 
-    res.status(400).json({ success: false, error: 'Spaces cannot be moved' });
+    res.status(400).json({ success: false, error: 'Areas cannot be moved' });
   } catch (err) {
     if (err instanceof z.ZodError) {
       res.status(400).json({ success: false, error: err.errors[0].message });

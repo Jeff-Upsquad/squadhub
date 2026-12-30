@@ -10,6 +10,8 @@ type TrashItem = {
   color?: string;
   icon?: string;
   space_id?: string;
+  /** Set when a folder is a template-based Space. */
+  client_space_template_id?: string | null;
   folder_id?: string;
   spaces?: { name: string; workspace_id: string };
   // Cards only
@@ -19,6 +21,22 @@ type TrashItem = {
 };
 
 type TrashType = 'space' | 'folder' | 'list' | 'channel' | 'card';
+
+// On-screen names: the `spaces` table is shown as Areas, and a folder created
+// from a client-space template is shown as a Space.
+const TYPE_TAB_LABEL: Record<TrashType, string> = {
+  space: 'Areas',
+  folder: 'Spaces & folders',
+  list: 'Lists',
+  channel: 'Channels',
+  card: 'Cards',
+};
+
+function typeName(type: TrashType, item: TrashItem): string {
+  if (type === 'space') return 'area';
+  if (type === 'folder' && item.client_space_template_id) return 'space';
+  return type;
+}
 
 function cardTypeLabel(t?: string): string {
   if (t === 'assignment') return 'Freelance';
@@ -36,7 +54,7 @@ function timeAgo(dateStr: string): string {
   return `${days}d ago`;
 }
 
-function TypeBadge({ type }: { type: TrashType }) {
+function TypeBadge({ type, label }: { type: TrashType; label: string }) {
   const colors = {
     space: 'bg-purple-50 text-purple-700',
     folder: 'bg-yellow-50 text-yellow-700',
@@ -46,7 +64,7 @@ function TypeBadge({ type }: { type: TrashType }) {
   };
   return (
     <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${colors[type]}`}>
-      {type}
+      {label}
     </span>
   );
 }
@@ -89,7 +107,7 @@ export default function AdminTrash() {
       <div className="mb-6 flex items-center justify-between">
         <div>
           <h1 className="font-[family-name:var(--font-display)] text-2xl font-bold text-foreground">Trash</h1>
-          <p className="mt-1 text-sm text-foreground-muted">Deleted spaces, folders, lists, channels, and subscription cards. Restore or permanently delete them.</p>
+          <p className="mt-1 text-sm text-foreground-muted">Deleted areas, spaces, folders, lists, channels, and subscription cards. Restore or permanently delete them.</p>
         </div>
       </div>
 
@@ -103,7 +121,7 @@ export default function AdminTrash() {
               filter === t ? 'bg-ink text-white' : 'text-foreground-muted hover:text-foreground'
             }`}
           >
-            {t === 'all' ? 'All' : `${t.charAt(0).toUpperCase() + t.slice(1)}s`}
+            {t === 'all' ? 'All' : TYPE_TAB_LABEL[t]}
             {data && (
               <span className="ml-1 opacity-60">
                 ({t === 'all' ? allItems.length : allItems.filter((i) => i.type === t).length})
@@ -170,7 +188,7 @@ export default function AdminTrash() {
                     <span className="text-sm font-medium text-foreground">{item.name}</span>
                   </div>
                 </td>
-                <td className="px-4 py-3"><TypeBadge type={type} /></td>
+                <td className="px-4 py-3"><TypeBadge type={type} label={typeName(type, item)} /></td>
                 <td className="px-4 py-3 text-sm text-foreground-muted">
                   {type === 'space'
                     ? '—'

@@ -75,7 +75,7 @@ export default function CreateSpaceModal({
         <textarea
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder="What is this space for?"
+          placeholder="What is this area for?"
           rows={2}
           className="mb-5 w-full resize-none rounded-lg border border-[#CAD5E2] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172B] placeholder-[#999999] outline-none focus:border-[#2962FF] focus:ring-1 focus:ring-[#2962FF]"
         />

@@ -543,7 +543,7 @@ function FolderItem({ folder, spaceId, canAdd, canCreateSubfolders, childFolders
         <>
         <div className="fixed inset-0 z-40 bg-black/30" onClick={() => setShowSettings(false)} />
         <div className="sh-float fixed inset-y-0 right-0 left-auto z-50 flex h-full w-[360px] shrink-0 flex-col border-l border-[var(--sh-hair)] bg-[var(--surface)] shadow-lg" onClick={(e) => e.stopPropagation()}>
-          <SettingsSlider type="folder" id={folder.id} name={folder.name} spaceId={spaceId} groupTasks={folder.group_tasks} autoAssigneeIds={folder.auto_assignee_ids} defaultTaskTypeId={folder.default_task_type_id} projectId={folder.project_id} myAccess={myAccess} onClose={() => setShowSettings(false)} />
+          <SettingsSlider type="folder" kindName={isTemplateSpace ? 'space' : 'folder'} id={folder.id} name={folder.name} spaceId={spaceId} groupTasks={folder.group_tasks} autoAssigneeIds={folder.auto_assignee_ids} defaultTaskTypeId={folder.default_task_type_id} projectId={folder.project_id} myAccess={myAccess} onClose={() => setShowSettings(false)} />
         </div>
         </>
       ), document.body)}
@@ -631,7 +631,7 @@ function ClientItem({ folder, childSpaces, spaceId, canAddLists, canAddSpaces, c
         <>
         <div className="fixed inset-0 z-40 bg-black/30" onClick={() => setShowSettings(false)} />
         <div className="sh-float fixed inset-y-0 right-0 left-auto z-50 flex h-full w-[360px] shrink-0 flex-col border-l border-[var(--sh-hair)] bg-[var(--surface)] shadow-lg" onClick={(e) => e.stopPropagation()}>
-          <SettingsSlider type="folder" id={folder.id} name={folder.name} spaceId={spaceId} groupTasks={folder.group_tasks} autoAssigneeIds={folder.auto_assignee_ids} defaultTaskTypeId={folder.default_task_type_id} projectId={folder.project_id} myAccess={myAccess} onClose={() => setShowSettings(false)} />
+          <SettingsSlider type="folder" kindName="client" id={folder.id} name={folder.name} spaceId={spaceId} groupTasks={folder.group_tasks} autoAssigneeIds={folder.auto_assignee_ids} defaultTaskTypeId={folder.default_task_type_id} projectId={folder.project_id} myAccess={myAccess} onClose={() => setShowSettings(false)} />
         </div>
         </>
       ), document.body)}
@@ -836,7 +836,7 @@ function SpaceItem({ spaceId, initial }: { spaceId: string; initial?: Space }) {
         <ManageMembersModal
           resourceType="space"
           resourceId={spaceId}
-          resourceName={space?.name || 'Space'}
+          resourceName={space?.name || 'Area'}
           onClose={() => setShowMembers(false)}
         />
       )}
