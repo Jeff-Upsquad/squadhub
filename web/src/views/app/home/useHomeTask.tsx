@@ -16,8 +16,9 @@ import { formatTaskDates } from '../pm/taskHelpers';
 import AssigneePicker from '../pm/AssigneePicker';
 import IncompleteItemsDialog from '../pm/IncompleteItemsDialog';
 import NoAssigneeCompleteDialog from '../pm/NoAssigneeCompleteDialog';
-import { MovePicker, SnoozeDays, type MoveAction } from './HomeDays';
-import { currentPlace, moveDays, placeName, useMoveTask, type MoveDay, type MoveSlot } from './homeMove';
+import { SnoozeDays } from './HomeDays';
+import MovePicker, { type MoveAction } from './MovePicker';
+import { changesWorkDate, currentPlace, moveDays, placeName, useMoveTask, type MoveDay, type MoveSlot } from './homeMove';
 import { offerHomeUndo } from './homeUndo';
 
 function daysLate(iso: string | null | undefined): number {
@@ -112,6 +113,9 @@ export function useHomeTask(t: Task, {
   const fading = retain ? storeFading : localFading;
   const [hidden, setHidden] = useState(false);
   const [panel, setPanel] = useState<'move' | 'snooze' | null>(null);
+  const [moveAnchor, setMoveAnchor] = useState<HTMLElement | null>(null);
+  // Where the open Move menu points, shown in place of the row's date.
+  const [aim, setAim] = useState<string | null>(null);
 
   // ── time ──
   const [tick, setTick] = useState(0);
@@ -167,8 +171,7 @@ export function useHomeTask(t: Task, {
   const inFocus = moves === 'focus';
   const place = inFocus && isInProgress && !bucket ? null : currentPlace(t, bucket, plan, inFocus);
   const pickPlace = (day: MoveDay, slot: MoveSlot | null) => {
-    setPanel(null);
-    if (place?.key === day.key && place.slot === slot) return;
+    if (place?.key === day.key && place.slot === slot && (day.timed === undefined || !changesWorkDate(t, day))) return;
     const { saved, undo } = moveTask(t, day, slot, { inFocus, isInProgress, datesOnly: moves === 'dates' });
     // A future work date drops the task from the focus list; hide it now and
     // let the refetch unmount it.
@@ -182,30 +185,30 @@ export function useHomeTask(t: Task, {
   };
   const backToInProgress = () => {
     const before = bucket ?? null;
-    setPanel(null);
     setFocusBucket(t.id, null, t.recurring_parent_id ?? undefined);
     offerHomeUndo(`Moved ${t.title} to In progress`, () => setFocusBucket(t.id, before, t.recurring_parent_id ?? undefined));
   };
   const removeFromFocus = () => {
-    setPanel(null);
     setFocusBucket(t.id, null, t.recurring_parent_id ?? undefined);
     if (isTaskFocused(t)) focusTask.mutate({ id: t.id, focused: false });
     // A running timer keeps the task visible while it is tracked.
     if (!live) dismissInProgressTask(t.id);
   };
   const moveActions: MoveAction[] = inFocus ? [
-    ...(isInProgress && bucket ? [{ label: 'In progress', title: 'Move back to In progress', onPick: backToInProgress }] : []),
-    { label: 'Remove', title: 'Remove from focus list', onPick: removeFromFocus },
+    ...(isInProgress && bucket ? [{ label: 'Move back to In progress', onPick: backToInProgress }] : []),
+    { label: 'Remove from focus list', danger: true, onPick: removeFromFocus },
   ] : [];
 
-  const days = panel === 'move'
-    ? <MovePicker days={dayChoices} current={place} onPick={pickPlace} slots={moves !== 'dates'} actions={moveActions} label={`Move ${t.title}`} />
-    : panel === 'snooze' ? <SnoozeDays task={t} onClose={() => setPanel(null)} /> : null;
+  const days = panel === 'snooze' ? <SnoozeDays task={t} onClose={() => setPanel(null)} /> : null;
 
   // Portaled to <body>: cards clip their overflow and sliders are transformed,
   // either of which would trap these fixed-position popups.
   const dialogs = (
     <>
+      {panel === 'move' && moveAnchor && (
+        <MovePicker anchor={moveAnchor} days={dayChoices} current={place} onPick={pickPlace} onAim={setAim}
+          onClose={() => setPanel((p) => (p === 'move' ? null : p))} slots={moves !== 'dates'} actions={moveActions} label={`Move ${t.title}`} />
+      )}
       {gate.incomplete && createPortal(
         <IncompleteItemsDialog
           anchorRect={gate.incomplete.rect}
@@ -238,10 +241,10 @@ export function useHomeTask(t: Task, {
   return {
     live, fresh: (live && justStarted(startedAt)) || undefined, toggleTimer, time, totalSecs, sessionTime: live ? formatClock(tick) : '',
     done, isDone, fading, hidden, toggleDone, onTransitionEnd,
-    panel, togglePanel: (which: 'move' | 'snooze') => (e: React.MouseEvent) => { e.stopPropagation(); setPanel((p) => (p === which ? null : which)); },
+    panel, togglePanel: (which: 'move' | 'snooze') => (e: React.MouseEvent) => { e.stopPropagation(); setMoveAnchor(e.currentTarget as HTMLElement); setPanel((p) => (p === which ? null : which)); },
     closePanel: () => setPanel(null),
     days, dialogs,
-    when: dates.text === 'No dates' ? '' : dates.text, short: shortWhen(t), late: dates.overdue,
+    when: aim ?? (dates.text === 'No dates' ? '' : dates.text), short: aim ?? shortWhen(t), late: !aim && dates.overdue,
     listName: t.list?.name || '', parent: t.parent_task?.title || '',
     completeLabel: completeInResource
       ? `Open ${t.source_kind === 'knowledge' ? 'Knowledge Doc to mark reviewed' : 'SOP to mark complete'}`

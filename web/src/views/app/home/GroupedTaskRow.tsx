@@ -8,7 +8,7 @@ import { useUpdateTask } from '../../../hooks/useTasks';
 import { computeSnoozeTargets, useFocusTask } from '../../../hooks/useDayPlanner';
 import { useActiveGroupRun, useStartGroupRun, useStopGroupRun } from '../../../hooks/useGroupRuns';
 import DatePicker from '../pm/DatePicker';
-import { MovePicker, type MoveAction } from './HomeDays';
+import MovePicker, { type MoveAction } from './MovePicker';
 import { currentPlace, moveDays, placeName, useMoveTask, type MoveDay, type MoveSlot } from './homeMove';
 import { offerHomeUndo } from './homeUndo';
 import { showToast } from '../../../components/Toast';
@@ -55,7 +55,10 @@ export default function GroupedTaskRow({
   // tile. Left out, the row keeps the compact Day Planner look.
   variant?: 'row' | 'tray' | 'tile';
 }) {
-  const [moveOpen, setMoveOpen] = useState(false);
+  // The Move button that opened the menu (null = closed), and where the menu points.
+  const [moveAnchor, setMoveAnchor] = useState<HTMLElement | null>(null);
+  const [aim, setAim] = useState<string | null>(null);
+  const moveOpen = !!moveAnchor;
   const setGroupRunPanel = usePMStore((s) => s.setGroupRunPanel);
   const setFocusBucket = usePMStore((s) => s.setFocusBucket);
   const focusBuckets = usePMStore((s) => s.focusBuckets);
@@ -162,8 +165,8 @@ export default function GroupedTaskRow({
   // are hidden for today; undated, unstarred removals stay hidden across days
   // (untouched in their project list), except while a timer or group session is running,
   // when they keep showing.
-  const removeFromFocus = (e: React.MouseEvent) => {
-    e.stopPropagation();
+  const removeFromFocus = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
     setMenuPos(null);
     for (const t of row.tasks) {
       setFocusBucket(t.id, null, t.recurring_parent_id ?? undefined);
@@ -208,7 +211,6 @@ export default function GroupedTaskRow({
   if (variant) {
     const name = row.container.name;
     const pick = (day: MoveDay, slot: MoveSlot | null) => {
-      setMoveOpen(false);
       const done = row.tasks.map((t) => moveTask(t, day, slot, { inFocus: true, isInProgress: variant === 'tray' }));
       Promise.all(done.map((d) => d.saved)).then(
         () => offerHomeUndo(`Moved ${name} to ${placeName(day, slot)}`, () => done.forEach((d) => d.undo())),
@@ -219,8 +221,7 @@ export default function GroupedTaskRow({
     const places = variant === 'tray' ? [] : row.tasks.map((t) => currentPlace(t, effectiveFocusBucket(t, focusBuckets, recurringFocusBuckets), focusPlans[t.id], true));
     const shared = places.length > 0 && places.every((p) => p?.key === places[0]?.key && p?.slot === places[0]?.slot) ? places[0] : null;
     const actions: MoveAction[] = [
-      { label: 'Pick a date', title: `Pick a date for all ${row.count} tasks`, onPick: (e) => { e.stopPropagation(); setDateAnchor(e.currentTarget.getBoundingClientRect()); } },
-      { label: 'Remove', title: 'Remove from focus list', onPick: (e) => { removeFromFocus(e); setMoveOpen(false); } },
+      { label: 'Remove from focus list', danger: true, onPick: () => removeFromFocus() },
     ];
     const count = `${row.count} ${row.count === 1 ? 'task' : 'tasks'}`;
     const chevron = (className: string) => (
@@ -233,13 +234,12 @@ export default function GroupedTaskRow({
     );
     const move = (className: string) => (
       <button type="button" className={className} title="Move group" aria-label={`Move group ${name}`} aria-expanded={moveOpen}
-        onClick={(e) => { e.stopPropagation(); setMoveOpen((v) => !v); }}><MoveIcon /></button>
+        onClick={(e) => { e.stopPropagation(); setMoveAnchor(e.currentTarget); }}><MoveIcon /></button>
     );
     const play = (className: string) => (
       <button type="button" className={className} title={isRunningHere ? 'Stop group session' : 'Start group session'}
         aria-label={`${isRunningHere ? 'Stop' : 'Start'} group session for ${name}`} onClick={toggleTimer}>{isRunningHere ? <StopIcon /> : <PlayIcon />}</button>
     );
-    const days = moveOpen && <MovePicker days={dayChoices} current={shared} onPick={pick} actions={actions} label={`Move group ${name}`} />;
     const opens = openProps(openPanel, `${name} group session`);
     return (
       <>
@@ -251,11 +251,10 @@ export default function GroupedTaskRow({
                 <div className="hr-text hr-line"><span className="hr-title" data-group>{name}</span><span className="hr-parent t-num">{count}</span></div>
                 <span className="tl-acts">{move('tl-act')}</span>
               </div>
-              <div /><span className="hs-when" /><span className="hs-time" />
+              <div /><span className="hs-when">{aim}</span><span className="hs-time" />
               {play('tl-play')}
               {open('tl-act hs-open')}
             </div>
-            {days && <div className="hs-days">{days}</div>}
           </div>
         )}
         {variant === 'tray' && (
@@ -268,7 +267,6 @@ export default function GroupedTaskRow({
               {play('op-play')}
               <span className="hr-ava-gap" />
             </div>
-            {days}
           </div>
         )}
         {variant === 'tile' && (
@@ -280,14 +278,12 @@ export default function GroupedTaskRow({
                 <span className="tp-acts">{open('tp-act')}{move('tp-act')}</span>
                 {play('tp-play')}
               </div>
-              {days}
             </div>
           </div>
         )}
-        {dateAnchor && createPortal(
-          <DatePicker anchorRect={dateAnchor} value={row.tasks[0]?.work_date ?? null} mode="datetime" onChange={applyWorkDate}
-            onClose={() => { setDateAnchor(null); setMoveOpen(false); }} />,
-          document.body,
+        {moveAnchor && (
+          <MovePicker anchor={moveAnchor} days={dayChoices} current={shared} onPick={pick} onAim={setAim}
+            onClose={() => setMoveAnchor(null)} actions={actions} label={`Move group ${name}`} />
         )}
         {expanded && row.tasks.map((t) => renderChild(t))}
       </>

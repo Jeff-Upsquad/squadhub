@@ -6,7 +6,11 @@ import type { FocusBucket, FocusPlan } from '../../../lib/focusBuckets';
 import { effectiveFocusBucket, todayKey, usePMStore } from '../../../stores/pmStore';
 
 export type MoveSlot = 'evening' | 'night';
-export interface MoveDay { name: string; iso: string; key: string }
+export interface MoveDay {
+  name: string; iso: string; key: string;
+  /** Set for a day picked in the calendar: whether `iso` carries an exact time. */
+  timed?: boolean;
+}
 export interface MovePlace { key: string; slot: MoveSlot | null }
 
 /** The four days every Move panel on My Home offers. */
@@ -20,10 +24,24 @@ export function moveDays(now = new Date()): MoveDay[] {
   ].map((d) => ({ ...d, key: toLocalDateKey(d.iso) }));
 }
 
+export const shortDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
 // Date-only values are already local days, not UTC midnight.
 const workDay = (t: Task) => (t.work_date ? (t.work_date.length === 10 ? t.work_date : toLocalDateKey(t.work_date)) : null);
 
-const slotOf = (bucket: FocusBucket | undefined): MoveSlot | null => (bucket === 'evening' || bucket === 'night' ? bucket : null);
+export const slotOf = (bucket: FocusBucket | null | undefined): MoveSlot | null => (bucket === 'evening' || bucket === 'night' ? bucket : null);
+
+/**
+ * Whether moving to this day changes the work date. The offered days keep a time
+ * already set on that day; a calendar pick replaces it.
+ */
+export function changesWorkDate(t: Task, day: MoveDay): boolean {
+  const key = workDay(t);
+  if (key !== day.key) return true;
+  if (day.timed === undefined) return false;
+  const now = new Date(t.work_date!.length === 10 ? `${key}T00:00:00` : t.work_date!);
+  return now.getTime() !== new Date(day.iso).getTime();
+}
 
 /** Where a task sits now, so the panel can mark it. Null when it is on none of the offered days. */
 export function currentPlace(t: Task, bucket: FocusBucket | undefined, plan: FocusPlan | undefined, inFocus: boolean): MovePlace | null {
@@ -65,7 +83,7 @@ export function useMoveTask() {
     }
 
     const star = (inFocus || !!slot) && !t.focused_at;
-    const redate = workDay(t) !== day.key;
+    const redate = changesWorkDate(t, day);
     const restorePlace = () => {
       if (parent && usePMStore.getState().recurringFocusBuckets[parent] !== template) store.setFocusBucket(t.id, template ?? null, parent);
       if (usePMStore.getState().focusBuckets[t.id] !== own) store.setFocusBucket(t.id, own ?? null);
@@ -92,4 +110,4 @@ export function useMoveTask() {
   };
 }
 
-export const placeName = (day: MoveDay, slot: MoveSlot | null) => (slot ? `${day.name} · ${slot === 'evening' ? 'Evening' : 'Night'}` : day.name);
+export const placeName = (day: MoveDay, slot: MoveSlot | null) => (slot && !day.timed ? `${day.name} · ${slot === 'evening' ? 'Evening' : 'Night'}` : day.name);
