@@ -847,7 +847,7 @@ router.get('/trash', async (req: Request, res: Response) => {
         }),
       supabaseAdmin
         .from('folders')
-        .select('id, name, space_id, deleted_at, created_by, spaces!inner(name, workspace_id)')
+        .select('id, name, space_id, client_space_template_id, deleted_at, created_by, spaces!inner(name, workspace_id)')
         .not('deleted_at', 'is', null)
         .order('deleted_at', { ascending: false })
         .then(async (r) => {

@@ -72,7 +72,7 @@ export default function MobilePartnerHome({
           />
           <LaunchCard
             title="Favorites"
-            description="Your saved spaces and lists"
+            description="Your saved areas and lists"
             count={favoritesLoading ? undefined : favorites.length}
             icon={MIcon.bookmark}
             tone="favorite"

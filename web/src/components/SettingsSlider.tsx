@@ -26,6 +26,11 @@ import type { ResourceType, AccessLevel, ResourceMembership, User } from '@squad
 
 type SettingsSliderProps = {
   type: ResourceType;
+  /**
+   * What the app calls this item on screen, when `type` can't tell: a `folder`
+   * may be a template-based Space or a Client. `type: 'space'` is always an Area.
+   */
+  kindName?: 'folder' | 'space' | 'client';
   id: string;
   name: string;
   description?: string | null;
@@ -54,7 +59,8 @@ const ACCESS_ITEM_LABELS: Record<AccessLevel, string> = {
   viewer: 'Viewer',
 };
 
-export default function SettingsSlider({ type, id, name, description, spaceId, folderId, groupTasks, autoAssigneeIds, defaultTaskTypeId, projectId, myAccess, onClose, onDeleted }: SettingsSliderProps) {
+export default function SettingsSlider({ type, kindName, id, name, description, spaceId, folderId, groupTasks, autoAssigneeIds, defaultTaskTypeId, projectId, myAccess, onClose, onDeleted }: SettingsSliderProps) {
+  const typeName = type === 'space' ? 'area' : kindName ?? type;
   const qc = useQueryClient();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace?.id);
   const currentUserId = useAuthStore((s) => s.user?.id);
@@ -195,12 +201,12 @@ export default function SettingsSlider({ type, id, name, description, spaceId, f
   };
 
   const handleDelete = () => {
-    if (confirm(`Delete ${type} "${name}"? It will be moved to trash.`)) {
+    if (confirm(`Delete ${typeName} "${name}"? It will be moved to trash.`)) {
       deleteMutation.mutate();
     }
   };
 
-  const typeLabel = type.charAt(0).toUpperCase() + type.slice(1);
+  const typeLabel = typeName.charAt(0).toUpperCase() + typeName.slice(1);
 
   const membersByLevel: Record<AccessLevel, ResourceMembership[]> = {
     manager: [], member: [], commenter: [], viewer: [],
@@ -266,7 +272,7 @@ export default function SettingsSlider({ type, id, name, description, spaceId, f
             <span className="flex flex-col">
               <span>Group tasks on Home</span>
               <span className="mt-0.5 text-[10px] font-normal text-[#999999]">
-                Collapse this {type}'s tasks into one row
+                Collapse this {typeName}'s tasks into one row
               </span>
             </span>
             <span className={`relative h-5 w-9 shrink-0 rounded-full transition ${groupTasksOn ? 'bg-[#0F172B]' : 'bg-[#CAD5E2]'}`}>
@@ -277,17 +283,17 @@ export default function SettingsSlider({ type, id, name, description, spaceId, f
 
         {/* Auto-assign — members added to every task created under this container */}
         {supportsGroupTasks && canManage && (type === 'list' || type === 'folder' || type === 'space') && (
-          <AutoAssignRow type={type} id={id} value={autoAssignIds} onChange={updateAutoAssign} />
+          <AutoAssignRow type={type} typeName={typeName} id={id} value={autoAssignIds} onChange={updateAutoAssign} />
         )}
 
         {/* Default task type — auto-selected for tasks created in this container */}
         {supportsGroupTasks && canManage && (type === 'list' || type === 'folder' || type === 'space') && (
-          <DefaultTaskTypeRow type={type} value={selectedTaskTypeId} onChange={updateDefaultTaskType} />
+          <DefaultTaskTypeRow typeName={typeName} value={selectedTaskTypeId} onChange={updateDefaultTaskType} />
         )}
 
         {/* Project — the project this container's tasks belong to */}
         {supportsGroupTasks && canManage && (type === 'list' || type === 'folder' || type === 'space') && (
-          <ProjectRow type={type} value={selectedProjectId} onChange={updateProject} />
+          <ProjectRow type={type} typeName={typeName} value={selectedProjectId} onChange={updateProject} />
         )}
 
         {/* Move — lists and folders only */}
@@ -308,7 +314,7 @@ export default function SettingsSlider({ type, id, name, description, spaceId, f
               <path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
               <path d="M10 13l3-3m0 0l-3-3m3 3H6" />
             </svg>
-            <span className="flex-1 text-left">Move {type === 'list' ? 'list' : 'folder'}...</span>
+            <span className="flex-1 text-left">Move {typeName}...</span>
           </button>
         )}
 
@@ -331,7 +337,7 @@ export default function SettingsSlider({ type, id, name, description, spaceId, f
               onChange={(e) => setEditDesc(e.target.value)}
               rows={3}
               className="w-full rounded-md border border-[#CAD5E2] bg-white px-3 py-2 text-sm text-[#0F172B] outline-none resize-none focus:border-[#2962FF] focus:ring-1 focus:ring-[#2962FF]"
-              placeholder={`Add a description for this ${type}...`}
+              placeholder={`Add a description for this ${typeName}...`}
             />
           </div>
         )}
@@ -388,7 +394,7 @@ export default function SettingsSlider({ type, id, name, description, spaceId, f
                         canManage={canManage}
                         onChangeAccess={(level) => updateAccess.mutate({ membershipId: m.id, access_level: level })}
                         onRemove={() => {
-                          if (confirm(`Remove ${m.user?.display_name || 'this member'} from the ${type}?`)) {
+                          if (confirm(`Remove ${m.user?.display_name || 'this member'} from the ${typeName}?`)) {
                             removeMember.mutate(m.id);
                           }
                         }}
@@ -416,7 +422,7 @@ export default function SettingsSlider({ type, id, name, description, spaceId, f
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-[13px] font-semibold text-[var(--sh-ink)]">Count toward a goal</span>
-                <span className="block text-xs text-[var(--sh-ink-3)]">Every task in this {type}, now and later, adds to a goal’s progress</span>
+                <span className="block text-xs text-[var(--sh-ink-3)]">Every task in this {typeName}, now and later, adds to a goal’s progress</span>
               </span>
             </button>
           </div>
@@ -458,6 +464,7 @@ export default function SettingsSlider({ type, id, name, description, spaceId, f
         ) : (
           <MoveModal
             type="folder"
+            isTemplateSpace={kindName === 'space'}
             id={id}
             name={name}
             currentSpaceId={spaceId}
@@ -479,7 +486,7 @@ export default function SettingsSlider({ type, id, name, description, spaceId, f
             {deleteMutation.isPending ? 'Deleting...' : `Delete ${typeLabel}`}
           </button>
           <p className="mt-1.5 text-[10px] text-[#999999]">
-            This {type} will be moved to trash. An admin can restore it later.
+            This {typeName} will be moved to trash. An admin can restore it later.
           </p>
         </div>
       )}
@@ -492,11 +499,13 @@ export default function SettingsSlider({ type, id, name, description, spaceId, f
 // uses, then opens AssigneePicker (portaled) anchored to the row.
 function AutoAssignRow({
   type,
+  typeName,
   id,
   value,
   onChange,
 }: {
   type: 'list' | 'folder' | 'space';
+  typeName: string;
   id: string;
   value: string[];
   onChange: (ids: string[]) => void;
@@ -529,7 +538,7 @@ function AutoAssignRow({
         <span className="flex flex-col">
           <span>Auto-assign new tasks</span>
           <span className="mt-0.5 text-[10px] font-normal text-[#999999]">
-            Add these members to every task created in this {type}
+            Add these members to every task created in this {typeName}
           </span>
         </span>
         {value.length > 0 ? (
@@ -569,17 +578,16 @@ function AutoAssignRow({
 }
 
 function DefaultTaskTypeRow({
-  type,
+  typeName,
   value,
   onChange,
 }: {
-  type: 'list' | 'folder' | 'space';
+  typeName: string;
   value: string | null;
   onChange: (taskTypeId: string | null) => void;
 }) {
   const { data: taskTypes = [] } = useTaskTypes();
   const current = value ? taskTypes.find((t) => t.id === value) || null : null;
-  const typeName = type === 'space' ? 'area' : type;
 
   return (
     <div>
@@ -627,10 +635,12 @@ function DefaultTaskTypeRow({
 // project picker.
 function ProjectRow({
   type,
+  typeName,
   value,
   onChange,
 }: {
   type: 'list' | 'folder' | 'space';
+  typeName: string;
   value: string | null;
   onChange: (projectId: string | null) => void;
 }) {
@@ -645,7 +655,6 @@ function ProjectRow({
   const btnRef = useRef<HTMLButtonElement>(null);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const current = value ? projects.find((p) => p.id === value) || null : null;
-  const typeName = type === 'space' ? 'area' : type;
 
   const openPicker = () => {
     const r = btnRef.current?.getBoundingClientRect();

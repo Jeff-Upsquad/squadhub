@@ -222,7 +222,7 @@ router.get('/spaces/:id', async (req: Request, res: Response) => {
     if (!userLevel) {
       const descendants = await getAccessibleDescendants(req.userId!, id);
       if (descendants.folderLevels.size === 0 && descendants.listLevels.size === 0) {
-        res.status(403).json({ success: false, error: 'You do not have access to this space' });
+        res.status(403).json({ success: false, error: 'You do not have access to this area' });
         return;
       }
       scoped = descendants;
@@ -238,7 +238,7 @@ router.get('/spaces/:id', async (req: Request, res: Response) => {
       .single();
 
     if (error || !space) {
-      res.status(404).json({ success: false, error: 'Space not found' });
+      res.status(404).json({ success: false, error: 'Area not found' });
       return;
     }
 
@@ -413,7 +413,7 @@ router.get('/spaces/:id/assignable-users', async (req: Request, res: Response) =
 
     const userLevel = await checkResourceAccess(req.userId!, 'space', spaceId);
     if (!userLevel) {
-      res.status(403).json({ success: false, error: 'You do not have access to this space' });
+      res.status(403).json({ success: false, error: 'You do not have access to this area' });
       return;
     }
 
@@ -453,14 +453,14 @@ router.put('/spaces/:id', async (req: Request, res: Response) => {
 
     const userLevel = await checkResourceAccess(req.userId!, 'space', id);
     if (!userLevel || !meetsAccessLevel(userLevel, 'manager')) {
-      res.status(403).json({ success: false, error: 'Manager access required to update spaces' });
+      res.status(403).json({ success: false, error: 'Manager access required to update areas' });
       return;
     }
 
     // Lock check (admins bypass via checkResourceAccess returning 'manager')
     const admin = await isWorkspaceAdmin(req.userId!);
     if (!admin && await isResourceLocked('space', id)) {
-      res.status(403).json({ success: false, error: 'This space is locked' });
+      res.status(403).json({ success: false, error: 'This area is locked' });
       return;
     }
 
@@ -511,13 +511,13 @@ router.delete('/spaces/:id', async (req: Request, res: Response) => {
 
     const userLevel = await checkResourceAccess(req.userId!, 'space', id);
     if (!userLevel || !meetsAccessLevel(userLevel, 'manager')) {
-      res.status(403).json({ success: false, error: 'Manager access required to delete spaces' });
+      res.status(403).json({ success: false, error: 'Manager access required to delete areas' });
       return;
     }
 
     const admin = await isWorkspaceAdmin(req.userId!);
     if (!admin && await isResourceLocked('space', id)) {
-      res.status(403).json({ success: false, error: 'This space is locked' });
+      res.status(403).json({ success: false, error: 'This area is locked' });
       return;
     }
 
@@ -538,7 +538,7 @@ router.delete('/spaces/:id', async (req: Request, res: Response) => {
     await supabaseAdmin.from('folders').update({ deleted_at: now }).eq('space_id', id).is('deleted_at', null);
     await supabaseAdmin.from('lists').update({ deleted_at: now }).eq('space_id', id).is('deleted_at', null);
 
-    res.json({ success: true, message: 'Space moved to trash' });
+    res.json({ success: true, message: 'Area moved to trash' });
   } catch (err) {
     console.error('Delete space error:', err);
     res.status(500).json({ success: false, error: 'Internal server error' });

@@ -17,6 +17,8 @@ type Props =
       type: 'folder';
       id: string;
       name: string;
+      /** True when the folder is a template-based Space, so the dialog names it that way. */
+      isTemplateSpace?: boolean;
       currentSpaceId: string;
       onClose: () => void;
       onMoved?: () => void;
@@ -165,7 +167,7 @@ export default function MoveModal(props: Props) {
   const error = (moveList.error || moveFolder.error) as any;
   const errorMessage = error ? error?.response?.data?.error || error.message : null;
 
-  const typeLabel = type === 'list' ? 'List' : 'Folder';
+  const typeLabel = props.type === 'list' ? 'List' : props.isTemplateSpace ? 'Space' : 'Folder';
 
   return (
     <div
@@ -182,16 +184,19 @@ export default function MoveModal(props: Props) {
         </h2>
         <p className="mb-5 text-xs text-[#64748B]">
           Moving <span className="font-medium text-[#0F172B]">{name}</span>
-          {type === 'folder' && ' — all lists and subfolders inside move with it.'}
+          {props.type === 'folder' &&
+            (props.isTemplateSpace
+              ? ' — all lists inside move with it.'
+              : ' — all lists and subfolders inside move with it.')}
         </p>
 
-        {/* Destination space */}
+        {/* Destination area */}
         <label className="mb-1 block text-sm font-medium text-[#666666] font-[family-name:var(--font-mono)] uppercase tracking-[0.12em]">
-          Destination space
+          Destination area
         </label>
         {spacesLoading ? (
           <div className="mb-4 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#90A1B9]">
-            Loading spaces...
+            Loading areas...
           </div>
         ) : (
           <select
@@ -212,7 +217,7 @@ export default function MoveModal(props: Props) {
         {(type === 'list' || canPickParent) && (
           <>
             <label className="mb-1 block text-sm font-medium text-[#666666] font-[family-name:var(--font-mono)] uppercase tracking-[0.12em]">
-              Destination folder
+              {type === 'list' ? 'Destination folder or space' : 'Destination folder'}
             </label>
             {placementLoading ? (
               <div className="mb-4 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#90A1B9]">
@@ -224,7 +229,7 @@ export default function MoveModal(props: Props) {
                 onChange={(e) => setPickedFolderId(e.target.value || null)}
                 className="mb-4 w-full rounded-lg border border-[#CAD5E2] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172B] outline-none focus:border-[#2962FF] focus:ring-1 focus:ring-[#2962FF]"
               >
-                <option value="">No folder — top level in space</option>
+                <option value="">No folder — top level in area</option>
                 {parentChoices.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.label}

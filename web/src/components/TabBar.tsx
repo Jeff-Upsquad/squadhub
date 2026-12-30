@@ -57,8 +57,8 @@ function useTabLabel(s: TabSnapshot): string {
     return lists.find((l) => l.id === s.listId)?.name ?? 'List';
   }
   if (kind === 'folder') return (space?.folders ?? []).find((f) => f.id === s.folderId)?.name ?? 'Folder';
-  if (kind === 'designFolder') return (space?.folders ?? []).find((f) => f.id === s.designFolderId)?.name ?? 'Folder';
-  if (kind === 'space') return space?.name ?? 'Space';
+  if (kind === 'designFolder') return (space?.folders ?? []).find((f) => f.id === s.designFolderId)?.name ?? 'Space';
+  if (kind === 'space') return space?.name ?? 'Area';
   if (kind === 'chat') {
     if (s.channelKind === 'dm') {
       const dm = dms.find((d) => d.id === s.channelId);

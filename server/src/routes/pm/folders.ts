@@ -62,7 +62,7 @@ router.get('/folders', async (req: Request, res: Response) => {
     // Check user has at least viewer access to the parent space
     const userLevel = await checkResourceAccess(req.userId!, 'space', spaceId);
     if (!userLevel) {
-      res.status(403).json({ success: false, error: 'You do not have access to this space' });
+      res.status(403).json({ success: false, error: 'You do not have access to this area' });
       return;
     }
 
@@ -245,7 +245,7 @@ router.get('/folders/:id', async (req: Request, res: Response) => {
 
     const userLevel = await checkResourceAccess(req.userId!, 'folder', id);
     if (!userLevel) {
-      res.status(403).json({ success: false, error: 'You do not have access to this folder' });
+      res.status(403).json({ success: false, error: 'You do not have access to this folder or space' });
       return;
     }
 
@@ -257,7 +257,7 @@ router.get('/folders/:id', async (req: Request, res: Response) => {
       .single();
 
     if (error || !folder) {
-      res.status(404).json({ success: false, error: 'Folder not found' });
+      res.status(404).json({ success: false, error: 'Folder or space not found' });
       return;
     }
 
@@ -357,14 +357,14 @@ router.post('/folders', requirePermission('can_create_folders'), async (req: Req
     // Check member+ access on parent space
     const spaceAccess = await checkResourceAccess(req.userId!, 'space', body.space_id);
     if (!spaceAccess || !meetsAccessLevel(spaceAccess, 'member')) {
-      res.status(403).json({ success: false, error: 'Member access on the space is required to create folders' });
+      res.status(403).json({ success: false, error: 'Member access on the area is required to create folders or spaces' });
       return;
     }
 
     // Lock check on parent space
     const adminUser = await isWorkspaceAdmin(req.userId!);
     if (!adminUser && await isResourceLocked('space', body.space_id)) {
-      res.status(403).json({ success: false, error: 'This space is locked' });
+      res.status(403).json({ success: false, error: 'This area is locked' });
       return;
     }
 
@@ -379,7 +379,7 @@ router.post('/folders', requirePermission('can_create_folders'), async (req: Req
 
       if (parentError) throw parentError;
       if (!parent) {
-        res.status(404).json({ success: false, error: 'Parent folder not found in this space' });
+        res.status(404).json({ success: false, error: 'Parent folder not found in this area' });
         return;
       }
 
@@ -593,7 +593,7 @@ router.get('/folders/:id/assignable-users', async (req: Request, res: Response) 
 
     const userLevel = await checkResourceAccess(req.userId!, 'folder', folderId);
     if (!userLevel) {
-      res.status(403).json({ success: false, error: 'You do not have access to this folder' });
+      res.status(403).json({ success: false, error: 'You do not have access to this folder or space' });
       return;
     }
 
@@ -648,13 +648,13 @@ router.put('/folders/:id', async (req: Request, res: Response) => {
 
     const userLevel = await checkResourceAccess(req.userId!, 'folder', id);
     if (!userLevel || !meetsAccessLevel(userLevel, 'manager')) {
-      res.status(403).json({ success: false, error: 'Manager access required to update folders' });
+      res.status(403).json({ success: false, error: 'Manager access required to update folders or spaces' });
       return;
     }
 
     const adminUser = await isWorkspaceAdmin(req.userId!);
     if (!adminUser && await isResourceLocked('folder', id)) {
-      res.status(403).json({ success: false, error: 'This folder is locked' });
+      res.status(403).json({ success: false, error: 'This folder or space is locked' });
       return;
     }
 
@@ -695,7 +695,7 @@ router.put('/folders/:id', async (req: Request, res: Response) => {
         .maybeSingle();
       if (cfErr) throw cfErr;
       if (!cf) {
-        res.status(404).json({ success: false, error: 'Folder not found' });
+        res.status(404).json({ success: false, error: 'Folder or space not found' });
         return;
       }
       currentFolder = cf as FolderPlacement;
@@ -715,16 +715,16 @@ router.put('/folders/:id', async (req: Request, res: Response) => {
           .eq('id', newSpaceId)
           .single();
         if (!destSpace || destSpace.deleted_at) {
-          res.status(400).json({ success: false, error: 'Destination space does not exist' });
+          res.status(400).json({ success: false, error: 'Destination area does not exist' });
           return;
         }
         const destAccess = await checkResourceAccess(req.userId!, 'space', newSpaceId);
         if (!destAccess || !meetsAccessLevel(destAccess, 'member')) {
-          res.status(403).json({ success: false, error: 'Member access required on destination space' });
+          res.status(403).json({ success: false, error: 'Member access required on destination area' });
           return;
         }
         if (!adminUser && await isResourceLocked('space', newSpaceId)) {
-          res.status(403).json({ success: false, error: 'Destination space is locked' });
+          res.status(403).json({ success: false, error: 'Destination area is locked' });
           return;
         }
       }
@@ -765,7 +765,7 @@ router.put('/folders/:id', async (req: Request, res: Response) => {
         return;
       }
       if (parent.space_id !== targetSpaceId) {
-        res.status(400).json({ success: false, error: 'Destination folder must be in the same space' });
+        res.status(400).json({ success: false, error: 'Destination folder must be in the same area' });
         return;
       }
 
@@ -872,13 +872,13 @@ router.delete('/folders/:id', async (req: Request, res: Response) => {
 
     const userLevel = await checkResourceAccess(req.userId!, 'folder', id);
     if (!userLevel || !meetsAccessLevel(userLevel, 'manager')) {
-      res.status(403).json({ success: false, error: 'Manager access required to delete folders' });
+      res.status(403).json({ success: false, error: 'Manager access required to delete folders or spaces' });
       return;
     }
 
     const adminUser = await isWorkspaceAdmin(req.userId!);
     if (!adminUser && await isResourceLocked('folder', id)) {
-      res.status(403).json({ success: false, error: 'This folder is locked' });
+      res.status(403).json({ success: false, error: 'This folder or space is locked' });
       return;
     }
 
@@ -898,7 +898,7 @@ router.delete('/folders/:id', async (req: Request, res: Response) => {
     // Also soft-delete child lists
     await supabaseAdmin.from('lists').update({ deleted_at: now }).eq('folder_id', id).is('deleted_at', null);
 
-    res.json({ success: true, message: 'Folder moved to trash' });
+    res.json({ success: true, message: 'Folder or space moved to trash' });
   } catch (err) {
     console.error('Delete folder error:', err);
     res.status(500).json({ success: false, error: 'Internal server error' });
@@ -917,7 +917,7 @@ router.get('/folders/:id/link-status', async (req: Request, res: Response) => {
 
     const userLevel = await checkResourceAccess(req.userId!, 'folder', folderId);
     if (!userLevel) {
-      res.status(403).json({ success: false, error: 'You do not have access to this folder' });
+      res.status(403).json({ success: false, error: 'You do not have access to this folder or space' });
       return;
     }
 
@@ -1005,7 +1005,7 @@ router.post('/folders/:id/link-to-card', async (req: Request, res: Response) => 
 
     const userLevel = await checkResourceAccess(req.userId!, 'folder', folderId);
     if (!userLevel) {
-      res.status(403).json({ success: false, error: 'You do not have access to this folder' });
+      res.status(403).json({ success: false, error: 'You do not have access to this folder or space' });
       return;
     }
 
@@ -1033,7 +1033,7 @@ router.post('/folders/:id/link-to-card', async (req: Request, res: Response) => 
       .maybeSingle();
 
     if (folderErr) { res.status(500).json({ success: false, error: folderErr.message }); return; }
-    if (!folder) { res.status(404).json({ success: false, error: 'Folder not found' }); return; }
+    if (!folder) { res.status(404).json({ success: false, error: 'Folder or space not found' }); return; }
     if (!folder.client_space_template_id) {
       res.status(400).json({ success: false, error: 'This folder is not a client space' });
       return;
@@ -1137,7 +1137,7 @@ router.post('/folders/:id/billing-start-date', async (req: Request, res: Respons
 
     const userLevel = await checkResourceAccess(req.userId!, 'folder', folderId);
     if (!userLevel) {
-      res.status(403).json({ success: false, error: 'You do not have access to this folder' });
+      res.status(403).json({ success: false, error: 'You do not have access to this folder or space' });
       return;
     }
 
@@ -1161,7 +1161,7 @@ router.post('/folders/:id/billing-start-date', async (req: Request, res: Respons
       .maybeSingle();
 
     if (!card) {
-      res.status(404).json({ success: false, error: 'No linked card found for this folder' });
+      res.status(404).json({ success: false, error: 'No linked card found for this space' });
       return;
     }
 
@@ -1198,7 +1198,7 @@ router.get('/folders/:id/time-summary', async (req: Request, res: Response) => {
 
     const userLevel = await checkResourceAccess(req.userId!, 'folder', id);
     if (!userLevel) {
-      res.status(403).json({ success: false, error: 'You do not have access to this folder' });
+      res.status(403).json({ success: false, error: 'You do not have access to this folder or space' });
       return;
     }
 
@@ -1254,7 +1254,7 @@ router.put('/folders/:id/elapsed', async (req: Request, res: Response) => {
       return;
     }
     if (!(await checkResourceAccess(req.userId!, 'folder', id))) {
-      res.status(403).json({ success: false, error: 'You do not have access to this folder' });
+      res.status(403).json({ success: false, error: 'You do not have access to this folder or space' });
       return;
     }
     if (!(await canEditElapsedTime(req.userId!))) {
@@ -1302,7 +1302,7 @@ router.delete('/folders/:id/elapsed', async (req: Request, res: Response) => {
       return;
     }
     if (!(await checkResourceAccess(req.userId!, 'folder', id))) {
-      res.status(403).json({ success: false, error: 'You do not have access to this folder' });
+      res.status(403).json({ success: false, error: 'You do not have access to this folder or space' });
       return;
     }
     if (!(await canEditElapsedTime(req.userId!))) {

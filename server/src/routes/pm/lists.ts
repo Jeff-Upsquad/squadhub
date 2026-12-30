@@ -33,13 +33,13 @@ router.get('/lists', async (req: Request, res: Response) => {
     if (folderId) {
       const userLevel = await checkResourceAccess(req.userId!, 'folder', folderId);
       if (!userLevel) {
-        res.status(403).json({ success: false, error: 'You do not have access to this folder' });
+        res.status(403).json({ success: false, error: 'You do not have access to this folder or space' });
         return;
       }
     } else if (spaceId) {
       const userLevel = await checkResourceAccess(req.userId!, 'space', spaceId);
       if (!userLevel) {
-        res.status(403).json({ success: false, error: 'You do not have access to this space' });
+        res.status(403).json({ success: false, error: 'You do not have access to this area' });
         return;
       }
     } else {
@@ -257,7 +257,7 @@ router.post('/lists', requirePermission('can_create_lists'), async (req: Request
     // Check member+ access on parent space
     const spaceAccess = await checkResourceAccess(req.userId!, 'space', body.space_id);
     if (!spaceAccess || !meetsAccessLevel(spaceAccess, 'member')) {
-      res.status(403).json({ success: false, error: 'Member access on the space is required to create lists' });
+      res.status(403).json({ success: false, error: 'Member access on the area is required to create lists' });
       return;
     }
 
@@ -442,16 +442,16 @@ router.put('/lists/:id', async (req: Request, res: Response) => {
           .eq('id', resolvedSpaceId)
           .single();
         if (!destSpace || destSpace.deleted_at) {
-          res.status(400).json({ success: false, error: 'Destination space does not exist' });
+          res.status(400).json({ success: false, error: 'Destination area does not exist' });
           return;
         }
         const destAccess = await checkResourceAccess(req.userId!, 'space', resolvedSpaceId);
         if (!destAccess || !meetsAccessLevel(destAccess, 'member')) {
-          res.status(403).json({ success: false, error: 'Member access required on destination space' });
+          res.status(403).json({ success: false, error: 'Member access required on destination area' });
           return;
         }
         if (!adminUser && await isResourceLocked('space', resolvedSpaceId)) {
-          res.status(403).json({ success: false, error: 'Destination space is locked' });
+          res.status(403).json({ success: false, error: 'Destination area is locked' });
           return;
         }
       }
@@ -464,11 +464,11 @@ router.put('/lists/:id', async (req: Request, res: Response) => {
           .eq('id', resolvedFolderId)
           .single();
         if (!destFolder || destFolder.deleted_at) {
-          res.status(400).json({ success: false, error: 'Destination folder does not exist' });
+          res.status(400).json({ success: false, error: 'Destination folder or space does not exist' });
           return;
         }
         if (destFolder.space_id !== resolvedSpaceId) {
-          res.status(400).json({ success: false, error: 'Destination folder is not in the destination space' });
+          res.status(400).json({ success: false, error: 'Destination folder or space is not in the destination area' });
           return;
         }
       }
