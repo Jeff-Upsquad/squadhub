@@ -43,7 +43,7 @@ describe('task timer 8-hour limit', () => {
     vi.setSystemTime(start + 112 * HOUR);
     const { expired, shares } = store().expireLongRunningTimers();
     expect(expired.map((t) => t.taskId)).toEqual(['a']);
-    expect(shares).toEqual([{ taskId: 'a', listId: 'list', startedAt: start, seconds: EIGHT_HOURS_SEC }]);
+    expect(shares).toEqual([{ taskId: 'a', listId: 'list', startedAt: start, seconds: EIGHT_HOURS_SEC, exclusiveSegment: true }]);
     expect(store().timers).toEqual([]);
     expect(store().timerSegmentStart).toBeNull();
   });
