@@ -1,5 +1,6 @@
 import type { MyTasksSummary } from '../../../hooks/useMyTasksSummary';
 import { useEffect, useState } from 'react';
+import { useIsMobile } from '../../../hooks/useIsMobile';
 import { usePMStore } from '../../../stores/pmStore';
 import { useSecondaryCards, type SecondaryCardData } from '../../../hooks/useSecondaryCards';
 import HomeViewControls from './HomeViewControls';
@@ -93,6 +94,7 @@ export default function SecondaryCardRow({ unblocked, ...summary }: MyTasksSumma
     ? null
     : cards.find((c) => c.key === activeSecondaryCard) || null;
   // Goals join the row while at least one goal has started and isn't done.
+  const isMobile = useIsMobile();
   const goalsInMotion = useGoalsInMotion();
   const [goalsOpen, setGoalsOpen] = useState(false);
   const goalsPanel = <HomeGoalsPanel goals={goalsInMotion} open={goalsOpen && goalsInMotion.length > 0} onClose={() => setGoalsOpen(false)} />;
@@ -109,7 +111,8 @@ export default function SecondaryCardRow({ unblocked, ...summary }: MyTasksSumma
           );
         })}
         <HomeGoalsChip goals={goalsInMotion} onOpen={() => setGoalsOpen(true)} />
-        <HomeViewControls />
+        {/* On phones these sit in the Focus list header instead. */}
+        {!isMobile && <HomeViewControls />}
       </div>
 
       <SecondaryCardPanel card={activeCard} />

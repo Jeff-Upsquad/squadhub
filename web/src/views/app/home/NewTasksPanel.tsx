@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePMStore } from '../../../stores/pmStore';
 import { useSlidePresence } from '../../../hooks/useSlidePresence';
-import { useNewTasks } from '../../../hooks/useNewTasks';
+import { useIsMobile } from '../../../hooks/useIsMobile';
+import { useNewTasks, useReviewTask } from '../../../hooks/useNewTasks';
 import { useTaskTypes } from '../../../hooks/useTaskTypes';
 import { groupTasks, type GroupBy } from '../../../lib/taskGrouping';
 import NewTaskRow from './NewTaskRow';
-import { GroupMenu } from './HomeSlider';
+import HomeSlider, { GroupMenu, SliderEmpty, SliderLoading, TileList } from './HomeSlider';
 import { CloseIcon } from './homeUi';
 
 // Persisted scope so the New Tasks tab remembers its grouping like every
@@ -15,12 +16,17 @@ const GROUP_SCOPE = 'home:new-tasks';
 
 // The "New Tasks" review queue: a wide slider over My Home. Portaled to
 // <body> and kept transform-free so the field pickers' fixed positioning stays
-// anchored to the viewport.
+// anchored to the viewport. Phones have no room for the table, so there the
+// queue is a list slide-in like the other tiles, with a Reviewed button.
 export default function NewTasksPanel() {
   const open = usePMStore((s) => s.newTasksOpen);
   const setOpen = usePMStore((s) => s.setNewTasksOpen);
   const { shown, closing } = useSlidePresence(open || null);
   const [showReviewed, setShowReviewed] = useState(false);
+
+  const isMobile = useIsMobile();
+  const reviewTask = useReviewTask();
+  const setActiveList = usePMStore((s) => s.setActiveList);
 
   const { data, isLoading } = useNewTasks({ includeReviewed: showReviewed, enabled: open });
   const { data: taskTypes } = useTaskTypes();
@@ -60,6 +66,32 @@ export default function NewTasksPanel() {
   if (!shown || typeof document === 'undefined') return null;
 
   const count = tasks.length;
+  const sub = isLoading
+    ? 'Loading…'
+    : count === 0
+      ? showReviewed ? 'No reviewed tasks yet' : 'You’re all caught up'
+      : `${count} ${count === 1 ? 'task' : 'tasks'} ${showReviewed ? 'in your queue' : 'to review'}`;
+
+  if (isMobile) {
+    return (
+      <HomeSlider title="New Tasks" sub={sub} closing={closing} onClose={() => setOpen(false)}
+        actions={count > 0 && <GroupMenu value={groupBy} onChange={(next) => setScopedGroupBy(GROUP_SCOPE, next)} />}>
+        {isLoading ? <SliderLoading /> : count === 0 ? (
+          <SliderEmpty title={showReviewed ? 'No reviewed tasks' : 'All caught up'} sub="New tasks assigned to you land here for review." />
+        ) : (
+          <TileList tasks={tasks} groupBy={groupBy}
+            onOpenContainer={(c) => { setOpen(false); if (c.type === 'list') setActiveList(c.id); }}
+            extras={(t) => {
+              const reviewed = tasks.some((n) => n.id === t.id && n.reviewed);
+              return { acknowledged: reviewed, onAcknowledge: () => reviewTask.mutate({ taskId: t.id, reviewed: !reviewed }) };
+            }} />
+        )}
+        <button type="button" className="sl-more" onClick={() => setShowReviewed((v) => !v)}>
+          {showReviewed ? 'Hide reviewed' : 'Show reviewed'}
+        </button>
+      </HomeSlider>
+    );
+  }
 
   return createPortal(
     <div className="nt-overlay slide-root tl tp" data-closing={closing || undefined}>
@@ -68,13 +100,7 @@ export default function NewTasksPanel() {
         <div className="nt-head">
           <div className="nt-head-text">
             <h2 className="t-h3">New Tasks</h2>
-            <p className="t-num">
-              {isLoading
-                ? 'Loading…'
-                : count === 0
-                  ? showReviewed ? 'No reviewed tasks yet' : 'You’re all caught up'
-                  : `${count} ${count === 1 ? 'task' : 'tasks'} ${showReviewed ? 'in your queue' : 'to review'}`}
-            </p>
+            <p className="t-num">{sub}</p>
           </div>
           <button type="button" className="sl-chip" aria-pressed={showReviewed} onClick={() => setShowReviewed((v) => !v)} title="Include tasks you've already reviewed">
             {showReviewed ? 'Hide reviewed' : 'Show reviewed'}

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import type { Task, User } from '@squadhub/shared';
 import { usePMStore } from '../../../stores/pmStore';
 import { useAssignableUsers } from '../../../hooks/useAssignableUsers';
+import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useSnoozeTask } from '../../../hooks/useDayPlanner';
 import { isTaskSnoozed } from '../../../hooks/useTaskSnoozes';
 import { useCreateTaskTimeEntry, useTaskTimeEntries } from '../../../hooks/useTaskTimeEntries';
@@ -77,6 +78,7 @@ export default function SubtaskRow({ subtask, done, canEdit, runStartedAt, popup
   onUpdate: (patch: { assignee_ids?: string[]; due_date?: string | null; work_date?: string | null }) => void;
 }) {
   const st = subtask;
+  const isMobile = useIsMobile();
   const timed = usePMStore((s) => s.timers.some((t) => t.taskId === st.id));
   const live = timed || !!runStartedAt;
   const segment = useSegmentSeconds(live);
@@ -106,6 +108,33 @@ export default function SubtaskRow({ subtask, done, canEdit, runStartedAt, popup
     'aria-expanded': popup === kind,
     onClick: () => onPopup(popup === kind ? null : kind),
   });
+
+  // Phones show when and how long under the title; everything else is changed
+  // inside the subtask itself.
+  if (isMobile) {
+    const work = parseTaskDate(st.work_date);
+    const when = due ? `Due ${shortDay(due)}` : work ? `Work ${shortDay(work)}` : '';
+    return (
+      <div className="tx-tr tx-sr" data-subtask={st.id} data-done={done || undefined} data-live={live || undefined} data-snz={snoozed || undefined}>
+        <button type="button" className="tx-okb" disabled={!canEdit} aria-label={done ? `Reopen ${st.title}` : `Complete ${st.title}`} onClick={onToggle}>
+          <span className="tx-ok" data-done={done || undefined}><PanelIcon d={TICK} size={13} weight={2.6} /></span>
+        </button>
+        <button type="button" className="tx-t" onClick={onOpen}>
+          <span>{st.title}</span>
+          <small className="t-num">
+            {snoozed && <>Back {backLabel(st.snoozed_until!)} · </>}
+            {when && <><span data-late={(!done && isPastDay(due ? st.due_date : st.work_date)) || undefined}>{when}</span> · </>}
+            {time}
+          </small>
+        </button>
+        {canEdit && (
+          <button type="button" className="tx-pb" aria-label={`${live ? 'Stop' : 'Start'} timer on ${st.title}`} onClick={onTimer}>
+            {live ? <StopGlyph size={17} /> : <PlayGlyph size={15} />}
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="tx-tr tx-sr" tabIndex={-1} data-subtask={st.id} data-done={done || undefined} data-live={live || undefined} data-on={popup ? true : undefined} data-snz={snoozed || undefined}>

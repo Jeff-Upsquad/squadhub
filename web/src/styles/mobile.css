@@ -860,7 +860,7 @@
 .msh-pane .sqc-intro__title { font-size: 21px; line-height: 1.25; }
 .msh-pane .sqc-intro__desc { font-size: 13.5px; }
 
-/* ── Task detail panel ────────────────────────────────────────────────
+/* ── Task create panel grid ────────────────────────────────────────────────
  * The panel is a portal, not a child of .msh-pane, so these are guarded by
  * the same breakpoint the shell switches on rather than by the .msh scope.
  * globals.css already makes it full-bleed below 768px; what's left is the
@@ -890,7 +890,6 @@
     grid-template-columns: 116px minmax(0, 1fr) !important;
   }
   .td-settings-row { grid-template-columns: 116px minmax(0, 1fr); padding: 10px 14px; }
-  .td-meta-row { grid-template-columns: 116px minmax(0, 1fr) !important; }
 }
 
 /* ── Task lists inside the shell ──────────────────────────────────────
@@ -1534,21 +1533,10 @@
 }
 .msh-pane .lv-ava { width: 22px; height: 22px; font-size: 10px; }
 
-/* ── Task detail — TaskDetailScreen.kt hero + soft cards ───────────────
-   The panel is portalled to <body>, outside .msh, so tokens are redeclared
-   here. Without that, --m-surface is invalid and the list shows through. */
-.td-mobile-root {
-  background: #ffffff;
-}
-.dark .td-mobile-root { background: #121316; }
-/* Stay see-through while the panel slides in, so it moves over the page behind it. */
-.td-mobile-root { animation: td-mobile-root-in var(--slide-time) linear; }
-html .td-mobile-root[data-closing] { background: transparent; animation: none; }
-@keyframes td-mobile-root-in { from, 99% { background: transparent; } }
-
-/* Wrappers are transparent on desktop so the 2-col details grid is unchanged. */
-.td-m-group { display: contents; }
-
+/* ── Task create panel ────────────────────────────────────────────────
+   Portalled to <body>, outside .msh, so tokens are redeclared here. Without
+   that, --m-surface is invalid and the list shows through. (The task panel's
+   phone layout is at the end of task-panel.css.) */
 @media (max-width: 767px) {
   .td-panel-luma.apple.td-shell[data-mobile='true'] {
     --m-ink: #16171B;
@@ -1603,179 +1591,15 @@ html .td-mobile-root[data-closing] { background: transparent; animation: none; }
   .td-panel-luma.apple.td-shell[data-mobile='true'] .td-scroll {
     padding: 8px 10px 28px !important;
   }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-also { display: none; }
   .td-panel-luma.apple.td-shell[data-mobile='true'] .td-date-today-btn { display: none; }
   .td-panel-luma.apple.td-shell[data-mobile='true'] .td-details-head { display: none; }
-
-  .td-m-hero {
-    flex: none;
-    margin: calc(var(--m-safe-top, 0px) + 6px) 10px 12px;
-    padding: 8px 14px 14px;
-    border-radius: 26px;
-    background: linear-gradient(180deg, #101014, #2a2b33);
-    color: #fff;
-  }
-  .td-m-hero-nav {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-  }
-  .td-m-hero-icon {
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 0;
-    border-radius: 10px;
-    background: transparent;
-    color: rgba(255, 255, 255, 0.72);
-    cursor: pointer;
-  }
-  .td-m-hero-icon[data-on='true'] { color: #f59e0b; }
-  .td-m-hero-icon[data-active='true'] { background: rgba(255, 255, 255, 0.16); color: #fff; }
-  .td-m-hero-title {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    margin-top: 6px;
-  }
-  .td-m-hero-check {
-    flex: none;
-    margin-top: 4px;
-    border-color: rgba(255, 255, 255, 0.6) !important;
-  }
-  .td-m-hero-copy { flex: 1 1 auto; min-width: 0; }
-  .td-m-hero-copy h1 {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 700;
-    line-height: 1.25;
-    letter-spacing: -0.4px;
-    color: #fff;
-    overflow-wrap: anywhere;
-  }
-  .td-m-hero-copy h1.is-done {
-    text-decoration: line-through;
-    color: rgba(255, 255, 255, 0.72);
-  }
   /* Title editing + links in the mobile hero (the desktop title row is hidden). */
-  .td-m-hero-copy h1.td-m-title-edit { cursor: text; }
-  .td-m-hero-title-edit {
-    display: block;
-    width: 100%;
-    margin: 0;
-    padding: 0 0 2px;
-    border: 0;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.55);
-    background: transparent;
-    color: #fff;
-    font: inherit;
-    font-size: 24px;
-    font-weight: 700;
-    line-height: 1.25;
-    letter-spacing: -0.4px;
-    resize: none;
-    outline: none;
-    overflow: hidden;
-  }
-  .td-m-title-link {
-    color: #9ecbff;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    overflow-wrap: anywhere;
-  }
-  .td-m-hero-edit {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    margin-top: 2px;
-    padding: 0;
-    border: 0;
-    border-radius: 9px;
-    background: rgba(255, 255, 255, 0.1);
-    color: rgba(255, 255, 255, 0.78);
-    cursor: pointer;
-  }
-  .td-m-hero-edit:active { background: rgba(255, 255, 255, 0.22); color: #fff; }
-  .td-m-hero-copy p {
-    margin: 4px 0 0;
-    font-size: 12px;
-    color: rgba(255, 255, 255, 0.72);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .td-m-ring {
-    position: relative;
-    flex: none;
-    width: 46px;
-    height: 46px;
-  }
-  .td-m-ring svg { width: 46px; height: 46px; }
-  .td-m-ring b {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    font-size: 10px;
-    font-weight: 700;
-    color: #fff;
-  }
-  .td-m-hero-cmds {
-    display: flex;
-    gap: 10px;
-    margin-top: 16px;
-  }
-  .td-m-cmd {
-    flex: 1 1 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    height: 46px;
-    border: 0;
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.14);
-    color: #fff;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .td-m-cmd.is-running {
-    background: #fff;
-    color: #16171b;
-  }
   /* Pulse ring on the mobile running-timer button while the timer runs. */
-  .td-m-cmd[data-running="true"] {
-    position: relative;
-  }
-  .td-m-cmd[data-running="true"]::after {
-    content: "";
-    position: absolute;
-    inset: -1px;
-    border-radius: 15px;
-    border: 2px solid rgba(255, 255, 255, 0.65);
-    animation: td-m-cmd-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
-    pointer-events: none;
-  }
   @keyframes td-m-cmd-ping {
     0%        { transform: scale(0.97); opacity: 0.9; }
     70%, 100% { transform: scale(1.08); opacity: 0; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .td-m-cmd[data-running="true"]::after { animation: none; opacity: 0; }
-  }
-  .td-m-cmd-complete {
-    background: #fff;
-    color: #16171b;
-    font-weight: 700;
-  }
-  .td-m-cmd-complete.is-done {
-    background: #2bac76;
-    color: #fff;
   }
 
   .td-panel-luma.apple.td-shell[data-mobile='true'] .td-desc-box,
@@ -1802,19 +1626,6 @@ html .td-mobile-root[data-closing] { background: transparent; animation: none; }
     margin: 0 !important;
     background: transparent !important;
   }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group {
-    display: grid;
-    overflow: hidden;
-    border-radius: 18px;
-    background: var(--m-surface-alt);
-  }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group[data-td-group='status'] {
-    grid-template-columns: 1fr 1fr;
-  }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group[data-td-group='status'] [data-td='type'] { display: none; }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group[data-td-group='plan'] {
-    grid-template-columns: repeat(6, 1fr);
-  }
   .td-panel-luma.apple.td-shell[data-mobile='true'] [data-td='work'],
   .td-panel-luma.apple.td-shell[data-mobile='true'] [data-td='start'],
   .td-panel-luma.apple.td-shell[data-mobile='true'] [data-td='due'] { grid-column: span 2; }
@@ -1822,15 +1633,6 @@ html .td-mobile-root[data-closing] { background: transparent; animation: none; }
   .td-panel-luma.apple.td-shell[data-mobile='true'] [data-td='time'] { grid-column: span 3; }
   .td-panel-luma.apple.td-shell[data-mobile='true'] [data-td='repeat'],
   .td-panel-luma.apple.td-shell[data-mobile='true'] [data-td='elapsed'] { display: none; }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group[data-td-group='labels'] {
-    display: block;
-  }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group[data-td-group='created'] {
-    display: block;
-    background: transparent;
-    border-radius: 0;
-    padding: 2px 4px 0;
-  }
   .td-panel-luma.apple.td-shell[data-mobile='true'] .td-settings-row {
     display: flex !important;
     flex-direction: column;
@@ -1845,10 +1647,6 @@ html .td-mobile-root[data-closing] { background: transparent; animation: none; }
     border-bottom: 0.5px solid var(--m-hair) !important;
   }
   .td-panel-luma.apple.td-shell[data-mobile='true'] .td-settings-row:hover { background: transparent !important; }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group[data-td-group='labels'] .td-settings-row,
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group[data-td-group='created'] .td-settings-row {
-    border: none !important;
-  }
   .td-panel-luma.apple.td-shell[data-mobile='true'] .td-desc-box-label {
     display: block;
     font-size: 15px;
@@ -1886,17 +1684,6 @@ html .td-mobile-root[data-closing] { background: transparent; animation: none; }
     background: transparent;
     font-size: 11px;
     font-weight: 600;
-  }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-comment-box {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 8px 0 0;
-    padding: 0 4px 0 16px;
-    border: 1px solid var(--m-hair);
-    border-radius: 999px;
-    background: var(--m-surface);
-    min-height: 44px;
   }
   .td-panel-luma.apple.td-shell[data-mobile='true'] .td-settings-row .k {
     display: block;
@@ -1949,52 +1736,6 @@ html .td-mobile-root[data-closing] { background: transparent; animation: none; }
      and floating-label rules in globals.css put the label on the row's top edge,
      where the rounded group clips it, and reveal empty values on hover only.
      :not(#_) is there to outrank them. */
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']) {
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: flex-start !important;
-    justify-content: flex-start !important;
-    gap: 4px !important;
-    width: auto !important;
-    height: auto;
-    min-height: 60px !important;
-    margin: 0 !important;
-    padding: 12px 14px !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    box-shadow: none !important;
-  }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created'])::after { content: none; }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']) .k {
-    display: block !important;
-    max-width: none;
-    margin: 0;
-    overflow: visible;
-    opacity: 1;
-    transform: none;
-    font-size: 11px !important;
-    font-weight: 500 !important;
-    letter-spacing: 0 !important;
-    color: var(--m-ink-3) !important;
-  }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']) .v .td-prop-empty {
-    max-width: none;
-    margin: 0;
-    opacity: 1;
-    white-space: nowrap;
-  }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']) .td-date-half { height: auto; min-height: 0; margin: -3px 0; padding: 3px 0; }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']) .v :is(.td-date-half, .td-date-text, .td-prop-chip, .td-pri-chip, .td-prop-empty),
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) .td-settings-row:not([data-td='created']):is([data-td='time'], [data-td='estimate'], [data-td='elapsed']) .v > span { font-size: 13px !important; line-height: 20px; }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='time'],
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='estimate'],
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='repeat'],
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='elapsed'] { border-top: 0.5px solid var(--m-hair) !important; }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='repeat'] { grid-column: 1 / -1; }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_):has([data-td='elapsed']) [data-td='repeat'],
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='elapsed'] { grid-column: span 3; }
-  .td-panel-luma.apple.td-shell[data-mobile='true'] .td-m-group:not(#_) [data-td='created'] .k { display: none !important; }
 }
 
 /* Stacked tap-row lists (meeting rows etc.) become the app's flat rows:
@@ -2928,84 +2669,7 @@ html .td-mobile-root[data-closing] { background: transparent; animation: none; }
   text-overflow: ellipsis;
 }
 
-/* ── Redesigned Partner Home ────────────────────────────────────────── */
-.msh .mph-home { padding: 8px 0 96px; }
-.msh .mph-launch-grid {
-  display: grid;
-  gap: 10px;
-  padding: 8px var(--m-gutter) 6px;
-}
-.msh .mph-launch-card {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 82px;
-  padding: 14px;
-  border: 1px solid var(--m-hair);
-  border-radius: 20px;
-  background: var(--m-surface);
-  color: var(--m-ink);
-  text-align: left;
-  cursor: pointer;
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--m-brand-deep) 6%, transparent);
-  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.14s ease;
-}
-.msh .mph-launch-card:active { transform: scale(0.98); }
-.msh .mph-launch-card[data-tone='focus'] {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--m-accent-soft) 72%, var(--m-surface)), var(--m-surface) 72%);
-  border-color: color-mix(in srgb, var(--m-accent) 24%, var(--m-hair));
-}
-.msh .mph-launch-icon {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: var(--m-surface-alt);
-  color: var(--m-ink-2);
-}
-.msh .mph-launch-card[data-tone='focus'] .mph-launch-icon {
-  background: var(--m-accent);
-  color: var(--m-on-accent);
-}
-.msh .mph-launch-icon svg { width: 22px; height: 22px; }
-.msh .mph-launch-copy { flex: 1 1 auto; min-width: 0; }
-.msh .mph-launch-copy b {
-  display: block;
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.2px;
-}
-.msh .mph-launch-copy span {
-  display: block;
-  margin-top: 3px;
-  font-size: 12.5px;
-  line-height: 1.35;
-  color: var(--m-ink-3);
-}
-.msh .mph-launch-count {
-  flex: none;
-  display: grid;
-  place-items: center;
-  min-width: 30px;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: var(--m-r-pill);
-  background: var(--m-surface-alt);
-  color: var(--m-ink-2);
-  font-size: 13px;
-  font-weight: 750;
-  font-variant-numeric: tabular-nums;
-}
-.msh .mph-launch-card[data-tone='focus'] .mph-launch-count {
-  background: color-mix(in srgb, var(--m-accent) 12%, var(--m-surface));
-  color: var(--m-accent);
-}
-.msh .mph-launch-chev { flex: none; display: grid; color: var(--m-ink-4); }
-.msh .mph-launch-chev svg { width: 18px; height: 18px; }
+/* ── Bottom sheets opened from Home and the menu ───────────────────── */
 
 /* Modal sheet lives above both the page and bottom navigation. */
 .msh .mph-sheet-layer { position: fixed; inset: 0; z-index: 80; }

@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import Home from '../../views/app/home/Home';
+import MobileShell from '../../mobile/MobileShell';
+import { useIsMobile } from '../../hooks/useIsMobile';
+import { useAuthStore } from '../../stores/authStore';
 import GlobalTaskDetailPanel from '../../views/app/home/GlobalTaskDetailPanel';
 import GlobalTaskPeekPanel from '../../views/app/home/GlobalTaskPeekPanel';
 import GroupRunDetailPanel from '../../views/app/pm/GroupRunDetailPanel';
@@ -10,7 +13,8 @@ import type { WorkBlockRun } from '../../hooks/useWorkBlocks';
 import { usePMStore } from '../../stores/pmStore';
 import { installPreviewApi, type PreviewResponder } from '../day-planner-preview/mockApi';
 
-// The real My Home on sample data: every section filled, nothing saved.
+// The real My Home on sample data: every section filled, nothing saved. At phone
+// widths it is the real phone shell.
 
 const at = (days: number, hour = 0, minute = 0) => {
   const d = new Date();
@@ -271,6 +275,8 @@ const respond: PreviewResponder = (method, path, body, tasks) => {
 
 export default function HomeRedesignPreview() {
   const [ready, setReady] = useState(false);
+  const isMobile = useIsMobile();
+  const user = useAuthStore((s) => s.user);
 
   useEffect(() => {
     installPreviewApi(samples, { respond });
@@ -282,9 +288,15 @@ export default function HomeRedesignPreview() {
 
   return (
     <main style={{ height: '100dvh', background: 'var(--surface)' }}>
-      <Home onOpenInbox={() => {}} />
+      {isMobile ? (
+        <MobileShell
+          user={user} workspaceId="ws-preview" channels={[]} dms={[]} inboxUnread={3} supportChannelId={null} supportUnread={2}
+          renderPane={() => null} setActiveSection={() => {}} setHomeView={() => {}} setActiveChannel={() => {}}
+          onOpenSearch={() => {}} onNewDm={() => {}} onLogout={() => {}}
+        />
+      ) : <Home onOpenInbox={() => {}} />}
       <GlobalTaskDetailPanel />
-      <GlobalTaskPeekPanel />
+      {!isMobile && <GlobalTaskPeekPanel />}
       <GroupRunDetailPanel />
       <TimerConflictDialog />
     </main>

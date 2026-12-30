@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import GoalIcon from '../goals/GoalIcons';
+import { PanelIcon } from './taskPanelUi';
 import { useGoalActions, useTaskGoals } from '../goals/goalsApi';
 
 interface TaskDetailMoreMenuProps {
@@ -14,6 +15,9 @@ interface TaskDetailMoreMenuProps {
   onAddToGoal?: () => void;
   onRelationships?: () => void;
   onReportSop?: () => void;
+  /** Phones: actions the desktop header has buttons for. */
+  onCopyLink?: () => void;
+  onBuildNow?: () => void;
 }
 
 /**
@@ -33,6 +37,8 @@ export default function TaskDetailMoreMenu({
   onAddToGoal,
   onRelationships,
   onReportSop,
+  onCopyLink,
+  onBuildNow,
 }: TaskDetailMoreMenuProps) {
   const [mounted, setMounted] = useState(open);
   const [state, setState] = useState<'closed' | 'open'>(open ? 'open' : 'closed');
@@ -154,6 +160,16 @@ export default function TaskDetailMoreMenu({
             <span>Add to list</span>
           </button>
         )}
+
+        {([
+          ['Copy link', onCopyLink, 'M9.5 7.75H7.25a4.25 4.25 0 0 0 0 8.5H9.5M14.5 7.75h2.25a4.25 4.25 0 0 1 0 8.5H14.5M9 12h6'],
+          ['Build now', onBuildNow, 'M13 2 3 14h9l-1 8 10-12h-9l1-8z'],
+        ] as const).map(([label, action, d]) => action && (
+          <button key={label} type="button" role="menuitem" className="td-more-menu-item group" onClick={() => { onClose(); action(); }}>
+            <span className="td-item-icon"><PanelIcon d={d} size={15} weight={1.8} /></span>
+            <span>{label}</span>
+          </button>
+        ))}
 
         {!!taskId && onAddToGoal && (
           <button

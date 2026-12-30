@@ -21,10 +21,12 @@ function MoveButtons({ h, title, className }: { h: HomeTaskState; title: string;
   );
 }
 
-function PlayButton({ h, className }: { h: HomeTaskState; className: string }) {
+/** `clock` adds the running session's time, shown on phones. */
+function PlayButton({ h, className, clock }: { h: HomeTaskState; className: string; clock?: boolean }) {
   return (
     <button type="button" className={className} title={h.live ? 'Stop timer' : 'Start timer'} aria-label={h.timerLabel} onClick={h.toggleTimer}>
       {h.live ? <StopIcon /> : <PlayIcon />}
+      {clock && h.live && <span className="op-clock t-num">{h.sessionTime}</span>}
     </button>
   );
 }
@@ -48,6 +50,14 @@ function Marks({ task }: { task: Task }) {
   return <span className="hr-marks"><GoalTaskFlag taskId={task.id} size={14} /><TaskRelationshipsButton task={task} /></span>;
 }
 
+/** Phones fold the date and list columns into one line under the title. */
+function RowMeta({ h, hideList }: { h: HomeTaskState; hideList: boolean }) {
+  const when = h.late ? h.short : h.when;
+  const list = [hideList ? '' : h.listName, h.parent].filter(Boolean).join(' › ');
+  if (!when && !list) return null;
+  return <span className="hr-meta t-num">{when && <b data-late={h.late || undefined}>{when}</b>}{when && list ? ' · ' : ''}{list}</span>;
+}
+
 const twoLetters = (name: string) => name.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2).toUpperCase();
 
 /** Focus list / Evening / Night row. */
@@ -69,6 +79,7 @@ export function HomeListRow({ task: t, hideList = false, child = false, ...optio
                 {h.parent && <span className="hr-parent">in {h.parent}</span>}
               </div>
               <span className="tl-path"><TaskLocation task={t} /></span>
+              <RowMeta h={h} hideList={hideList || child} />
             </div>
             <span className="tl-acts"><MoveButtons h={h} title={t.title} className="tl-act" /></span>
           </div>
@@ -117,6 +128,7 @@ export function HomeTrayRow({ task: t, hideList = false, child = false, ...optio
               {h.parent && <span className="hr-parent">in {h.parent}</span>}
             </span>
             <span className="tl-path"><TaskLocation task={t} /></span>
+            <RowMeta h={h} hideList={hideList || child} />
           </div>
           {!hideList && !child && h.listName && <span className="op-list hr-ell">{h.listName}</span>}
           <span className="op-when t-num hr-ell" data-late={h.late || undefined} title={h.when}>{h.short}</span>
@@ -196,7 +208,7 @@ export function HomeRankRow({ task: t, no, ...options }: RowProps & { no: number
               <button type="button" className="op-box" data-done={h.done} aria-label={h.completeLabel} onClick={h.toggleDone}><span><CheckIcon /></span></button>
             </span>
             <span className="op-swap t-num">{h.time || '0m'}{h.live && <span title="Timer running"> +{h.sessionTime}</span>}</span>
-            <PlayButton h={h} className="op-play" />
+            <PlayButton h={h} className="op-play" clock />
             <HomeAvatar task={t} />
           </div>
         </div>
@@ -210,7 +222,7 @@ export function HomeRankRow({ task: t, no, ...options }: RowProps & { no: number
 const urgentText = (t: Task) => (t.priority === 'urgent' ? 'Urgent' : '');
 
 /** Task tile inside the sliders. */
-export function HomeTile({ task: t, child = false, onAcknowledge, ...options }: RowProps & { child?: boolean; onAcknowledge?: () => void }) {
+export function HomeTile({ task: t, child = false, onAcknowledge, acknowledged = false, ...options }: RowProps & { child?: boolean; onAcknowledge?: () => void; acknowledged?: boolean }) {
   const h = useHomeTask(t, options);
   if (h.hidden) return null;
   const list = [t.list?.name, h.parent].filter(Boolean).join(' › ');
@@ -231,8 +243,8 @@ export function HomeTile({ task: t, child = false, onAcknowledge, ...options }: 
             </div>
           </div>
           {onAcknowledge && (
-            <button type="button" className="tp-review" aria-label={`Reviewed: ${t.title}`} onClick={(e) => { e.stopPropagation(); onAcknowledge(); }}>
-              <CheckIcon />Reviewed
+            <button type="button" className="tp-review" aria-label={`${acknowledged ? 'Restore' : 'Reviewed'}: ${t.title}`} onClick={(e) => { e.stopPropagation(); onAcknowledge(); }}>
+              {acknowledged ? 'Restore' : <><CheckIcon />Reviewed</>}
             </button>
           )}
           <span className="tp-log t-num">{h.time}{h.live && <span title="Timer running"> +{h.sessionTime}</span>}</span>
@@ -264,7 +276,7 @@ export function HomeDayHero({ task: t, ...options }: RowProps) {
         <div className="dy-btns">
           <button type="button" className="dy-go" data-live={h.live} aria-label={h.timerLabel} onClick={h.toggleTimer}>
             {h.live ? <StopIcon /> : <PlayIcon />}{h.live ? 'Stop' : h.totalSecs > 0 ? 'Continue' : 'Start timer'}
-            {h.time && <span className="t-num">{h.live ? `${h.sessionTime} current · ${h.time} logged` : `${h.time} logged`}</span>}
+            {h.time && <span className="t-num">{h.live ? h.sessionTime : h.time}<i>{h.live ? ` current · ${h.time} logged` : ' logged'}</i></span>}
           </button>
           <button type="button" className="dy-ic" title="Mark done" aria-label={h.completeLabel} onClick={h.toggleDone}><CheckIcon size={18} width={2.2} /></button>
           <button type="button" className="dy-ic" title="Move" aria-label={`Move ${t.title}`} aria-expanded={h.panel === 'move'} onClick={h.togglePanel('move')}><MoveIcon size={18} /></button>

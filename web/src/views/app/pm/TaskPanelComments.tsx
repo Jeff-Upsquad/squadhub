@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Task, TaskAttachment } from '@squadhub/shared';
 import MentionPicker from '../../../components/MentionPicker';
 import { useTaskComments, type TaskActivityEntry } from '../../../hooks/useTasks';
@@ -14,7 +14,8 @@ import { avatarColor, initialOf } from './taskPeople';
 
 // The right-hand column of the desktop task panel: comments, voice notes and the
 // quieter activity lines in one thread by day, oldest first and opened at the
-// newest, with the composer pinned below.
+// newest, with the composer pinned below. On phones the thread is the last card of
+// the page, under the same composer.
 
 type Person = { id?: string; display_name?: string | null; email?: string | null };
 type TaskComment = NonNullable<ReturnType<typeof useTaskComments>['data']>[number];
@@ -36,7 +37,7 @@ function dayLabel(iso: string) {
 export default function TaskPanelComments({
   task, spaceId, canEdit, comments, voiceNotes, highlightId,
   activity, renderActivity,
-  text, mentions, onText, onSend, sending, onAttach, onVoiceSaved,
+  text, mentions, onText, onSend, sending, onAttach, onVoiceSaved, phoneTimer,
 }: {
   task: Task;
   spaceId?: string | null;
@@ -53,7 +54,11 @@ export default function TaskPanelComments({
   sending: boolean;
   onAttach: (files: FileList) => void;
   onVoiceSaved: () => void;
+  /** Set (even to nothing) on phones: the thread is then a card in the page and
+   *  the composer a bar below it, sharing its row with this timer button. */
+  phoneTimer?: ReactNode;
 }) {
+  const phone = phoneTimer !== undefined;
   const me = useAuthStore((s) => s.user) as Person | null;
   const openConvertToTask = useConvertToTaskStore((s) => s.open);
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -61,6 +66,15 @@ export default function TaskPanelComments({
   const fieldRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const startVoiceRef = useRef<(() => void) | null>(null);
+  // Phones: the composer is one line until it is touched, then shows its tools.
+  const footRef = useRef<HTMLDivElement>(null);
+  const [writing, setWriting] = useState(false);
+  useEffect(() => {
+    if (!phone || !writing) return undefined;
+    const away = (e: PointerEvent) => { if (!footRef.current?.contains(e.target as Node)) setWriting(false); };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [phone, writing]);
 
   const days = useMemo(() => {
     const people = [me, task.creator, ...(task.assignees || []), ...comments.map((c) => c.user)] as (Person | null | undefined)[];
@@ -85,13 +99,22 @@ export default function TaskPanelComments({
   const atEnd = useRef(true);
   const lastTop = useRef(0);
   useLayoutEffect(() => { atEnd.current = true; setMenuFor(null); }, [task.id]);
+  const justSent = useRef(false);
   useLayoutEffect(() => {
+    if (phone) {
+      // The page is what scrolls: only move it for the reader's own comment.
+      const page = footRef.current?.parentElement;
+      if (justSent.current && page) page.scrollTop = page.scrollHeight;
+      justSent.current = false;
+      return;
+    }
     if (atEnd.current && boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
-  }, [task.id, total, lastId]);
+  }, [task.id, total, lastId, phone]);
 
   const send = () => {
     if (!text.trim() || sending) return;
     atEnd.current = true;
+    justSent.current = true;
     onSend();
   };
   const insertMention = () => {
@@ -103,11 +126,11 @@ export default function TaskPanelComments({
     document.execCommand('insertText', false, needsSpace ? ' @' : '@');
   };
 
-  return (
-    <section className="tx-card tx-side" aria-label="Comments and activity">
+  const thread = (
+    <>
       <div className="tx-sh">
-        <h3>Comments &amp; activity</h3>
-        {comments.length > 0 && <span className="tx-n">{comments.length} comment{comments.length === 1 ? '' : 's'}</span>}
+        <h3>{phone ? 'Comments' : 'Comments & activity'}</h3>
+        {comments.length > 0 && <span className="tx-n">{phone ? comments.length : `${comments.length} comment${comments.length === 1 ? '' : 's'}`}</span>}
       </div>
       <div
         ref={boxRef}
@@ -159,17 +182,20 @@ export default function TaskPanelComments({
           </section>
         ))}
       </div>
-      <div className="tx-foot">
+    </>
+  );
+  const composer = (
+      <div className="tx-foot" ref={footRef} data-writing={(writing || !!text) || undefined}>
         {canEdit && <VoiceNoteRecorder taskId={task.id} onUploaded={() => { atEnd.current = true; onVoiceSaved(); }} startRef={startVoiceRef} hideIdle />}
-        <div className="tx-cp" ref={fieldRef}>
+        <div className="tx-cp" ref={fieldRef} onFocus={phone ? () => setWriting(true) : undefined}>
           <MentionPicker
             value={text}
             mentions={mentions}
             onChange={onText}
             onSubmit={send}
             multiline
-            rows={2}
-            placeholder="Leave a comment, @ to mention"
+            rows={phone ? 1 : 2}
+            placeholder={phone ? 'Write a comment' : 'Leave a comment, @ to mention'}
             className="tx-cp-field"
           />
           <div className="tx-r">
@@ -187,15 +213,24 @@ export default function TaskPanelComments({
                 </button>
               </>
             )}
-            <small>⌘↵</small>
-            <button type="button" className="tx-sd" data-ready={text.trim() ? 'true' : undefined} disabled={!text.trim() || sending} onClick={send}>
-              Send<PanelIcon d="M5 12h14M13 6l6 6-6 6" size={13} weight={2.2} />
-            </button>
+            {!phone && (
+              <>
+                <small>⌘↵</small>
+                <button type="button" className="tx-sd" data-ready={text.trim() ? 'true' : undefined} disabled={!text.trim() || sending} onClick={send}>
+                  Send<PanelIcon d="M5 12h14M13 6l6 6-6 6" size={13} weight={2.2} />
+                </button>
+              </>
+            )}
           </div>
         </div>
+        {phone && (text.trim() ? (
+          <button type="button" className="tx-send" aria-label="Send comment" disabled={sending} onClick={send}><PanelIcon d="M12 19V5M5.5 11.5 12 5l6.5 6.5" size={20} weight={2.2} /></button>
+        ) : phoneTimer)}
       </div>
-    </section>
   );
+
+  if (phone) return <><section className="tx-card tx-side" aria-label="Comments and activity">{thread}</section>{composer}</>;
+  return <section className="tx-card tx-side" aria-label="Comments and activity">{thread}{composer}</section>;
 }
 
 function ActivityLine({ entry, render }: { entry: TaskActivityEntry; render: (entry: TaskActivityEntry) => { icon: string; body: ReactNode } }) {

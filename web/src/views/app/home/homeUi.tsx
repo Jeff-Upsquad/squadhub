@@ -52,6 +52,9 @@ export const WakeIcon = ({ size = 16 }: { size?: number }) => (
 export const CloseIcon = ({ size = 16 }: { size?: number }) => (
   <svg {...line} width={size} height={size} strokeWidth={2}><path d="M18 6 6 18M6 6l12 12" /></svg>
 );
+export const BackIcon = ({ size = 23 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+);
 export const ChevronIcon = ({ size = 14, down = false, className }: { size?: number; down?: boolean; className?: string }) => (
   <svg {...line} width={size} height={size} strokeWidth={2.2} className={className}><path d={down ? 'm6 9 6 6 6-6' : 'm9 18 6-6-6-6'} /></svg>
 );

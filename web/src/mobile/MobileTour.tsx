@@ -7,7 +7,7 @@
  * icon rail, the module sidebar, the tab strip) — none of which exist here, so
  * they're suppressed on mobile and this runs instead. It's a fixed, local tour:
  * four coachmarks introducing the bottom bar, the Home the user actually got
- * (spaces for clients, Focus/Favorites for partners), creating a task, and chat.
+ * (spaces for clients, the day's work for everyone else), creating a task, and chat.
  *
  * It shows once per user per device (localStorage) and only on the Home tab,
  * where all four anchors are on screen.
@@ -69,21 +69,21 @@ const STEPS: Record<Audience, Step[]> = {
   partner: [
     {
       anchor: 'tabbar',
-      title: 'Start with the five tabs',
+      title: 'Start with the bar below',
       body: 'Everything on your phone lives behind one of these:',
       bullets: [
-        ['Home', 'your focus list, favorites, workspaces and areas'],
+        ['Home', 'your day: the work clock, tiles and focus list'],
         ['Chat', 'channels and direct messages'],
         ['Inbox', 'what needs your attention; the red dot is unread'],
-        ['Discover', 'new partner opportunities and resources, coming soon'],
+        ['+', 'creates a new task'],
         ['More', 'my tasks, day planner, calendar, apps and your account'],
       ],
     },
     {
       anchor: 'home-cards',
-      title: 'Keep important work close',
+      title: 'Your work at a glance',
       body:
-        'Tap Focus to slide up the tasks you have starred. Favorites works the same way for saved workspaces, areas, lists, and channels.\n\nYour assigned client workspaces and their areas sit directly underneath.',
+        'Tap a tile to open that list. Today puts one task first, with the rest underneath.\n\nThe ring at the top opens your work clock. The menu beside it holds your favorites, workspaces and account.',
     },
     {
       anchor: 'fab',
@@ -101,20 +101,21 @@ const STEPS: Record<Audience, Step[]> = {
   internal: [
     {
       anchor: 'tabbar',
-      title: 'Start with the four tabs',
+      title: 'Start with the bar below',
       body: 'Everything on your phone lives behind one of these:',
       bullets: [
-        ['Home', 'your focus list, favorites and workspace'],
+        ['Home', 'your day: the work clock, tiles and focus list'],
         ['Chat', 'channels and direct messages'],
         ['Inbox', 'what needs your attention; the red dot is unread'],
+        ['+', 'creates a new task'],
         ['More', 'my tasks, day planner, calendar, apps and your account'],
       ],
     },
     {
       anchor: 'home-cards',
-      title: 'Keep important work close',
+      title: 'Your work at a glance',
       body:
-        'Tap Focus to slide up the tasks you have starred. Favorites works the same way for saved workspaces, areas, lists, and channels.\n\nYour workspaces and areas sit directly underneath.',
+        'Tap a tile to open that list. Today puts one task first, with the rest underneath.\n\nThe ring at the top opens your work clock. The menu beside it holds your favorites, workspaces and account.',
     },
     {
       anchor: 'fab',

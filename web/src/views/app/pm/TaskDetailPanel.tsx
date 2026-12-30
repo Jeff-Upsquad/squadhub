@@ -1,9 +1,7 @@
 import { showToast } from '../../../components/Toast';
 import { useState, useEffect, useMemo, useRef, useCallback, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { useQueryClient, useQuery } from '@tanstack/react-query';
 import { usePMStore } from '../../../stores/pmStore';
-import { sourceFromComment, useConvertToTaskStore } from '../../../stores/convertToTaskStore';
 import { useDeepLinkStore } from '../../../lib/deepLinks';
 import { isPlaceholderStatus } from '../../../lib/stageWorkflow';
 import { useTask, useUpdateTask, useDeleteTask, useTaskComments, useAddComment, useCreateTask, useTaskLists, useAddTaskToLists, useRemoveTaskFromList, useTaskActivity, useDispatchBuild } from '../../../hooks/useTasks';
@@ -28,10 +26,9 @@ import { getTaskStatusDef, describeTaskRecurrence, CLIENT_SOURCE_LABELS, WORKSPA
 import AssigneePicker from './AssigneePicker';
 import NoAssigneeCompleteDialog from './NoAssigneeCompleteDialog';
 import IncompleteItemsDialog from './IncompleteItemsDialog';
-import MentionPicker from '../../../components/MentionPicker';
 import DatePicker from './DatePicker';
 import RepeatPicker from './RepeatPicker';
-import { nextQuickDate, groupDesignFields, statusIsComplete } from './taskHelpers';
+import { groupDesignFields, statusIsComplete } from './taskHelpers';
 import EmergencyConfirm from './EmergencyConfirm';
 import StageStatusRow from './StageStatusRow';
 import { useTaskWorkflowCatalog, findTaskStatusDef } from '../../../hooks/useTaskWorkflowCatalog';
@@ -62,7 +59,6 @@ import { useLearningStore } from '../../../stores/learningStore';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { GoalTaskFlag } from '../goals/GoalIntegration';
 import { useGoalsUI } from '../goals/goalsStore';
-import GoalIcon from '../goals/GoalIcons';
 import FocusStarButton from '../../../components/pm/FocusStarButton';
 import EstimatePopover from '../../../components/pm/EstimatePopover';
 import RecurrenceDurationConfirm from '../../../components/pm/RecurrenceDurationConfirm';
@@ -74,10 +70,9 @@ import AddEntrySplitButton from './AddEntrySplitButton';
 import TaskDetailMoreMenu from './TaskDetailMoreMenu';
 import { TaskSnoozeButton } from './TaskSnooze';
 import TaskRelationshipsModal from '../../../components/pm/TaskRelationshipsModal';
-import { AudioAttachmentPlayer, VoiceNoteRecorder } from './TaskVoiceNotes';
 import { avatarColor, initialOf } from './taskPeople';
 import TaskPanelComments from './TaskPanelComments';
-import { buildTaskFeed } from '../../../lib/taskFeed';
+import { useSwipeBack } from '../../../hooks/useSwipeBack';
 import { PanelIcon, PanelSection } from './taskPanelUi';
 import SubtaskRow, { Equaliser, SubtaskTotalTime, type PanelSubtask, type RowPopup } from './SubtaskRow';
 import { isClosedStatus, subtaskCode, subtaskPosition, subtaskSectionsOf } from '../../../lib/subtasks';
@@ -99,16 +94,6 @@ function formatTracked(seconds: number | null | undefined): string {
   return `${s}s`;
 }
 
-function formatPlanDate(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  const d = dateOnlyMatch
-    ? new Date(Number(dateOnlyMatch[1]), Number(dateOnlyMatch[2]) - 1, Number(dateOnlyMatch[3]))
-    : new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-}
-
 function formatCreatedAt(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return '';
@@ -119,15 +104,6 @@ function formatCreatedAt(iso: string): string {
     : { month: 'short', day: 'numeric', year: 'numeric' });
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
   return `${date} · ${time}`;
-}
-
-function formatSeconds(totalSeconds: number): string {
-  const h = Math.floor(totalSeconds / 3600);
-  const m = Math.floor((totalSeconds % 3600) / 60);
-  const s = totalSeconds % 60;
-  if (h) return `${h}h ${m.toString().padStart(2, '0')}m ${s.toString().padStart(2, '0')}s`;
-  if (m) return `${m}m ${s.toString().padStart(2, '0')}s`;
-  return `${s}s`;
 }
 
 const PRIORITY_LABEL: Record<TaskPriority, string | null> = {
@@ -255,8 +231,6 @@ function timeSourceLabel(s: unknown): string {
   if (s === 'work_block') return 'via time block';
   return 'via timer';
 }
-
-const feedStamp = (iso: string) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
 type ActivityForRender = {
   event_type: string;
@@ -445,7 +419,7 @@ export default function TaskDetailPanel({
     else if (id !== null || !embedded) openTask(id);
   }, [depth, backToDepth, openTask, embedded]);
   const isMobile = useIsMobile();
-  const openSubtask = (id: string) => (isPeek || isMobile || embedded ? openTask(id) : stackSubtask(depth, id));
+  const openSubtask = (id: string) => (isPeek || embedded ? openTask(id) : stackSubtask(depth, id));
   const covered = embedded ? !!activeTaskId : !isPeek && pmStore.subtaskTrail.length > depth;
   const { data: parentTask } = useTask(depth > 0 ? parentId ?? null : null);
   const [subtaskPopup, setSubtaskPopup] = useState<{ id: string; kind: RowPopup } | null>(null);
@@ -465,7 +439,6 @@ export default function TaskDetailPanel({
   const isFocused = task ? isTaskFocused(task) : false;
   const { data: comments } = useTaskComments(effectiveTaskId);
   const { data: activityFeed, isFetched: activityReady } = useTaskActivity(effectiveTaskId);
-  const openConvertToTask = useConvertToTaskStore((s) => s.open);
   // "Open comment" deep link: once this task's thread loads (activity too, so
   // nothing lands above the target afterwards), scroll to the
   // target and keep it highlighted until another task/comment is opened.
@@ -510,6 +483,7 @@ export default function TaskDetailPanel({
   const secondaryLists = (taskLists || []).filter((p) => !p.is_primary);
 
   const attachmentsRef = useRef<TaskAttachmentsHandle>(null);
+  const swipeBack = useSwipeBack(() => setActiveTask(null), isMobile);
   const { dragActive: panelDragActive, panelHandlers } = usePanelFileDrop((files) => {
     attachmentsRef.current?.addFiles(files);
   });
@@ -589,7 +563,6 @@ export default function TaskDetailPanel({
   const titleWrapRef = useRef<HTMLDivElement | null>(null);
   const [commentText, setCommentText] = useState('');
   const [commentMentions, setCommentMentions] = useState<string[]>([]);
-  const [commentFocus, setCommentFocus] = useState(false);
   const [estimateAnchor, setEstimateAnchor] = useState<DOMRect | null>(null);
   const [recurConfirm, setRecurConfirm] = useState<{ anchor: DOMRect | null; minutes: number | null } | null>(null);
   const [logTimeAnchor, setLogTimeAnchor] = useState<DOMRect | null>(null);
@@ -630,7 +603,6 @@ export default function TaskDetailPanel({
   const toggleSec = (key: string) => setCollapsedSecs((prev) => ({ ...prev, [key]: !prev[key] }));
   const secOpen = (key: string) => !collapsedSecs[key];
   const [addPickerOpen, setAddPickerOpen] = useState(false);
-  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [priorityMenuOpen, setPriorityMenuOpen] = useState(false);
   const [priorityAnchor, setPriorityAnchor] = useState<DOMRect | null>(null);
   const [pendingEmergency, setPendingEmergency] = useState(false);
@@ -1012,11 +984,6 @@ export default function TaskDetailPanel({
   // All tasks follow the workspace stage workflow from Notion.
   const isStageList = true;
   const isTaskType = true;
-  const status = task
-    ? (catalogDef
-        ? ({ color: catalogDef.color, name: catalogDef.label } as Pick<SpaceStatus, 'color' | 'name'> as SpaceStatus)
-        : undefined)
-    : undefined;
   const isDone = catalogDef?.category === 'closed' || taskStatusCategory === 'done' || taskStatusCategory === 'closed' || taskStatusCategory === 'cancelled';
 
   // Normalize legacy status for design/video tasks when the drawer opens
@@ -1395,68 +1362,7 @@ export default function TaskDetailPanel({
   const subtaskDone = subtasks.filter((s: any) => s.status === 'done' || s.status === 'closed' || s.status === 'cancelled').length;
   const checklistItems = (checklists || []).flatMap((c) => c.items || []);
   const checklistDone = checklistItems.filter((i) => i.is_done).length;
-  const progressTotal = subtasks.length + checklistItems.length;
-  const progressDone = subtaskDone + checklistDone;
-
-  const renderSubtaskRow = (st: any) => {
-    const stDone = st.status === 'done' || st.status === 'closed' || st.status === 'cancelled';
-    const stPerson = st.assignees?.[0];
-    // Highlight while a timer runs on this subtask — mirrors My Home rows
-    // (per-task timer OR work-block run on this subtask).
-    const isTracking =
-      timers.some((t) => t.taskId === st.id) ||
-      (activeWorkBlock.data?.task.id === st.id && !activeWorkBlock.data?.run.ended_at);
-    return (
-      <button
-        key={st.id}
-        type="button"
-        className="td-subtask-row"
-        data-done={stDone ? 'true' : 'false'}
-        data-tracking={isTracking || undefined}
-        onClick={() => openSubtask(st.id)}
-      >
-        <span
-          role="button"
-          tabIndex={0}
-          onClick={(e) => {
-            e.stopPropagation();
-            void handleSubtaskToggle(st, e);
-          }}
-          className="td-checkbox shrink-0"
-          data-done={(stDone || celebratingSubtaskId === st.id) ? 'true' : 'false'}
-          data-celebrating={celebratingSubtaskId === st.id ? 'true' : 'false'}
-          aria-label="Toggle subtask"
-        />
-        <span className="title">{st.title}</span>
-        {st.display_number != null && (
-          <span className="td-subtask-code">SQ-{String(st.display_number).padStart(3, '0')}</span>
-        )}
-        <span className="td-subtask-mini">
-          {st.due_date ? (
-            <span>{new Date(st.due_date).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>
-          ) : (
-            <span style={{ color: 'var(--sh-ink-4)' }}>—</span>
-          )}
-        </span>
-        {stPerson ? (
-          <span
-            className="td-ava-xs"
-            style={{ background: avatarColor(stPerson.id || stPerson.email), width: 18, height: 18, fontSize: 9 }}
-            title={stPerson.display_name || stPerson.email}
-          >
-            {initialOf(stPerson.display_name || stPerson.email)}
-          </span>
-        ) : (
-          <span className="td-ava-xs" style={{ background: 'var(--surface-alt)', border: '1px dashed var(--sh-hair-2)', width: 18, height: 18 }} aria-hidden />
-        )}
-      </button>
-    );
-  };
-
-  // The phone keeps its composer on top, so its thread runs newest first.
-  const mobileFeed = isMobile ? buildTaskFeed(comments || [], audioAttachments, activityFeed || []).reverse() : [];
-
-  // ── Desktop panel ────────────────────────────────────────────────────────
+  // ── The panel (desktop slider; full screen on phones) ────────────────────────────────────────────────────────
   const anchorOf = (e: React.MouseEvent) => (e.currentTarget as HTMLElement).getBoundingClientRect();
   const startEditing = (field: 'title' | 'description') => {
     if (!task || !canEdit) return;
@@ -1564,11 +1470,80 @@ export default function TaskDetailPanel({
   const siblings = depth > 0 && effectiveTaskId ? subtaskPosition(parentTask, effectiveTaskId) : null;
   const backTitle = depth > 1 ? 'Back to the parent subtask' : depth ? 'Back to the main task' : 'Close';
 
-  const renderDesktopPanel = () => (
+  // "+" links the task into another list, the arrow moves it. Both pickers also
+  // open from the ⋮ menu and hang from these buttons (phones only have the menu).
+  const listPickers = spaceName && workspaceId && canEdit && (
+  <span className="tx-lists">
+    <ListPickerCombobox
+      workspaceId={workspaceId}
+      selectedListId={null}
+      selectedListName={null}
+      initialSpaceId={spaceId ?? null}
+      open={addPickerOpen}
+      onOpenChange={setAddPickerOpen}
+      onChange={(newListId) => {
+        if (!task || newListId === listId) return; // already its primary list
+        if (secondaryLists.some((p) => p.list_id === newListId)) return; // already added
+        addToLists.mutate([newListId]);
+      }}
+      renderTrigger={({ toggle }) => (
+        <button type="button" className="tx-ib" hidden={depth > 0} onClick={toggle} title="Add to another list" aria-label="Add to another list"><PanelIcon d="M12 5v14M5 12h14" /></button>
+      )}
+    />
+    <ListPickerCombobox
+      workspaceId={workspaceId}
+      selectedListId={listId}
+      selectedListName={listName ?? null}
+      initialSpaceId={spaceId ?? null}
+      open={movePickerOpen}
+      onOpenChange={setMovePickerOpen}
+      onChange={(newListId) => {
+        if (task && newListId !== listId) updateTask.mutate({ id: task.id, list_id: newListId });
+      }}
+      renderTrigger={({ toggle }) => (
+        <button type="button" className="tx-ib" hidden={depth > 0} onClick={toggle} title="Move to another list" aria-label="Move to another list"><PanelIcon d="M13 4H6.5A2.5 2.5 0 004 6.5v11A2.5 2.5 0 006.5 20H13M9.5 12H20M16.5 8.5 20 12l-3.5 3.5" weight={1.8} /></button>
+      )}
+    />
+  </span>
+);
+  const moreMenu = (
+    <TaskDetailMoreMenu
+      open={moreMenuOpen}
+      onClose={() => setMoreMenuOpen(false)}
+      canEdit={canEdit}
+      workspaceId={workspaceId}
+      taskId={task?.id}
+      onMoveToList={() => setMovePickerOpen(true)}
+      onAddToList={() => setAddPickerOpen(true)}
+      onDelete={handleDelete}
+      onAddToGoal={() => task && useGoalsUI.getState().pickGoalFor(task.id)}
+      onRelationships={() => setRelationshipsOpen(true)}
+      onReportSop={() => setShowReport(true)}
+      onCopyLink={isMobile ? handleCopyLink : undefined}
+      onBuildNow={isMobile && BUILD_AGENT_UI_ENABLED && canEdit && !isDone ? handleDispatchBuild : undefined}
+    />
+  );
+  const timerButton = task && canEdit && (isAnyRunningForThisTask ? (
+  <button type="button" className="tx-bt tx-y t-num" data-fresh={isFresh} title="Stop timer" aria-label="Stop timer" onClick={handleStopTimer}>
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden><rect x="5" y="5" width="14" height="14" rx="3" /></svg>
+    {/* A time block shows this run; a task shows everything logged so far. */}
+    {!isMobile && 'Stop · '}{formatClock(isWorkBlockRunForThisTask ? timerElapsed : timeSoFar)}
+  </button>
+) : (
+  <button type="button" className="tx-bt tx-s" aria-label="Start timer" onClick={handleStartTimer}>
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M7 4.6c0-1.2 1.3-1.9 2.3-1.3l11 7.4c.9.6.9 2 0 2.6l-11 7.4c-1 .6-2.3-.1-2.3-1.3z" /></svg>
+    {!isMobile ? 'Start timer' : task.time_tracked ? 'Resume' : 'Start'}
+  </button>
+));
+
+
+  const renderPanel = () => (
     <aside
       onClick={(e) => e.stopPropagation()}
       {...(canEdit && task ? panelHandlers : {})}
+      {...swipeBack}
       ref={panelRef}
+      data-phone={isMobile || undefined}
       className={embedded ? "tdx tdx-embedded" : "slide-panel tdx"}
       aria-label={depth ? 'Subtask' : 'Task'}
       data-peek={isPeek ? 'true' : undefined}
@@ -1577,10 +1552,27 @@ export default function TaskDetailPanel({
       inert={covered}
       // The resting transform keeps fixed-position children anchored to the
       // panel; under a subtask it steps back a little.
-      style={{ transform: covered && !embedded ? 'translateX(-17px)' : 'translateX(0)', '--depth': depth } as React.CSSProperties}
+      style={{ transform: covered && !embedded ? (isMobile ? 'translateX(-22%)' : 'translateX(-17px)') : 'translateX(0)', '--depth': depth } as React.CSSProperties}
     >
       {panelDragActive && canEdit && task && <div aria-hidden className="tx-drop">Drop files to attach</div>}
 
+      {isMobile ? (
+        <header className="tx-hd">
+          <button type="button" className="tx-ib" aria-label="Back" onClick={() => setActiveTask(null)}><PanelIcon d="m15 5-7 7 7 7" size={23} weight={2} /></button>
+          <span className="tx-crumb">{task?.parent_task ? 'Subtask' : listName || 'Task'}</span>
+          {listPickers}
+          <div className="tx-tb" role="toolbar" aria-label="Task actions">
+            {task && <FocusStarButton active={isFocused} variant="panel" className="tx-ib" onToggle={(focused) => focusTask.mutate({ id: task.id, focused })} />}
+            {task && canEdit && !isDone && <TaskSnoozeButton task={task} className="tx-ib" />}
+            <div className="relative">
+              <button type="button" className="tx-ib" aria-label="More actions" aria-haspopup="menu" aria-expanded={moreMenuOpen} onClick={() => setMoreMenuOpen((v) => !v)}>
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+              </button>
+              {moreMenu}
+            </div>
+          </div>
+        </header>
+      ) : (
       <header className="tx-hd">
         {embedded ? (
           <button type="button" className="tx-ib" title="Open full task" aria-label="Open full task" onClick={embedded.onExpand}>
@@ -1615,42 +1607,7 @@ export default function TaskDetailPanel({
             {listName && <>{crumbArrow}<button type="button" className="tx-here" onClick={goToList} title={`Go to ${listName}`}>{listName}</button></>}
           </nav>
         )}
-        {/* "+" links the task into another list, the arrow moves it. Both pickers
-            also open from the ⋮ menu and hang from these buttons. */}
-        {spaceName && workspaceId && canEdit && (
-          <span className="tx-lists">
-            <ListPickerCombobox
-              workspaceId={workspaceId}
-              selectedListId={null}
-              selectedListName={null}
-              initialSpaceId={spaceId ?? null}
-              open={addPickerOpen}
-              onOpenChange={setAddPickerOpen}
-              onChange={(newListId) => {
-                if (!task || newListId === listId) return; // already its primary list
-                if (secondaryLists.some((p) => p.list_id === newListId)) return; // already added
-                addToLists.mutate([newListId]);
-              }}
-              renderTrigger={({ toggle }) => (
-                <button type="button" className="tx-ib" hidden={depth > 0} onClick={toggle} title="Add to another list" aria-label="Add to another list"><PanelIcon d="M12 5v14M5 12h14" /></button>
-              )}
-            />
-            <ListPickerCombobox
-              workspaceId={workspaceId}
-              selectedListId={listId}
-              selectedListName={listName ?? null}
-              initialSpaceId={spaceId ?? null}
-              open={movePickerOpen}
-              onOpenChange={setMovePickerOpen}
-              onChange={(newListId) => {
-                if (task && newListId !== listId) updateTask.mutate({ id: task.id, list_id: newListId });
-              }}
-              renderTrigger={({ toggle }) => (
-                <button type="button" className="tx-ib" hidden={depth > 0} onClick={toggle} title="Move to another list" aria-label="Move to another list"><PanelIcon d="M13 4H6.5A2.5 2.5 0 004 6.5v11A2.5 2.5 0 006.5 20H13M9.5 12H20M16.5 8.5 20 12l-3.5 3.5" weight={1.8} /></button>
-              )}
-            />
-          </span>
-        )}
+        {listPickers}
         <span className="tx-gap" />
         <div className="tx-tb" role="toolbar" aria-label="Task actions">
           {task && (
@@ -1679,47 +1636,31 @@ export default function TaskDetailPanel({
             <button type="button" className="tx-ib" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded={moreMenuOpen} onClick={() => setMoreMenuOpen((v) => !v)}>
               <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden><circle cx="12" cy="5" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="12" cy="19" r="1.7" /></svg>
             </button>
-            <TaskDetailMoreMenu
-              open={moreMenuOpen}
-              onClose={() => setMoreMenuOpen(false)}
-              canEdit={canEdit}
-              workspaceId={workspaceId}
-              taskId={task?.id}
-              onMoveToList={() => setMovePickerOpen(true)}
-              onAddToList={() => setAddPickerOpen(true)}
-              onDelete={handleDelete}
-              onAddToGoal={() => task && useGoalsUI.getState().pickGoalFor(task.id)}
-              onRelationships={() => setRelationshipsOpen(true)}
-              onReportSop={() => setShowReport(true)}
-            />
+            {moreMenu}
           </div>
         </div>
-        {task && canEdit && (isAnyRunningForThisTask ? (
-          <button type="button" className="tx-bt tx-y t-num" data-fresh={isFresh} title="Stop timer" onClick={handleStopTimer}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden><rect x="5" y="5" width="14" height="14" rx="3" /></svg>
-            {/* A time block shows this run; a task shows everything logged so far. */}
-            Stop · {formatClock(isWorkBlockRunForThisTask ? timerElapsed : timeSoFar)}
-          </button>
-        ) : (
-          <button type="button" className="tx-bt tx-s" onClick={handleStartTimer}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M7 4.6c0-1.2 1.3-1.9 2.3-1.3l11 7.4c.9.6.9 2 0 2.6l-11 7.4c-1 .6-2.3-.1-2.3-1.3z" /></svg>
-            Start timer
-          </button>
-        ))}
+        {timerButton}
       </header>
+      )}
 
       {task && !isDone && embedded?.reminder}
       {(!task || isLoading) ? <p className="tx-none">Loading…</p> : (
         <div className="tx-body">
           <div className="tx-scr tx-main">
             <div className="tx-hw">
-              {hasPlace && (
+              {(hasPlace || (isMobile && spaceName)) && (
                 <>
                   <span className="tx-ln" aria-hidden />
                   <div className="tx-cx">
                     {task.parent_task && (
                       <button type="button" className="tx-pa" title={`Open parent task: ${task.parent_task.title}`} onClick={() => (task.parent_task!.id === parentId ? setActiveTask(null) : openTask(task.parent_task!.id))}>
-                        <span>Subtask of</span><b>{task.parent_task.title}</b><PanelIcon d="m9 6 6 6-6 6" size={12} weight={2.2} />
+                        <span>{isMobile ? 'Part of' : 'Subtask of'}</span><b>{task.parent_task.title}</b><PanelIcon d="m9 6 6 6-6 6" size={12} weight={2.2} />
+                      </button>
+                    )}
+                    {isMobile && spaceName && (
+                      <button type="button" className="tx-pa tx-home" title={listName ? `Go to ${listName}` : undefined} onClick={goToList}>
+                        <i className="tx-em" style={{ background: spaceColor || 'var(--solid)', color: spaceColor ? undefined : 'var(--onsolid)' }}>{initialOf(spaceName)[0]}</i>
+                        <span className="tx-ell">{[spaceName, folderName, listName].filter(Boolean).join(' › ')}</span>
                       </button>
                     )}
                     {secondaryLists.map((p, i) => (
@@ -1859,13 +1800,19 @@ export default function TaskDetailPanel({
             {/* One mounted card whether or not there are files, so uploads in
                 flight survive the first one landing; CSS order moves it to the
                 end while it is empty. */}
-            <PanelSection title="Files" compact count={attachmentCount || 'None yet'} order={attachmentCount ? undefined : 9} open={secOpen('files')} onToggle={() => toggleSec('files')}>
+            <PanelSection title="Files" compact count={attachmentCount || 'None yet'} order={attachmentCount ? (isMobile ? 4 : undefined) : 9} open={secOpen('files')} onToggle={isMobile ? undefined : () => toggleSec('files')}
+              action={isMobile && canEdit && (
+                <label className="tx-ib tx-add" title="Add file">
+                  <PanelIcon d="M12 5v14M5 12h14" size={19} />
+                  <input type="file" multiple aria-label="Add file" onChange={(e) => { if (e.target.files?.length) attachmentsRef.current?.addFiles(e.target.files); e.target.value = ''; }} />
+                </label>
+              )}>
               <div hidden={!secOpen('files')}>
                 <TaskAttachments key={task.id} ref={attachmentsRef} taskId={task.id} canEdit={canEdit} excludeAudio variant="tiles" />
               </div>
             </PanelSection>
 
-            <PanelSection title="Details" compact open={!detailsCollapsed} onToggle={() => setDetailsCollapsed((v) => !v)}>
+            <PanelSection title="Details" compact order={isMobile ? 5 : undefined} open={!detailsCollapsed} onToggle={() => setDetailsCollapsed((v) => !v)}>
               {!detailsCollapsed && (
                 <div className="tx-kv">
                   <div>
@@ -1966,7 +1913,7 @@ export default function TaskDetailPanel({
             </PanelSection>
 
             {customFields.length > 0 && (
-              <PanelSection title={currentType?.key === 'video_edit_task' ? 'Video Editing Brief' : currentType?.key === 'design_task' ? 'Design Details' : `${currentType?.name} details`}>
+              <PanelSection title={currentType?.key === 'video_edit_task' ? 'Video Editing Brief' : currentType?.key === 'design_task' ? 'Design Details' : `${currentType?.name} details`} order={isMobile ? 6 : undefined}>
                 <div className="td-design-form">
                   {(isSpecializedType ? groupDesignFields(customFields) : customFields.map((f) => [f])).map((group) => {
                     const fields = group.map((field) => (
@@ -1987,7 +1934,7 @@ export default function TaskDetailPanel({
             )}
 
             {isWorkBlock && (
-              <PanelSection title="Time block"><WorkBlockSections task={task} canEdit={!!canEdit} /></PanelSection>
+              <PanelSection title="Time block" order={isMobile ? 6 : undefined}><WorkBlockSections task={task} canEdit={!!canEdit} /></PanelSection>
             )}
 
             <PanelSection
@@ -1996,7 +1943,8 @@ export default function TaskDetailPanel({
               progress={subtasks.length ? subtaskDone / subtasks.length : undefined}
               extra={subtasks.length ? <SubtaskTotalTime subtasks={subtasks} /> : undefined}
               open={secOpen('subtasks')}
-              onToggle={() => toggleSec('subtasks')}
+              onToggle={isMobile ? undefined : () => toggleSec('subtasks')}
+              order={isMobile ? 3 : undefined}
               action={canEdit && (
                 <AddEntrySplitButton
                   label="Add subtask"
@@ -2061,7 +2009,7 @@ export default function TaskDetailPanel({
                       />
                     </label>
                   ) : (
-                    <button type="button" className="tx-in" onPointerDown={(e) => { e.preventDefault(); startSubtask(e); }} onClick={startSubtask}><PanelIcon d="M12 5v14M5 12h14" />New subtask, Enter to add</button>
+                    <button type="button" className="tx-in" onPointerDown={(e) => { e.preventDefault(); startSubtask(e); }} onClick={startSubtask}><PanelIcon d="M12 5v14M5 12h14" />{isMobile ? 'New subtask' : 'New subtask, Enter to add'}</button>
                   ))}
                 </div>
               )}
@@ -2072,7 +2020,8 @@ export default function TaskDetailPanel({
               count={checklistItems.length ? `${checklistDone}/${checklistItems.length}` : undefined}
               progress={checklistItems.length ? checklistDone / checklistItems.length : undefined}
               open={secOpen('checklist')}
-              onToggle={() => toggleSec('checklist')}
+              onToggle={isMobile ? undefined : () => toggleSec('checklist')}
+              order={isMobile ? 7 : undefined}
               action={canEdit && (
                 <AddEntrySplitButton
                   label="Add checklist"
@@ -2167,6 +2116,7 @@ export default function TaskDetailPanel({
             sending={addComment.isPending}
             onAttach={(files) => attachmentsRef.current?.addFiles(files)}
             onVoiceSaved={() => refetchAttachments()}
+            phoneTimer={isMobile ? timerButton : undefined}
           />
         </div>
       )}
@@ -2174,1251 +2124,16 @@ export default function TaskDetailPanel({
   );
 
   return (
-    <div className={embedded ? 'task-panel-embed' : `slide-root fixed inset-0 z-[90]${isMobile ? ' td-mobile-root' : ''}`} data-closing={closing || undefined}>
+    <div className={embedded ? 'task-panel-embed' : `slide-root fixed inset-0 z-[90]`} data-phone={isMobile || undefined} data-closing={closing || undefined}>
       {/* Backdrop — no blur; a peek only tints, its host has dimmed the page */}
       {!embedded && <div
         className="slide-backdrop absolute inset-0"
-        style={{ background: isMobile || isPeek ? 'rgba(10,10,10,0.18)' : depth ? 'rgba(0,0,0,.5)' : 'rgba(6,7,8,.55)', cursor: depth ? 'pointer' : undefined }}
+        style={{ background: isMobile ? 'rgba(4,5,6,.34)' : isPeek ? 'rgba(10,10,10,0.18)' : depth ? 'rgba(0,0,0,.5)' : 'rgba(6,7,8,.55)', cursor: depth ? 'pointer' : undefined }}
         title={depth ? backTitle : undefined}
         onClick={() => setActiveTask(null)}
       />}
 
-      {!isMobile ? renderDesktopPanel() : (
-      <aside
-        onClick={(e) => e.stopPropagation()}
-        {...(canEdit && task ? panelHandlers : {})}
-        className="slide-panel td-panel td-panel-luma apple td-shell absolute flex flex-col"
-        data-peek={isPeek ? 'true' : undefined}
-        data-mobile="true"
-        style={{
-          background: '#ffffff',
-          // Slides in via .slide-panel (peek from the left). The resting transform
-          // keeps fixed-position children anchored to the panel.
-          transform: 'translateX(0)',
-        }}
-      >
-        {panelDragActive && canEdit && task && (
-          <div
-            aria-hidden
-            className="absolute inset-0 z-[100] pointer-events-none flex items-center justify-center"
-            style={{
-              background: 'rgba(255,255,255,0.88)',
-              border: '2px dashed var(--sh-ink-3)',
-              borderRadius: 'inherit',
-            }}
-          >
-            <div className="text-[14px] font-medium text-[color:var(--sh-ink)]">
-              Drop files to attach
-            </div>
-          </div>
-        )}
-        {task && (
-          <div className="td-m-hero">
-            <div className="td-m-hero-nav">
-              <button type="button" className="td-m-hero-icon" aria-label="Back" onClick={() => setActiveTask(null)}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6" /></svg>
-              </button>
-              <span style={{ flex: 1 }} />
-              <FocusStarButton
-                active={isFocused}
-                variant="mobile"
-                className="td-m-hero-icon"
-                onToggle={(focused) => focusTask.mutate({ id: task.id, focused })}
-              />
-              <GoalTaskFlag taskId={task.id} size={19} className="td-m-hero-icon" />
-              {canEdit && !isDone && <TaskSnoozeButton task={task} className="td-m-hero-icon" />}
-              {BUILD_AGENT_UI_ENABLED && canEdit && !isDone && (
-                <button
-                  type="button"
-                  className="td-m-hero-icon"
-                  onClick={handleDispatchBuild}
-                  disabled={dispatchBuild.isPending}
-                  title="Build now — dispatch to the build agent"
-                  aria-label="Build now"
-                  style={dispatchFlash ? { color: 'var(--sh-success, #22c55e)' } : undefined}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill={dispatchFlash ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                  </svg>
-                </button>
-              )}
-              <button
-                type="button"
-                className="td-m-hero-icon"
-                title="Relationships"
-                aria-label="Task relationships"
-                onClick={() => setRelationshipsOpen(true)}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" />
-                  <path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" />
-                </svg>
-              </button>
-              <button type="button" className="td-m-hero-icon" aria-label="Copy link" onClick={handleCopyLink}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" /></svg>
-              </button>
-              <div className="relative">
-                <button
-                  type="button"
-                  className="td-m-hero-icon"
-                  data-active={moreMenuOpen}
-                  aria-label="More actions"
-                  aria-haspopup="menu"
-                  aria-expanded={moreMenuOpen}
-                  onClick={() => setMoreMenuOpen((v) => !v)}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                    <circle cx="5" cy="12" r="1.6" />
-                    <circle cx="12" cy="12" r="1.6" />
-                    <circle cx="19" cy="12" r="1.6" />
-                  </svg>
-                </button>
-                <TaskDetailMoreMenu
-                  open={moreMenuOpen}
-                  onClose={() => setMoreMenuOpen(false)}
-                  canEdit={canEdit}
-                  workspaceId={workspaceId}
-                  taskId={task?.id}
-                  onMoveToList={() => setMovePickerOpen(true)}
-                  onAddToList={() => setAddPickerOpen(true)}
-                  onDelete={handleDelete}
-                  onAddToGoal={() => task && useGoalsUI.getState().pickGoalFor(task.id)}
-                  onRelationships={() => setRelationshipsOpen(true)}
-                  onReportSop={() => setShowReport(true)}
-                />
-              </div>
-            </div>
-            <div className="td-m-hero-title">
-              <button
-                type="button"
-                onClick={handleToggleDone}
-                disabled={!canEdit}
-                className="td-checkbox-lg td-m-hero-check"
-                data-done={(isDone || mainCelebrating) ? 'true' : 'false'}
-                aria-label={isDone ? 'Mark incomplete' : 'Mark complete'}
-              />
-              <div className="td-m-hero-copy">
-                {editing === 'title' ? (
-                  <textarea
-                    ref={titleEditRef}
-                    autoFocus
-                    value={editValue}
-                    rows={1}
-                    onChange={(e) => { setEditValue(e.target.value); autoGrow(e.target); }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSave('title'); }
-                      if (e.key === 'Escape') setEditing(null);
-                    }}
-                    onBlur={() => handleSave('title')}
-                    aria-label="Task title"
-                    className="td-m-hero-title-edit"
-                  />
-                ) : (() => {
-                  // The desktop title row is hidden on mobile, so the hero owns
-                  // both interactions: tapping the title (or the pencil) edits,
-                  // tapping a URL inside it opens the link.
-                  const startEdit = canEdit
-                    ? () => { setEditing('title'); setEditValue(task.title); }
-                    : undefined;
-                  let hasLink = false;
-                  try {
-                    hasLink = new RegExp(URL_PATTERN, 'i').test(task.title);
-                  } catch {
-                    hasLink = false;
-                  }
-                  if (!hasLink) {
-                    return (
-                      <h1
-                        onClick={startEdit}
-                        className={`${isDone ? 'is-done' : ''}${canEdit ? ' td-m-title-edit' : ''}`.trim() || undefined}
-                      >
-                        {task.title}
-                      </h1>
-                    );
-                  }
-                  const segs: ReactNode[] = [];
-                  let last = 0;
-                  let ki = 0;
-                  const re = new RegExp(URL_PATTERN, 'gi');
-                  for (const m of task.title.matchAll(re)) {
-                    const start = m.index ?? 0;
-                    if (start > last) {
-                      segs.push(
-                        <span key={`t${ki++}`} onClick={startEdit} className={canEdit ? 'td-m-title-edit' : undefined}>
-                          {task.title.slice(last, start)}
-                        </span>
-                      );
-                    }
-                    const { url, tail } = splitTrailingPunct(m[0]);
-                    const href = toHref(url);
-                    segs.push(
-                      <a
-                        key={`l${ki++}`}
-                        href={href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => { e.preventDefault(); e.stopPropagation(); openExternalUrl(href); }}
-                        className="td-m-title-link"
-                      >
-                        {url}
-                      </a>
-                    );
-                    if (tail) segs.push(<span key={`p${ki++}`}>{tail}</span>);
-                    last = start + m[0].length;
-                  }
-                  if (last < task.title.length) {
-                    segs.push(
-                      <span key={`t${ki++}`} onClick={startEdit} className={canEdit ? 'td-m-title-edit' : undefined}>
-                        {task.title.slice(last)}
-                      </span>
-                    );
-                  }
-                  return (
-                    <h1 className={isDone ? 'is-done' : undefined}>{segs}</h1>
-                  );
-                })()}
-                {(spaceName || listName) && (
-                  <p>{[spaceName, folderName, listName].filter(Boolean).join(' › ')}</p>
-                )}
-              </div>
-              {canEdit && editing !== 'title' && (
-                <button
-                  type="button"
-                  className="td-m-hero-edit"
-                  aria-label="Edit task title"
-                  title="Edit title"
-                  onClick={() => { setEditing('title'); setEditValue(task.title); }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                  </svg>
-                </button>
-              )}
-              {progressTotal > 0 && (
-                <span className="td-m-ring" aria-label={`${progressDone} of ${progressTotal}`}>
-                  <svg viewBox="0 0 46 46" aria-hidden>
-                    <circle cx="23" cy="23" r="18" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="3.5" />
-                    <circle
-                      cx="23" cy="23" r="18" fill="none" stroke="#fff" strokeWidth="3.5" strokeLinecap="round"
-                      strokeDasharray={2 * Math.PI * 18}
-                      strokeDashoffset={2 * Math.PI * 18 * (1 - progressDone / progressTotal)}
-                      transform="rotate(-90 23 23)"
-                    />
-                  </svg>
-                  <b>{progressDone}/{progressTotal}</b>
-                </span>
-              )}
-            </div>
-            <div className="td-m-hero-cmds">
-              {canEdit && (
-                isAnyRunningForThisTask ? (
-                  <button type="button" className="td-m-cmd is-running" data-running="true" onClick={handleStopTimer}>
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1" /></svg>
-                    {formatSeconds(isWorkBlockRunForThisTask ? timerElapsed : (task.time_tracked || 0) + timerElapsed)}
-                  </button>
-                ) : (
-                  <button type="button" className="td-m-cmd" onClick={handleStartTimer}>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
-                    Start timer
-                  </button>
-                )
-              )}
-              {canEdit && (
-                <button type="button" className={`td-m-cmd td-m-cmd-complete${isDone ? ' is-done' : ''}`} onClick={handleToggleDone}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7" /></svg>
-                  {isDone ? 'Completed' : 'Complete'}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Scrollable body */}
-        <div className="td-scroll flex-1 overflow-y-auto px-6 pt-3 pb-8">
-          {(!task || isLoading) ? (
-            <div className="flex items-center justify-center py-20 text-[color:var(--sh-ink-3)] text-sm">Loading…</div>
-          ) : (
-            <>
-              {/* Parent task reference — when this task is a subtask, show a
-                  clickable chip that opens the parent. */}
-              {task.parent_task && (
-                <button
-                  type="button"
-                  className="td-parent-ref"
-                  onClick={() => setActiveTask(task.parent_task!.id)}
-                  title={`Open parent task: ${task.parent_task.title}`}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M9 14L4 9l5-5" />
-                    <path d="M4 9h11a5 5 0 015 5v6" />
-                  </svg>
-                  <span className="td-parent-ref-label">Parent</span>
-                  <span className="td-parent-ref-title">{task.parent_task.title}</span>
-                </button>
-              )}
-
-              {/* Description — boxed right under title */}
-              <div
-                className="td-desc-box"
-                onClick={canEdit && editing !== 'description' ? () => { setEditing('description'); setEditValue(task.description || ''); } : undefined}
-              >
-                <span className="td-desc-box-label">Description</span>
-                {editing === 'description' ? (
-                  <textarea
-                    ref={descEditRef}
-                    autoFocus
-                    value={editValue}
-                    onChange={(e) => {
-                      setEditValue(e.target.value);
-                      autoGrow(e.target);
-                    }}
-                    onBlur={() => handleSave('description')}
-                    onKeyDown={(e) => { if (e.key === 'Escape') setEditing(null); }}
-                    onClick={(e) => e.stopPropagation()}
-                    rows={1}
-                    placeholder="Tap to add a description…"
-                    className="td-about td-desc-edit w-full bg-transparent outline-none"
-                  />
-                ) : (
-                  <div className={`td-about ${!task.description ? 'empty' : ''} ${canEdit ? 'cursor-text' : ''}`}>
-                    {task.description ? linkifyText(task.description) : 'Tap to add a description…'}
-                  </div>
-                )}
-              </div>
-
-              {(currentType?.key === 'design_task' || currentType?.key === 'video_edit_task') && customFields.length > 0 && (
-                <>
-                  <div className="td-section-strong" style={{ marginTop: 4 }}>
-                    {currentType?.key === 'video_edit_task' ? (
-                      <svg className="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                      </svg>
-                    ) : (
-                      <svg className="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                      </svg>
-                    )}
-                    <span className="title">{currentType?.key === 'video_edit_task' ? 'Video Editing Brief' : 'Design Details'}</span>
-                  </div>
-                  <div className="td-design-form" style={{ marginBottom: 12 }}>
-                    {groupDesignFields(customFields).map((group) =>
-                      group.length === 2 ? (
-                        <div className="td-field-pair" key={group[0].id}>
-                          {group.map((field) => (
-                            <CustomFieldRow
-                              key={field.id}
-                              field={field}
-                              value={customValues[field.key]}
-                              onChange={(v) => updateCustomField(field.key, v)}
-                              otherValue={customValues[field.key + '_other']}
-                              onOtherChange={(v) => updateCustomField(field.key + '_other', v)}
-                              canEdit={canEdit}
-                            />
-                          ))}
-                        </div>
-                      ) : (
-                        <CustomFieldRow
-                          key={group[0].id}
-                          field={group[0]}
-                          value={customValues[group[0].key]}
-                          onChange={(v) => updateCustomField(group[0].key, v)}
-                          otherValue={customValues[group[0].key + '_other']}
-                          onOtherChange={(v) => updateCustomField(group[0].key + '_other', v)}
-                          canEdit={canEdit}
-                        />
-                      )
-                    )}
-                  </div>
-                </>
-              )}
-
-              {/* Assignee */}
-              <div
-                className="td-assignee-bar td-focus w-full text-left"
-                role={canEdit ? 'button' : undefined}
-                tabIndex={canEdit ? 0 : undefined}
-                onClick={canEdit ? (e) => {
-                  setAssigneeAnchorRect((e.currentTarget as HTMLElement).getBoundingClientRect());
-                  setAssigneePickerOpen(v => !v);
-                } : undefined}
-                style={canEdit ? undefined : { cursor: 'default' }}
-              >
-                <span className="label"><span className="td-assignee-ico" aria-hidden>{META_ICONS.Assignee}</span>Assignee</span>
-                <span className="value">
-                  {assignees.length > 0 ? (
-                    <>
-                      <span className="av-stack">
-                        {assignees.slice(0, 3).map((u) => (
-                          <span
-                            key={u.id}
-                            className="td-ava-xs"
-                            style={{ background: avatarColor(u.id || u.email), width: 28, height: 28, fontSize: 11 }}
-                            title={u.display_name || u.email}
-                          >
-                            {initialOf(u.display_name || u.email)}
-                          </span>
-                        ))}
-                        {assignees.length > 3 && (
-                          <span className="av-more" aria-label={`${assignees.length - 3} more`}>+{assignees.length - 3}</span>
-                        )}
-                      </span>
-                      <span className="name">
-                        {assignees.length === 1
-                          ? (assignees[0].display_name || assignees[0].email)
-                          : `${assignees.length} assignees`}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="av-placeholder" aria-hidden />
-                      <span className="name muted">Unassigned</span>
-                    </>
-                  )}
-                </span>
-                {canEdit && (
-                  assignees.length > 0 ? (
-                    <button
-                      type="button"
-                      className="reassign"
-                      title="Remove assignee — click the row to pick someone else"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (!task) return;
-                        updateTask.mutate({ id: task.id, assignee_ids: [] });
-                      }}
-                    >
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="8" r="4" />
-                        <path d="M4 21a8 8 0 0116 0" />
-                        <path d="M17 3l4 4M21 3l-4 4" />
-                      </svg>
-                      Unassign
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="reassign"
-                      disabled={!currentUser?.id}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (!task || !currentUser?.id) return;
-                        updateTask.mutate({ id: task.id, assignee_ids: [currentUser.id] });
-                      }}
-                    >
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="8" r="4" />
-                        <path d="M4 21a8 8 0 0116 0" />
-                      </svg>
-                      Assign to me
-                    </button>
-                  )
-                )}
-              </div>
-
-              {/* Details — 2-column property grid (with head bar) */}
-              <div className="td-settings-card">
-                <div className="td-details-head">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="9" />
-                    <path d="M9 12l2 2 4-4" />
-                  </svg>
-                  <span className="label">Details</span>
-                </div>
-                <div
-                  className="td-settings-card"
-                  data-twocol="true"
-                  style={{ border: 'none', borderRadius: 0, marginBottom: 0 }}
-                >
-                {/* Stage + status — the full first row (catalog-driven tasks). */}
-                {isTaskType && (
-                  <StageStatusRow
-                    defs={taskCatalog}
-                    value={taskStatusCategory || null}
-                    originalStatus={(task?.metadata as any)?.original_status}
-                    canEdit={canEdit}
-                    groupName={catalogGroup?.name}
-                    icon={META_ICONS.Status}
-                    onChange={(key: TaskStatusKey) => {
-                      updateTask.mutate({ id: task.id, status: key } as any);
-                    }}
-                  />
-                )}
-                {/* Resource source — mirrored tasks link back to their page/section. */}
-                {(task.source_kind === 'course' || task.source_kind === 'sop' || task.source_kind === 'post' || task.source_kind === 'knowledge') && (
-                  <div className="td-settings-row" data-half="false" style={{ gridColumn: '1 / -1', cursor: 'default' }}>
-                    <span className="k">{META_ICONS.Type}Resource</span>
-                    <span className="v">
-                      <button
-                        type="button"
-                        onClick={openLearning}
-                        className="td-prop-chip"
-                        style={{ cursor: 'pointer', background: 'var(--surface-alt)', color: 'var(--sh-ink)' }}
-                      >
-                        Open {task.source_kind === 'sop' ? 'SOP' : task.source_kind === 'course' ? 'Course' : task.source_kind === 'knowledge' ? 'Knowledge Doc' : 'Post'} ↗
-                      </button>
-                    </span>
-                  </div>
-                )}
-                <div className="td-m-group" data-td-group="status">
-                {/* Type — editable in normal lists, read-only in spaces / specialized tasks */}
-                <div
-                  className="td-settings-row"
-                  data-half="true"
-                  data-td="type"
-                  style={{ cursor: canChangeType && selectableTypes.length > 1 ? 'pointer' : 'default' }}
-                >
-                  <span className="k">{META_ICONS.Type}Type</span>
-                  <span className="v">
-                    {canChangeType && selectableTypes.length > 1 ? (
-                      <TaskTypePicker
-                        taskTypes={selectableTypes}
-                        current={displayType}
-                        canEdit={canEdit}
-                        onChange={handleTypeChange}
-                      />
-                    ) : displayType ? (
-                      <span
-                        className="td-prop-chip"
-                        style={{
-                          background: displayType.color
-                            ? `color-mix(in oklch, ${displayType.color} 14%, transparent)`
-                            : 'var(--surface-alt)',
-                          color: displayType.color || 'var(--sh-ink-3)',
-                        }}
-                      >
-                        <span className="dot" style={{ background: displayType.color || 'var(--sh-ink-4)' }} />
-                        {displayType.name}
-                      </span>
-                    ) : (
-                      <span className="td-prop-empty">—</span>
-                    )}
-                  </span>
-                </div>
-
-                {/* Status — space-status task types (catalog tasks use the Stage row) */}
-                {!isTaskType && (
-                <div
-                  className="td-settings-row"
-                  data-half="true"
-                  data-td="status"
-                  style={{ cursor: canEdit ? 'pointer' : 'default' }}
-                  onClick={undefined}
-                >
-                  <span className="k">{META_ICONS.Status}Status</span>
-                  <span className="v">
-                      <SpaceStatusPicker
-                        statuses={statuses}
-                        current={status ?? null}
-                        taskStatusCategory={taskStatusCategory}
-                        originalStatus={(task?.metadata as any)?.original_status}
-                        canEdit={canEdit}
-                        onPick={(s) => {
-                          updateTask.mutate({ id: task.id, status: s.name } as any);
-                        }}
-                      />
-                  </span>
-                </div>
-                )}
-
-                {/* Priority */}
-                <div
-                  className="td-settings-row"
-                  data-half="true"
-                  data-td="priority"
-                  style={{ cursor: canEdit ? 'pointer' : 'default' }}
-                  onClick={canEdit ? (e) => {
-                    setPriorityAnchor((e.currentTarget as HTMLElement).getBoundingClientRect());
-                    setPriorityMenuOpen((v) => !v);
-                  } : undefined}
-                >
-                  <span className="k">{META_ICONS.Priority}Priority</span>
-                  <span className="v">
-                    {task.priority === 'emergency' ? (
-                      <span className="td-pri-chip" data-level="emg">
-                        <span className="dot" />
-                        EMERGENCY
-                      </span>
-                    ) : task.priority && task.priority !== 'none' ? (
-                      <span className="td-prop-chip" style={{
-                        background: 'var(--surface-alt)',
-                        color: 'var(--sh-ink-2)',
-                        border: '1px solid var(--sh-hair-3)',
-                      }}>
-                        {PRIORITY_NAME[task.priority as TaskPriority]}
-                      </span>
-                    ) : (
-                      <span className="td-prop-empty">None</span>
-                    )}
-                  </span>
-                </div>
-                </div>
-
-                <div className="td-m-group" data-td-group="plan">
-              {/* Work range — same paired presentation as Start → Due. */}
-              <div className="td-settings-row td-dates-cell" data-half="true" data-td="work" style={{ cursor: 'default' }}>
-                <span className="k">{META_ICONS.WorkDate}Work dates</span>
-                <span className="v">
-                  <button type="button" className="td-date-half" disabled={!canEdit}
-                    data-empty={task.work_date ? undefined : 'true'}
-                    aria-label="Work start date"
-                    title={task.work_date ? `Work start ${formatDueRelative(task.work_date).text}` : 'Set work start date'}
-                    onClick={(e) => {
-                      setWorkDateAnchor(e.currentTarget.getBoundingClientRect());
-                      setWorkDateOpen(v => !v);
-                    }}>
-                    {task.work_date ? formatDueRelative(task.work_date).text : 'Start'}
-                  </button>
-                  <span className="td-date-arrow" aria-hidden>→</span>
-                  <button type="button" className="td-date-half" disabled={!canEdit}
-                    data-empty={task.metadata?.work_end_date ? undefined : 'true'}
-                    aria-label="Work end date"
-                    title={task.metadata?.work_end_date ? `Work end ${formatDueRelative(task.metadata?.work_end_date).text}` : 'Set work end date'}
-                    onClick={(e) => {
-                      setWorkEndDateAnchor(e.currentTarget.getBoundingClientRect());
-                      setWorkEndDateOpen(v => !v);
-                    }}>
-                    {task.metadata?.work_end_date ? formatDueRelative(task.metadata?.work_end_date).text : 'End'}
-                  </button>
-                </span>
-              </div>
-
-                {/* Start date */}
-                <div
-                  className="td-settings-row td-date-row"
-                  data-half="true"
-                  data-td="start"
-                  style={{ cursor: canEdit ? 'pointer' : 'default' }}
-                  onClick={canEdit ? (e) => {
-                    setStartDateAnchor((e.currentTarget as HTMLElement).getBoundingClientRect());
-                    setStartDateOpen(v => !v);
-                  } : undefined}
-                >
-                  <span className="k">{META_ICONS.StartDate}Start date</span>
-                  <span className="v">
-                    <span className="td-date-text">
-                      {task.start_date ? (
-                        formatPlanDate(task.start_date)
-                      ) : (
-                        <span className="td-prop-empty">Set date</span>
-                      )}
-                    </span>
-                    {canEdit && (
-                      <button
-                        type="button"
-                        className="td-date-today-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const cur = pendingDates.current.start !== undefined ? pendingDates.current.start : task.start_date;
-                          const next = nextQuickDate(cur);
-                          pendingDates.current.start = next;
-                          updateTask.mutate({ id: task.id, start_date: next } as any);
-                        }}
-                        aria-label="Set start date to today / tomorrow"
-                        title="Click: today · Click again: tomorrow"
-                      >
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                          <line x1="16" y1="2" x2="16" y2="6" />
-                          <line x1="8" y1="2" x2="8" y2="6" />
-                          <line x1="3" y1="10" x2="21" y2="10" />
-                        </svg>
-                      </button>
-                    )}
-                  </span>
-                </div>
-
-                {/* Due date */}
-                <div
-                  className="td-settings-row td-date-row"
-                  data-half="true"
-                  data-td="due"
-                  style={{ cursor: canEdit ? 'pointer' : 'default' }}
-                  onClick={canEdit ? (e) => {
-                    setDueDateAnchor((e.currentTarget as HTMLElement).getBoundingClientRect());
-                    setDueDateOpen(v => !v);
-                  } : undefined}
-                >
-                  <span className="k">{META_ICONS.Due}Due date</span>
-                  <span className="v">
-                    <span className="td-date-text">
-                      {task.due_date ? (
-                        <span style={{ color: due.accent ? 'oklch(0.55 0.18 25)' : 'var(--sh-ink)' }}>
-                          {formatPlanDate(task.due_date)}
-                        </span>
-                      ) : (
-                        <span className="td-prop-empty">Set date</span>
-                      )}
-                    </span>
-                    {canEdit && (
-                      <button
-                        type="button"
-                        className="td-date-today-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const cur = pendingDates.current.due !== undefined ? pendingDates.current.due : task.due_date;
-                          const next = nextQuickDate(cur);
-                          pendingDates.current.due = next;
-                          updateTask.mutate({ id: task.id, due_date: next } as any);
-                        }}
-                        aria-label="Set due date to today / tomorrow"
-                        title="Click: today · Click again: tomorrow"
-                      >
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                          <line x1="16" y1="2" x2="16" y2="6" />
-                          <line x1="8" y1="2" x2="8" y2="6" />
-                          <line x1="3" y1="10" x2="21" y2="10" />
-                        </svg>
-                      </button>
-                    )}
-                  </span>
-                </div>
-                {/* Repeat — template shows its rule; a spawned copy links back
-                    to its routine; plain tasks can become routines here. */}
-                <div
-                  className="td-settings-row"
-                  data-half="true"
-                  data-td="repeat"
-                  style={{ cursor: canEdit || task.recurring_parent_id ? 'pointer' : 'default' }}
-                  onClick={(e) => {
-                    if (task.recurring_parent_id) {
-                      setActiveTask(task.recurring_parent_id);
-                      return;
-                    }
-                    if (!canEdit) return;
-                    setRepeatAnchor((e.currentTarget as HTMLElement).getBoundingClientRect());
-                    setRepeatOpen((v) => !v);
-                  }}
-                >
-                  <span className="k">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: 6 }} aria-hidden>
-                      <path d="m17 2 4 4-4 4" />
-                      <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
-                      <path d="m7 22-4-4 4-4" />
-                      <path d="M21 13v1a4 4 0 0 1-4 4H3" />
-                    </svg>
-                    Repeat
-                  </span>
-                  <span className="v">
-                    {task.recurring_parent_id ? (
-                      <span className="td-date-text" title="Open the routine this task came from">
-                        Part of a routine ↗
-                      </span>
-                    ) : task.recurrence ? (
-                      <span className="td-date-text">
-                        {describeTaskRecurrence(task.recurrence as TaskRecurrence)}
-                        {task.recurrence_paused ? ' · Paused' : ''}
-                      </span>
-                    ) : (
-                      <span className="td-prop-empty">Does not repeat</span>
-                    )}
-                  </span>
-                </div>
-
-                {/* Estimate — opens the shorthand popover ("1d 4h" + presets) */}
-                <div
-                  className="td-settings-row"
-                  data-half="true"
-                  data-td="estimate"
-                  style={{ cursor: canEdit ? 'pointer' : 'default' }}
-                  onClick={canEdit ? (e) => {
-                    setEstimateAnchor((e.currentTarget as HTMLElement).getBoundingClientRect());
-                  } : undefined}
-                >
-                  <span className="k">{META_ICONS.Estimate}Estimate</span>
-                  <span className="v">
-                    {task.time_estimate ? (
-                      <span>{formatDuration(task.time_estimate)}</span>
-                    ) : (
-                      <span className="td-prop-empty">Not set</span>
-                    )}
-                  </span>
-                </div>
-
-                {/* Time logged — totals, the log form, the timer and the
-                    entries behind the number, all in one popover. */}
-                <div
-                  className="td-settings-row"
-                  data-half="true"
-                  data-td="time"
-                  style={{ cursor: 'pointer' }}
-                  onClick={(e) => {
-                    // Opens for everyone — the popover itself is read-only
-                    // below member access (canLog), matching the server.
-                    setLogTimeAnchor((e.currentTarget as HTMLElement).getBoundingClientRect());
-                  }}
-                >
-                  <span className="k">{META_ICONS.Estimate}Time logged</span>
-                  <span className="v">
-                    {(task.time_tracked || isAnyRunningForThisTask) ? (
-                      <span>
-                        {formatTracked(isAnyRunningForThisTask ? ((task.time_tracked || 0) + timerElapsed) : task.time_tracked) || '0m'}
-                      </span>
-                    ) : (
-                      <span className="td-prop-empty">Add time</span>
-                    )}
-                  </span>
-                </div>
-
-                {/* Elapsed (idle) — read-only, design/video spaces only. A
-                    per-space/day figure (not task-specific); managers edit it in
-                    the space Reports tab. Hidden when the folder has none today. */}
-                {elapsedTodaySeconds > 0 && (
-                  <div className="td-settings-row" data-half="true" data-td="elapsed" style={{ cursor: 'default' }}>
-                    <span className="k">{META_ICONS.Estimate}Elapsed (idle)</span>
-                    <span className="v">
-                      <span title="Idle-day time elapsed for this space today. Edit it in the space's Reports tab.">
-                        {formatTracked(elapsedTodaySeconds) || '0m'}
-                      </span>
-                    </span>
-                  </div>
-                )}
-                </div>
-
-                <div className="td-m-group" data-td-group="labels">
-                <div
-                  className="td-settings-row"
-                  data-half="true"
-                  data-td="labels"
-                  role={canEdit ? 'button' : undefined}
-                  tabIndex={canEdit ? 0 : undefined}
-                  onClick={canEdit ? (e) => {
-                    setLabelAnchorRect((e.currentTarget as HTMLElement).getBoundingClientRect());
-                    setLabelPickerOpen((v) => !v);
-                  } : undefined}
-                  style={canEdit ? { cursor: 'pointer' } : undefined}
-                >
-                  <span className="k">{META_ICONS.Labels}Labels</span>
-                  <span className="v" style={{ flexWrap: 'wrap', gap: 6 }}>
-                    {task.tags && task.tags.length > 0 ? (
-                      task.tags.map((t) => (
-                        <span
-                          key={t.id}
-                          className="td-hashtag"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                        >
-                          <span style={{ width: 8, height: 8, borderRadius: 9999, background: t.color || '#6b7280', display: 'inline-block' }} aria-hidden />
-                          {t.name}
-                          {canEdit && (
-                            <span
-                              role="button"
-                              aria-label={`Remove ${t.name}`}
-                              onClick={(e) => { e.stopPropagation(); if (task) detachLabel.mutate(t.id); }}
-                              style={{ cursor: 'pointer', opacity: 0.6, paddingLeft: 2 }}
-                            >
-                              ×
-                            </span>
-                          )}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="td-prop-empty">+ Add</span>
-                    )}
-                  </span>
-                </div>
-                </div>
-
-                <div className="td-m-group" data-td-group="created">
-                <div className="td-settings-row" data-half="true" data-td="created" style={{ gridColumn: '1 / -1', borderRight: 'none', borderBottom: 'none' }}>
-                  <span className="k">{META_ICONS.Reporter}Created by</span>
-                  <span className="v">
-                    {task.creator ? (
-                      <>
-                        <span className="td-ava-xs" style={{ background: avatarColor(task.creator.id || task.creator.email) }}>
-                          {initialOf(task.creator.display_name || task.creator.email)}
-                        </span>
-                        <span>{task.creator.display_name || task.creator.email}</span>
-                        {task.created_at && (
-                          <span className="muted"> · {formatCreatedAt(task.created_at)}</span>
-                        )}
-                        {task.created_via && task.created_via !== 'unknown' && (
-                          <span className="muted"> · via {CLIENT_SOURCE_LABELS[task.created_via as TaskClientSource] ?? task.created_via}</span>
-                        )}
-                      </>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
-                  </span>
-                </div>
-                </div>
-                </div>
-              </div>
-
-              {/* Custom fields for other types (not design/video, which render their
-                  brief above) — render before sections */}
-              {currentType?.key !== 'design_task' && currentType?.key !== 'video_edit_task' && customFields.length > 0 && (
-                <div className="td-design-form mb-2 mt-3">
-                  {customFields.map((field) => (
-                    <CustomFieldRow
-                      key={field.id}
-                      field={field}
-                      value={customValues[field.key]}
-                      onChange={(v) => updateCustomField(field.key, v)}
-                      otherValue={customValues[field.key + '_other']}
-                      onOtherChange={(v) => updateCustomField(field.key + '_other', v)}
-                      canEdit={canEdit}
-                    />
-                  ))}
-                </div>
-              )}
-
-              <div className="td-section-rule" />
-
-              {/* Subtasks — prominent */}
-              <div className="td-tray" data-sec="subtasks" data-open="true">
-              <div className="td-section-strong">
-                <svg className="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="4" width="7" height="16" rx="1.5" />
-                  <rect x="14" y="4" width="7" height="10" rx="1.5" />
-                </svg>
-                <span className="title">Subtasks</span>
-                {subtasks.length > 0 && (
-                  <span className="td-section-count-strong">{subtaskDone}/{subtasks.length}</span>
-                )}
-                {canEdit && (
-                  <AddEntrySplitButton
-                    label="Add subtask"
-                    sectionLabel="Create subtask section"
-                    onAdd={startSubtask}
-                    onAddSection={() => {
-                      setCollapsedSecs((prev) => ({ ...prev, subtasks: false }));
-                      setNewSubtaskTitle(null);
-                      justOpenedSubtaskSectionRef.current = true;
-                      setNewSubtaskSectionTitle('');
-                    }}
-                    disabled={newSubtaskTitle !== null || newSubtaskSectionTitle !== null}
-                  />
-                )}
-              </div>
-              <div className="td-tray-card">
-              {(subtasks.length > 0 || canEdit) && (
-                <div className="td-subtask-list">
-                  {subtasks
-                    .filter((st: any) => !subtaskSectionIds.has(st.metadata?.subtask_section_id))
-                    .map(renderSubtaskRow)}
-                  {subtaskSections.map((section) => (
-                    <div key={section.id} style={{ display: 'contents' }}>
-                      <div className="td-subtask-section">{section.title}</div>
-                      {subtasks
-                        .filter((st: any) => st.metadata?.subtask_section_id === section.id)
-                        .map(renderSubtaskRow)}
-                    </div>
-                  ))}
-                  {canEdit && newSubtaskSectionTitle !== null && (
-                    <input
-                      ref={subtaskSectionInputRef}
-                      autoFocus
-                      value={newSubtaskSectionTitle}
-                      onChange={(e) => setNewSubtaskSectionTitle(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          e.currentTarget.blur();
-                        } else if (e.key === 'Escape') {
-                          e.currentTarget.dataset.cancel = 'true';
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      onBlur={(e) => {
-                        if (justOpenedSubtaskSectionRef.current) return;
-                        if (e.currentTarget.dataset.cancel === 'true') setNewSubtaskSectionTitle(null);
-                        else addSubtaskSection(newSubtaskSectionTitle);
-                      }}
-                      placeholder="Section name, Enter to create"
-                      className="td-section-name-input"
-                    />
-                  )}
-                  {canEdit && newSubtaskTitle !== null ? (
-                    <input
-                      ref={subtaskInputRef}
-                      autoFocus
-                      value={newSubtaskTitle}
-                      onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          addSubtask(newSubtaskTitle, true);
-                        } else if (e.key === 'Escape') {
-                          e.stopPropagation();
-                          setNewSubtaskTitle(null);
-                        }
-                      }}
-                      onBlur={() => {
-                        if (justOpenedSubtaskRef.current) return;
-                        addSubtask(newSubtaskTitle, false);
-                      }}
-                      placeholder="Subtask title, Enter to add"
-                      className="w-full bg-transparent px-3.5 py-2.5 text-[13.5px] outline-none"
-                      style={{ borderTop: '1px solid var(--sh-hair-3)' }}
-                    />
-                  ) : canEdit ? (
-                    <button
-                      type="button"
-                      className="td-subtask-add-row"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        startSubtask(e);
-                      }}
-                      onClick={startSubtask}
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                        <path d="M12 5v14M5 12h14" />
-                      </svg>
-                      <span>New subtask</span>
-                      <span className="kbd">⌘ ↵</span>
-                    </button>
-                  ) : null}
-                </div>
-              )}
-              </div>
-              </div>
-
-              <div className="td-section-rule" />
-
-              {/* Checklist — secondary */}
-              <div className="td-tray" data-sec="checklist" data-open="true">
-              <div className="td-eyebrow" style={{ margin: '0 0 8px' }}>
-                Checklist
-                {checklists && checklists.length > 0 && (() => {
-                  const allItems = checklists.flatMap((c) => c.items || []);
-                  const done = allItems.filter((i) => i.is_done).length;
-                  return <span className="muted">· {done}/{allItems.length}</span>;
-                })()}
-                {canEdit && newChecklistTitle === null && (
-                  <AddEntrySplitButton
-                    label="Add checklist"
-                    sectionLabel="Create checklist section"
-                    onAdd={startChecklistItem}
-                    onAddSection={() => {
-                      setCollapsedSecs((prev) => ({ ...prev, checklist: false }));
-                      justOpenedChecklistTitleRef.current = true;
-                      setNewChecklistTitle('');
-                    }}
-                    compact
-                  />
-                )}
-              </div>
-              <div className="td-tray-card">
-              {canEdit && newChecklistTitle !== null && (
-                <input
-                  ref={checklistTitleInputRef}
-                  autoFocus
-                  value={newChecklistTitle}
-                  onChange={(e) => setNewChecklistTitle(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      submitNewChecklistTitle(newChecklistTitle);
-                    } else if (e.key === 'Escape') setNewChecklistTitle(null);
-                  }}
-                  onBlur={() => {
-                    if (justOpenedChecklistTitleRef.current) return;
-                    submitNewChecklistTitle(newChecklistTitle);
-                  }}
-                  placeholder="Checklist name, Enter to create"
-                  className="mb-2 w-full rounded-lg border bg-transparent px-3 py-1.5 text-[13px] outline-none"
-                  style={{ borderColor: 'var(--sh-hair)' }}
-                />
-              )}
-              {checklists && checklists.length > 0 ? (
-                <div className="flex flex-col gap-3">
-                  {checklists.map((cl) => {
-                    const items = cl.items || [];
-                    const done = items.filter((i) => i.is_done).length;
-                    const pct = items.length ? (done / items.length) * 100 : 0;
-                    return (
-                      <div key={cl.id} className="td-cl-card">
-                        <div className="td-cl-head flex items-center gap-2 mb-1.5">
-                          <span className="td-cl-title text-[12.5px] font-semibold text-[color:var(--sh-ink-2)] flex-1">{cl.title}</span>
-                          <span className="td-cl-bar rounded h-[3px] overflow-hidden" style={{ width: 50, background: 'var(--surface-alt)' }}>
-                            <span className="block h-full transition-all" style={{ width: `${pct}%`, background: 'var(--td-accent)' }} />
-                          </span>
-                          <span className="td-cl-count td-mono text-[10.5px] font-semibold text-[color:var(--sh-ink-4)]">{done}/{items.length}</span>
-                          {canEdit && (
-                            <button
-                              onClick={() => { if (confirm(`Delete checklist "${cl.title}"?`)) deleteChecklist.mutate(cl.id); }}
-                              className="text-[color:var(--sh-ink-4)] hover:text-[color:var(--sh-ink)] text-sm leading-none"
-                              title="Delete checklist"
-                            >
-                              ×
-                            </button>
-                          )}
-                        </div>
-                        <ul className="flex flex-col">
-                          {items.map((item) => (
-                            <li key={item.id} className="td-cl-item group flex items-center gap-2.5 py-1">
-                              <button
-                                type="button"
-                                onClick={() => updateChecklistItem.mutate({ id: item.id, is_done: !item.is_done })}
-                                disabled={!canEdit}
-                                className="td-checkbox shrink-0"
-                                data-done={item.is_done ? 'true' : 'false'}
-                                aria-label="Toggle item"
-                                style={{ width: 14, height: 14 }}
-                              />
-                              <span className={`flex-1 text-[12.5px] ${item.is_done ? 'line-through text-[color:var(--sh-ink-4)]' : 'text-[color:var(--sh-ink-2)]'}`}>
-                                {item.content}
-                              </span>
-                              {canEdit && (
-                                <button
-                                  onClick={() => deleteChecklistItem.mutate(item.id)}
-                                  className="text-[color:var(--sh-ink-4)] opacity-0 group-hover:opacity-100 hover:text-[color:var(--sh-ink)]"
-                                >
-                                  ×
-                                </button>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                        {canEdit && (
-                          <input
-                            ref={(node) => { checklistInputRefs.current[cl.id] = node; }}
-                            placeholder="+ Add item"
-                            value={newItemDrafts[cl.id] || ''}
-                            onChange={(e) => setNewItemDrafts((prev) => ({ ...prev, [cl.id]: e.target.value }))}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                const val = (newItemDrafts[cl.id] || '').trim();
-                                if (val) {
-                                  createChecklistItem.mutate({ checklistId: cl.id, content: val });
-                                  setNewItemDrafts((prev) => ({ ...prev, [cl.id]: '' }));
-                                }
-                              }
-                            }}
-                            className="mt-1 w-full bg-transparent px-0 py-0.5 text-[12px] outline-none placeholder:text-[color:var(--sh-ink-4)]"
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : !newChecklistTitle ? (
-                <div className="text-[12.5px] text-[color:var(--sh-ink-4)]">No checklists.</div>
-              ) : null}
-              </div>
-              </div>
-
-              {isWorkBlock && task && (
-                <>
-                  <div className="td-section-rule" />
-                  <WorkBlockSections task={task} canEdit={!!canEdit} />
-                </>
-              )}
-
-              <div className="td-section-rule" />
-
-              {/* Files */}
-              <div className="td-tray" data-sec="files" data-open="true">
-              <div className="td-eyebrow" style={{ margin: '0 0 8px' }}>
-                Files
-                {attachmentCount > 0 && <span className="muted">· {attachmentCount}</span>}
-              </div>
-              <div className="td-tray-card">
-              {task && (
-                <div className="td-files-wrap">
-                  <TaskAttachments ref={attachmentsRef} taskId={task.id} canEdit={canEdit} excludeAudio />
-                </div>
-              )}
-              </div>
-              </div>
-
-              <div className="td-section-rule" />
-
-              {/* Comments, voice notes and activity in one thread */}
-              <div className="td-tray" data-sec="comments" data-open="true">
-              <div className="td-eyebrow" style={{ margin: '0 0 10px' }}>
-                Comments &amp; activity
-                {comments && comments.length > 0 && <span className="muted">· {comments.length} comment{comments.length === 1 ? '' : 's'}</span>}
-              </div>
-              <div className="td-tray-card">
-              <div className="td-comment-box" data-focus={commentFocus ? 'true' : undefined}>
-                <span
-                  className="td-ava-sm shrink-0"
-                  style={{
-                    background: avatarColor((task as any)?.creator?.id || (task as any)?.creator?.email || 'me'),
-                    borderRadius: '50%',
-                    width: 26, height: 26, fontSize: 10,
-                  }}
-                >
-                  {initialOf(((task as any)?.creator?.display_name) || ((task as any)?.creator?.email) || 'You')}
-                </span>
-                <div className="field" onFocus={() => setCommentFocus(true)} onBlur={() => setCommentFocus(false)}>
-                  <MentionPicker
-                    value={commentText}
-                    mentions={commentMentions}
-                    onChange={(t, m) => { setCommentText(t); setCommentMentions(m); }}
-                    onSubmit={handleAddComment}
-                    placeholder="Leave a comment…  ⌘↵ to send"
-                    className="w-full bg-transparent text-[13px] text-[color:var(--sh-ink)] placeholder:text-[color:var(--sh-ink-3)] focus:outline-none"
-                  />
-                </div>
-                {commentText.trim() && (
-                  <button onClick={handleAddComment} className="td-comment-send">Send</button>
-                )}
-              </div>
-
-              {canEdit && task && (
-                <VoiceNoteRecorder taskId={task.id} onUploaded={() => refetchAttachments()} />
-              )}
-
-              {mobileFeed.length > 0 ? (
-                <div className="flex flex-col gap-3 mt-3">
-                  {mobileFeed.map(({ id, comment: c, audio, activity }) => {
-                    if (audio) return <AudioAttachmentPlayer key={id} attachment={audio} canEdit={canEdit} taskId={task!.id} />;
-                    if (activity) {
-                      const { icon, body } = renderActivity(activity);
-                      return (
-                        <div key={id} className="td-act-line">
-                          <span aria-hidden>{icon}</span>
-                          <span className="body">{body}</span>
-                          <span className="td-mono">{feedStamp(activity.created_at)}</span>
-                        </div>
-                      );
-                    }
-                    if (!c) return null;
-                    return (
-                    <div
-                      key={c.id}
-                      data-comment-id={c.id}
-                      className={`td-comment flex gap-3${highlightCommentId === c.id ? ' is-linked' : ''}`}
-                    >
-                      <span
-                        className="td-ava-sm shrink-0"
-                        style={{ background: avatarColor(c.user?.id || c.user?.email), borderRadius: '50%', width: 26, height: 26, fontSize: 10 }}
-                      >
-                        {initialOf(c.user?.display_name || c.user?.email)}
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-baseline gap-2">
-                          <b className="text-[12.5px] text-[color:var(--sh-ink)] font-bold">{c.user?.display_name || c.user?.email}</b>
-                          <span className="text-[11px] text-[color:var(--sh-ink-4)] font-medium">
-                            {feedStamp(c.created_at)}
-                          </span>
-                          <button
-                            type="button"
-                            className="td-comment-convert ml-auto"
-                            onClick={() => openConvertToTask(sourceFromComment(c, task!, spaceId))}
-                            title="Create a new task from this comment"
-                          >
-                            Convert to task
-                          </button>
-                        </div>
-                        <div className="text-[13px] leading-[1.55] text-[color:var(--sh-ink-2)] mt-0.5 whitespace-pre-wrap">{c.content}</div>
-                      </div>
-                    </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="text-[12.5px] text-[color:var(--sh-ink-4)] mt-3">No comments or activity yet.</div>
-              )}
-              </div>
-              </div>
-            </>
-          )}
-        </div>
-
-      </aside>
-      )}
+      {renderPanel()}
 
       {assigneePickerOpen && task && (
         <AssigneePicker
@@ -3733,93 +2448,6 @@ export default function TaskDetailPanel({
   );
 }
 
-const META_ICONS: Record<string, React.ReactNode> = {
-  Assignee: (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="8" r="4" />
-      <path d="M4 21a8 8 0 0116 0" />
-    </svg>
-  ),
-  Due: (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="5" width="18" height="16" rx="2" />
-      <path d="M3 10h18M8 3v4M16 3v4" />
-    </svg>
-  ),
-  WorkDate: (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="5" width="18" height="16" rx="2" />
-      <path d="M3 10h18M8 3v4M16 3v4" />
-      <path d="M9 15l2 2 4-4" />
-    </svg>
-  ),
-  StartDate: (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="5" width="18" height="16" rx="2" />
-      <path d="M3 10h18M8 3v4M16 3v4" />
-      <path d="M10 14l3 2-3 2z" fill="currentColor" />
-    </svg>
-  ),
-  Status: (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M9 12l2 2 4-4" />
-    </svg>
-  ),
-  Type: (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M3 7l9-4 9 4-9 4-9-4z" />
-      <path d="M3 12l9 4 9-4M3 17l9 4 9-4" />
-    </svg>
-  ),
-  Priority: (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-      <line x1="4" y1="22" x2="4" y2="15" />
-    </svg>
-  ),
-  Space: (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="3" width="18" height="18" rx="3" />
-    </svg>
-  ),
-  Reporter: (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 4h12l4 4v12H4z" />
-      <path d="M8 8h8M8 12h6" />
-    </svg>
-  ),
-  Estimate: (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7v5l3 2" />
-    </svg>
-  ),
-  Labels: (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M20 12L12 20a2 2 0 01-2.83 0L3 13.83V4h9.83L20 11.17a2 2 0 010 2.83z" />
-      <circle cx="7.5" cy="7.5" r="1" fill="currentColor" stroke="none" />
-    </svg>
-  ),
-};
-
-function MetaRow({ k, children }: { k: string; children: React.ReactNode }) {
-  return (
-    <div
-      className="td-meta-row grid py-2.5 items-center"
-      style={{ gridTemplateColumns: '128px 1fr' }}
-    >
-      <span className="td-meta-k-nice">
-        {META_ICONS[k]}
-        {k}
-      </span>
-      <span className="td-meta-v-nice">
-        {children}
-      </span>
-    </div>
-  );
-}
-
 function CustomFieldRow({
   field,
   value,
@@ -4038,442 +2666,6 @@ function CustomFieldRow({
       </div>
       {control}
     </div>
-  );
-}
-
-const SPACE_STATUS_GROUP_CONFIG: { key: string; label: string; emoji: string }[] = [
-  ...WORKSPACE_STAGES.map((st) => ({ key: st.key, label: st.label, emoji: st.emoji })),
-  { key: 'priority_urgency', label: 'Priority & Urgency', emoji: '⚡' },
-  { key: 'routines', label: 'Routines', emoji: '🔁' },
-];
-
-function SpaceStatusPicker({
-  statuses,
-  current,
-  taskStatusCategory,
-  originalStatus,
-  canEdit,
-  onPick,
-}: {
-  statuses: SpaceStatus[];
-  current: SpaceStatus | null;
-  taskStatusCategory: string | undefined;
-  originalStatus?: string | null;
-  canEdit: boolean;
-  onPick: (s: SpaceStatus) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const [highlightedIndex, setHighlightedIndex] = useState(0);
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const popRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const [rect, setRect] = useState<DOMRect | null>(null);
-
-  // Placeholder ("current status") stages park a task: its original stage
-  // leads, the placeholder trails muted, and the menu offers a way back.
-  const isParked = isPlaceholderStatus(statuses, taskStatusCategory) || !!current?.is_placeholder
-    || (!!current?.name && current.name.toUpperCase().includes('WAITING') && current.name.toUpperCase().includes('DEPEND'));
-  const origStatus = originalStatus
-    ? statuses.find((s) => s.name === originalStatus || s.id === originalStatus) || null
-    : null;
-  const origDef = origStatus || (originalStatus ? getTaskStatusDef(originalStatus) : null);
-  const origLabel = (origDef as any)?.name || (origDef as any)?.label || originalStatus || null;
-  const origColor = origDef?.color || '#6b7280';
-  const showParked = isParked && !!origLabel;
-  // Space-status lists may not carry the stage row; fall back to the catalog
-  // def (onPick sends the name, which the server normalizes to the key).
-  const origCatalog = !origStatus && originalStatus ? getTaskStatusDef(originalStatus) : null;
-  const resumeTo: SpaceStatus | null = !showParked ? null
-    : origStatus ? (origStatus.is_placeholder ? null : origStatus)
-    : origCatalog && !origCatalog.is_placeholder
-      ? ({ id: origCatalog.key, name: origCatalog.label, color: origCatalog.color, category: origCatalog.category } as SpaceStatus)
-      : null;
-  const leadColor = showParked ? origColor : current?.color;
-
-  const toggle = useCallback(() => {
-    if (!canEdit) return;
-    if (open) { setOpen(false); return; }
-    if (btnRef.current) setRect(btnRef.current.getBoundingClientRect());
-    setSearch('');
-    setHighlightedIndex(0);
-    setOpen(true);
-  }, [open, canEdit]);
-
-  useEffect(() => {
-    if (!open) return;
-    const timer = setTimeout(() => {
-      searchInputRef.current?.focus();
-    }, 50);
-    return () => clearTimeout(timer);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (popRef.current?.contains(e.target as Node)) return;
-      if (btnRef.current?.contains(e.target as Node)) return;
-      setOpen(false);
-    };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const reposition = (e?: Event) => {
-      if (e?.target instanceof Node && popRef.current?.contains(e.target)) return;
-      if (btnRef.current) setRect(btnRef.current.getBoundingClientRect());
-    };
-    window.addEventListener('scroll', reposition, true);
-    window.addEventListener('resize', reposition);
-    return () => {
-      window.removeEventListener('scroll', reposition, true);
-      window.removeEventListener('resize', reposition);
-    };
-  }, [open]);
-
-  const { grouped, flatList } = useMemo(() => {
-    const q = search.trim().toLowerCase();
-
-    type Item = { status: SpaceStatus; description: string; groupKey: string; groupName: string; emoji: string };
-    const seen = new Set<string>();
-    const dedupedStatuses = statuses.filter((s) => {
-      const idKey = (s.id || '').toLowerCase().trim();
-      const nameKey = (s.name || '').toLowerCase().trim();
-      if ((idKey && seen.has(idKey)) || (nameKey && seen.has(nameKey))) return false;
-      if (idKey) seen.add(idKey);
-      if (nameKey) seen.add(nameKey);
-      return true;
-    });
-
-    const items: Item[] = dedupedStatuses.map((s) => {
-      const slug = (s.name || '')
-        .toLowerCase()
-        .replace(/[^a-z0-9_\s]/g, '')
-        .trim()
-        .replace(/\s+/g, '_');
-      // Same fix as StatusPicker: prefer stable key + carried group over the
-      // renamable name so admin section moves (e.g. Normal Priority) render
-      // in the same bucket as admin.
-      const def = getTaskStatusDef(s.id) || getTaskStatusDef(slug) || getTaskStatusDef(s.name.toLowerCase());
-      const carriedGroup = s.group || null;
-      let groupKey = carriedGroup || def?.group;
-      if (!groupKey) {
-        if (s.category === 'todo') groupKey = 'not_started';
-        else if (s.category === 'closed' || s.category === 'done') groupKey = 'done';
-        else groupKey = 'in_motion';
-      }
-      const groupCfg = SPACE_STATUS_GROUP_CONFIG.find((c) => c.key === groupKey) || {
-        key: groupKey,
-        label: s.groupLabel || def?.groupLabel || (s.category === 'todo' ? 'Not Started' : s.category === 'closed' ? 'Closed' : 'In Motion'),
-        emoji: s.groupEmoji || def?.groupEmoji || '📋',
-      };
-      return {
-        status: s,
-        description: s.description || def?.description || '',
-        groupKey,
-        groupName: groupCfg.label,
-        emoji: groupCfg.emoji,
-      };
-    });
-
-    const filtered = items.filter((item) => {
-      if (!q) return true;
-      return (
-        item.status.name.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q) ||
-        item.groupName.toLowerCase().includes(q)
-      );
-    });
-
-    const groupsMap = new Map<string, { groupName: string; emoji: string; items: Item[] }>();
-    for (const item of filtered) {
-      const existing = groupsMap.get(item.groupKey);
-      if (existing) {
-        existing.items.push(item);
-      } else {
-        groupsMap.set(item.groupKey, { groupName: item.groupName, emoji: item.emoji, items: [item] });
-      }
-    }
-
-    const sortedGroups: { groupName: string; emoji: string; items: Item[] }[] = [];
-    for (const cfg of SPACE_STATUS_GROUP_CONFIG) {
-      if (groupsMap.has(cfg.key)) {
-        sortedGroups.push(groupsMap.get(cfg.key)!);
-        groupsMap.delete(cfg.key);
-      }
-    }
-    for (const [, grp] of groupsMap.entries()) {
-      sortedGroups.push(grp);
-    }
-
-    const flat: Item[] = [];
-    for (const g of sortedGroups) {
-      flat.push(...g.items);
-    }
-
-    return { grouped: sortedGroups, flatList: flat };
-  }, [statuses, search]);
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      setOpen(false);
-      btnRef.current?.focus();
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setHighlightedIndex((prev) => (prev + 1 < flatList.length ? prev + 1 : 0));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setHighlightedIndex((prev) => (prev - 1 >= 0 ? prev - 1 : flatList.length - 1));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (flatList[highlightedIndex]) {
-        onPick(flatList[highlightedIndex].status);
-        setOpen(false);
-      }
-    }
-  };
-
-  const popStyle = useMemo<React.CSSProperties>(() => {
-    if (!rect) return { visibility: 'hidden' as const };
-    const maxH = 420;
-    const popW = Math.min(330, window.innerWidth - 24);
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < 260 && rect.top > spaceBelow;
-    let left = rect.left;
-    if (left + popW > window.innerWidth - 12) {
-      left = window.innerWidth - popW - 12;
-    }
-    if (left < 12) left = 12;
-
-    return {
-      position: 'fixed',
-      top: openUp ? Math.max(8, rect.top - maxH - 6) : rect.bottom + 6,
-      left,
-      width: popW,
-      maxHeight: maxH,
-      zIndex: 9999,
-      borderColor: 'var(--sh-hair)',
-      background: 'var(--surface)',
-      boxShadow: '0 12px 36px -4px rgba(0,0,0,0.22), 0 4px 12px -2px rgba(0,0,0,0.12)',
-      overscrollBehavior: 'contain',
-    };
-  }, [rect]);
-
-  return (
-    <>
-      <button
-        ref={btnRef}
-        type="button"
-        onClick={canEdit ? toggle : undefined}
-        disabled={!canEdit}
-        className="td-prop-chip inline-flex items-center gap-1.5"
-        style={{
-          cursor: canEdit ? 'pointer' : 'default',
-          background: leadColor ? `color-mix(in oklch, ${leadColor} 14%, transparent)` : 'var(--surface-alt)',
-          color: leadColor || 'var(--sh-ink-3)',
-        }}
-        title={showParked ? `${origLabel} · currently ${current?.name || taskStatusCategory}` : undefined}
-      >
-        <span className="dot" style={{ background: leadColor || 'var(--sh-ink-4)' }} />
-        <span className="truncate max-w-[150px]">
-          {showParked ? origLabel : (current?.name || (taskStatusCategory ? ({ todo: 'To Do', active: 'Active', done: 'Done', closed: 'Closed' }[taskStatusCategory] ?? taskStatusCategory) : 'No status'))}
-        </span>
-        {showParked && (
-          <span className="sw-parked-chip">
-            <span className="sw-parked-dot" style={{ background: current?.color || '#6b7280' }} />
-            <span className="truncate max-w-[110px]">{current?.name || taskStatusCategory}</span>
-          </span>
-        )}
-        {canEdit && (
-          <svg className="ml-1 opacity-50 shrink-0" width="10" height="10" viewBox="0 0 20 20" fill="currentColor">
-            <path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
-          </svg>
-        )}
-      </button>
-
-      {open && typeof document !== 'undefined' && createPortal(
-        <>
-          <div className="fixed inset-0" style={{ zIndex: 9998 }} onClick={() => setOpen(false)} />
-          <div
-            ref={popRef}
-            className="flex flex-col rounded-xl border overflow-hidden overscroll-contain animate-in fade-in-0 zoom-in-95 duration-100"
-            style={popStyle}
-            onKeyDown={handleKeyDown}
-          >
-            {/* Search Header */}
-            <div className="p-2.5 border-b border-[var(--sh-hair)] bg-[var(--surface)] shrink-0">
-              <div className="relative flex items-center">
-                <svg
-                  className="absolute left-2.5 w-3.5 h-3.5 pointer-events-none text-[var(--sh-ink-4)]"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <circle cx="11" cy="11" r="8" />
-                  <path d="m21 21-4.3-4.3" />
-                </svg>
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setHighlightedIndex(0);
-                  }}
-                  placeholder="Search statuses (e.g. Focus, In Progress)..."
-                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-[var(--surface-alt)] border border-[var(--sh-hair)] rounded-lg text-[var(--sh-ink)] placeholder-[var(--sh-ink-4)] outline-none focus:border-[#2962FF] focus:ring-1 focus:ring-[#2962FF]/20"
-                />
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearch('');
-                      searchInputRef.current?.focus();
-                    }}
-                    className="absolute right-2 text-xs text-[var(--sh-ink-4)] hover:text-[var(--sh-ink-2)]"
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* List */}
-            <div
-              className="overflow-y-auto overscroll-contain flex-1 py-1 divide-y divide-[var(--sh-hair)]/40 scrollbar-thin"
-              style={{ overscrollBehavior: 'contain' }}
-            >
-              {resumeTo && !search && (
-                <div className="px-1 py-1">
-                  <button
-                    type="button"
-                    onClick={() => { onPick(resumeTo); setOpen(false); }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left hover:bg-[var(--sh-hair-3)] text-[var(--sh-ink)]"
-                    title={`Clear ${current?.name || taskStatusCategory} and go back to ${resumeTo.name}`}
-                  >
-                    <span className="w-5 text-center text-[var(--sh-ink-3)]">↩</span>
-                    <span className="text-[12.5px] font-medium">Back to {resumeTo.name}</span>
-                    <span className="ml-auto text-[10.5px] text-[var(--sh-ink-4)]">clears {current?.name || taskStatusCategory}</span>
-                  </button>
-                </div>
-              )}
-              {grouped.length === 0 ? (
-                <div className="px-4 py-8 text-center">
-                  <div className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[var(--surface-alt)] text-[var(--sh-ink-4)] mb-2">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <circle cx="11" cy="11" r="8" />
-                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                    </svg>
-                  </div>
-                  <p className="text-xs font-medium text-[var(--sh-ink-2)]">No statuses found</p>
-                  <p className="text-[11px] text-[var(--sh-ink-4)] mt-0.5">Try searching with a different term</p>
-                </div>
-              ) : (
-                grouped.map((group) => (
-                  <div key={group.groupName} className="py-1">
-                    {/* Group Header */}
-                    <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold tracking-wider uppercase text-[var(--sh-ink-4)] bg-[var(--surface)] select-none">
-                      <span className="flex items-center gap-1.5">
-                        {group.emoji && <span aria-hidden>{group.emoji}</span>}
-                        <span>{group.groupName}</span>
-                      </span>
-                      <span className="text-[9px] opacity-70 font-normal">{group.items.length}</span>
-                    </div>
-
-                    {/* Group Items */}
-                    <div className="space-y-0.5 px-1">
-                      {group.items.map((item) => {
-                        const isSelected = current?.id === item.status.id || current?.name === item.status.name;
-                        const flatIdx = flatList.indexOf(item);
-                        const isHighlighted = flatIdx === highlightedIndex;
-
-                        return (
-                          <button
-                            key={item.status.id}
-                            type="button"
-                            onClick={() => {
-                              onPick(item.status);
-                              setOpen(false);
-                            }}
-                            onMouseEnter={() => setHighlightedIndex(flatIdx)}
-                            className={`group w-full flex items-start gap-2.5 px-2.5 py-1.5 rounded-lg text-left transition-colors ${
-                              isSelected
-                                ? 'bg-[#2962FF]/10 text-[var(--sh-ink)]'
-                                : isHighlighted
-                                ? 'bg-[var(--sh-hair-3)] text-[var(--sh-ink)]'
-                                : 'hover:bg-[var(--sh-hair-3)] text-[var(--sh-ink)]'
-                            }`}
-                          >
-                            {/* Icon badge */}
-                            <div
-                              className="mt-0.5 w-5 h-5 rounded-md flex items-center justify-center shrink-0"
-                              style={{
-                                backgroundColor: `color-mix(in srgb, ${item.status.color || '#6b7280'} 16%, transparent)`,
-                                color: item.status.color || 'var(--sh-ink-3)',
-                              }}
-                            >
-                              <span
-                                className="h-2 w-2 rounded-full"
-                                style={{ background: item.status.color || 'var(--sh-ink-4)' }}
-                              />
-                            </div>
-
-                            {/* Name + Description */}
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-[12.5px] font-medium text-[var(--sh-ink)] leading-snug truncate">
-                                  {item.status.name}
-                                </span>
-                                {item.status.is_default && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-medium bg-[var(--surface-alt)] text-[var(--sh-ink-4)] border border-[var(--sh-hair)]">
-                                    Default
-                                  </span>
-                                )}
-                              </div>
-                              {item.description && (
-                                <p className="text-[11px] text-[var(--sh-ink-3)] leading-tight mt-0.5 line-clamp-2 opacity-85">
-                                  {item.description}
-                                </p>
-                              )}
-                            </div>
-
-                            {/* Selection checkmark */}
-                            {isSelected && (
-                              <svg
-                                className="w-4 h-4 text-[#2962FF] shrink-0 mt-0.5"
-                                viewBox="0 0 20 20"
-                                fill="currentColor"
-                              >
-                                <path
-                                  fillRule="evenodd"
-                                  d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                                  clipRule="evenodd"
-                                />
-                              </svg>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            <div className="px-3 py-1.5 bg-[var(--surface-alt)] border-t border-[var(--sh-hair)] text-[10.5px] text-[var(--sh-ink-4)] flex items-center justify-between shrink-0">
-              <span>{flatList.length} status{flatList.length !== 1 ? 'es' : ''} available</span>
-              <span className="text-[9.5px]">Use ↑↓ to navigate, ↵ to pick</span>
-            </div>
-          </div>
-        </>,
-        document.body,
-      )}
-    </>
   );
 }
 
