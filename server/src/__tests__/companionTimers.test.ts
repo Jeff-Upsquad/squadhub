@@ -4,13 +4,19 @@ import { randomUUID } from 'node:crypto';
 import { Server } from 'socket.io';
 import { io as connect, type Socket } from 'socket.io-client';
 import { installCompanionTimers } from '../sockets/companionTimers';
-import type { CompanionTaskTimer, CompanionTimerReply, CompanionTimerSnapshot } from '@squadhub/shared';
+import { planDetachedTimerStep, remainingBrowserShare } from '../utils/detachedTimerPlan';
+import type { CompanionTaskTimer, CompanionTimerReply, CompanionTimerSnapshot, CompanionTimerSegment } from '@squadhub/shared';
 
 let http: HttpServer;
 let server: Server;
 let url: string;
 let clients: Socket[];
 const saveDisconnected = vi.fn(async (_userId: string, _timer: CompanionTaskTimer) => ({ success: true }));
+const saveSegment = vi.fn(async (_userId: string, segment: CompanionTimerSegment, taskId: string) => ({
+  reply: { success: true },
+  segment: { startedAt: Date.now(), timers: segment.timers.filter(t => t.taskId !== taskId) },
+  stoppedSessions: segment.timers.filter(t => t.taskId === taskId).map(t => t.sessionId),
+}));
 const timer: CompanionTaskTimer = {
   taskId: randomUUID(), taskTitle: 'Review comps', listId: randomUUID(), status: 'running',
   elapsedSeconds: 1799, sampledAt: Date.now(), sessionId: 'session-1',
@@ -39,7 +45,8 @@ beforeEach(async () => {
   server = new Server(http);
   server.use((socket, next) => { (socket as any).userId = socket.handshake.auth.userId; next(); });
   saveDisconnected.mockClear();
-  installCompanionTimers(server, 100, saveDisconnected);
+  saveSegment.mockClear();
+  installCompanionTimers(server, 100, saveDisconnected, saveSegment);
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
   url = `http://127.0.0.1:${(http.address() as any).port}`;
 });
@@ -132,6 +139,29 @@ describe('authenticated companion task timer relay', () => {
     expect((await control(companion)).success).toBe(true);
     expect(saveDisconnected).toHaveBeenCalledExactlyOnceWith('alice', solo);
   });
+  it('stops detached parallel timers one at a time and advances the surviving segment', async () => {
+    const owner = await client('alice');
+    const second = { ...timer, taskId: randomUUID(), sessionId: 'session-2' };
+    const startedAt = timer.sampledAt - 60_000;
+    const frame = { startedAt, timers: [timer, second].map(t => ({
+      taskId: t.taskId, sessionId: t.sessionId, expiresAt: startedAt + 8 * 3600_000,
+    })) };
+    await publish(owner);
+    const updated = state(owner);
+    owner.emit('companion_timer_publish', [timer, second], frame);
+    await updated;
+    const companion = await client('alice');
+    const initial = state(companion);
+    companion.emit('companion_timer_watch');
+    await initial;
+    const offline = state(companion);
+    owner.disconnect();
+    await offline;
+    expect((await control(companion, timer.taskId)).success).toBe(true);
+    expect((await control(companion, second.taskId)).success).toBe(true);
+    expect(saveSegment.mock.calls[1]?.[1].timers.map(t => t.taskId)).toEqual([second.taskId]);
+    expect(saveSegment.mock.calls[1]?.[1].startedAt).toBeGreaterThan(startedAt);
+  });
   it('reports disconnects and never claims that an unacknowledged stop succeeded', async () => {
     const owner = await client('alice');
     await publish(owner);
@@ -144,5 +174,38 @@ describe('authenticated companion task timer relay', () => {
     owner.disconnect();
     expect(await offline).toEqual({ available: false, timers: [] });
     expect((await control(companion)).success).toBe(false);
+  });
+});
+
+describe('detached segment allocation', () => {
+  const timers = [
+    { taskId: 'first', sessionId: 'a', expiresAt: 7_000 },
+    { taskId: 'second', sessionId: 'b', expiresAt: 20_000 },
+  ];
+  it('splits seconds equally and gives the first timer the rounding remainder', () => {
+    const result = planDetachedTimerStep({ startedAt: 1_000, timers }, 'second', 6_500);
+    expect(result.shares.map(share => share.seconds)).toEqual([3, 2]);
+    expect(result.stoppedIds).toEqual(['second']);
+  });
+  it('closes expired timers at the cap before advancing the remaining segment', () => {
+    const result = planDetachedTimerStep({ startedAt: 1_000, timers }, 'second', 10_000);
+    expect(result.end).toBe(7_000);
+    expect(result.stoppedIds).toEqual(['first']);
+    expect(result.shares.map(share => share.seconds)).toEqual([3, 3]);
+  });
+  it('keeps a surviving timer\'s time when the browser saves after phone stops', async () => {
+    const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
+    const stops = new Map([
+      [iso(0), { stopped_at: iso(60), stopped_task_ids: ['first'] }],
+      [iso(60), { stopped_at: iso(100), stopped_task_ids: ['second'] }],
+    ]);
+    const save = (taskId: string) => remainingBrowserShare(
+      { taskId, startedAt: iso(0), stoppedAt: iso(160), seconds: 53, timers: 3 },
+      async start => stops.get(start) ?? null);
+    expect(await save('first')).toBeNull();
+    expect(await save('second')).toBeNull();
+    expect(await save('third')).toEqual({ startedAt: iso(100), seconds: 60 });
+    stops.clear();
+    expect(await save('third')).toEqual({ startedAt: iso(0), seconds: 53 });
   });
 });

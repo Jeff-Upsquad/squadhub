@@ -18,15 +18,29 @@ export interface CompanionTaskTimer {
 export interface CompanionTimerSnapshot {
   available: boolean;
   timers: CompanionTaskTimer[];
+  detachedTimers?: CompanionTaskTimer[];
+  stoppedSessionIds?: string[];
 }
 
 export interface CompanionTimerCommand {
   requestId: string;
   action: 'pause' | 'resume' | 'stop' | 'pause_all';
   taskId?: string;
+  sessionId?: string;
 }
 
 export interface CompanionTimerReply {
   success: boolean;
   error?: string;
+}
+
+/** Ordered snapshot of the open segment shared by all running task timers. */
+export interface CompanionTimerSegment {
+  startedAt: number;
+  timers: Array<{ taskId: string; sessionId: string; expiresAt: number }>;
+}
+
+export interface CompanionTimerTransition {
+  stopped_at: string;
+  stopped_task_ids: string[];
 }

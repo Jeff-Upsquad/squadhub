@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { CompanionTaskTimer, CompanionTimerCommand, CompanionTimerReply } from '@squadhub/shared';
-import { usePMStore, broadcastTimerState, type TimerState } from '../stores/pmStore';
+import { usePMStore, broadcastTimerState, MAX_TIMER_SESSION_MS, type TimerState } from '../stores/pmStore';
 import { useAuthStore } from '../stores/authStore';
 import { connectSocket } from '../services/socket';
 import api from '../services/api';
@@ -35,21 +35,40 @@ export function useCompanionTaskTimers(userId: string | undefined, workspaceId: 
       const solo = state.timers.length === 1 ? state.timers[0] : undefined;
       const segmentStart = state.timerSegmentStart;
       const exclusive = solo?.allowDetachedStop && segmentStart === solo.startedAt && !solo.elapsedBefore ? solo : undefined;
-      if (exclusive && segmentStart != null && socket.connected && checkingSegment !== segmentStart) {
+      const activeSegment = segmentStart != null && state.timers.length && state.timers.every(timer => timer.allowDetachedStop)
+        ? {
+            startedAt: segmentStart,
+            timers: state.timers.map(timer => ({
+              taskId: timer.taskId,
+              sessionId: timer.sessionId || `${timer.taskId}:${timer.startedAt}`,
+              expiresAt: timer.startedAt + MAX_TIMER_SESSION_MS - (timer.elapsedBefore || 0) * 1000,
+            })),
+          }
+        : undefined;
+      const target = activeSegment?.timers[0] ?? exclusive;
+      if (target && segmentStart != null && socket.connected && checkingSegment !== segmentStart) {
         checkingSegment = segmentStart;
-        void api.get(`/pm/tasks/${exclusive.taskId}/companion-segment-stop`, {
+        void api.get(`/pm/tasks/${target.taskId}/companion-segment-stop`, {
           params: { started_at: new Date(segmentStart).toISOString() },
         }).then(({ data }) => {
           if (disposed || !data.data?.stopped_at) return;
           const current = usePMStore.getState();
-          if (current.timerSegmentStart !== segmentStart || current.timers.length !== 1 ||
-              current.timers[0]?.taskId !== exclusive.taskId) return;
-          usePMStore.setState({ timers: [], timerSegmentStart: null });
-          broadcastTimerState([], null);
+          if (current.timerSegmentStart !== segmentStart) return;
+          const stopped: string[] = data.data.stopped_task_ids ??
+            (current.timers.length === 1 && current.timers[0]?.taskId === target.taskId ? [target.taskId] : []);
+          if (!stopped.length) return;
+          const remaining = current.timers.filter(timer => !stopped.includes(timer.taskId));
+          const boundary = Date.parse(data.data.stopped_at);
+          if (!Number.isFinite(boundary) || boundary <= segmentStart) return;
+          const nextStart = remaining.length ? boundary : null;
+          usePMStore.setState({ timers: remaining, timerSegmentStart: nextStart });
+          broadcastTimerState(remaining, nextStart);
           void qc.invalidateQueries({ queryKey: ['my-tasks'] });
           void qc.invalidateQueries({ queryKey: ['my-tasks-summary'] });
-          void qc.invalidateQueries({ queryKey: ['task', exclusive.taskId] });
+          for (const id of stopped) void qc.invalidateQueries({ queryKey: ['task', id] });
           void qc.invalidateQueries({ queryKey: ['task-time-entries'] });
+          void qc.invalidateQueries({ queryKey: ['work-blocks'] });
+          void qc.invalidateQueries({ queryKey: ['group-runs'] });
         }).catch(() => {}).finally(() => {
           if (checkingSegment === segmentStart) checkingSegment = null;
         });
@@ -74,7 +93,7 @@ export function useCompanionTaskTimers(userId: string | undefined, workspaceId: 
       socket.emit('companion_timer_publish', [
         ...state.timers.map(t => mapTimer(t, true)),
         ...state.pausedTimers.filter(t => !state.timers.some(r => r.taskId === t.taskId)).map(t => mapTimer(t, false)),
-      ]);
+      ], activeSegment);
     };
     const broadcast = () => {
       const state = usePMStore.getState();
@@ -144,7 +163,8 @@ export function useCompanionTaskTimers(userId: string | undefined, workspaceId: 
     socket.on('connect', publish);
     socket.on('companion_timer_command', onCommand);
     const unsubscribe = usePMStore.subscribe((state, previous) => {
-      if (state.timers !== previous.timers || state.pausedTimers !== previous.pausedTimers) publish();
+      if (state.timers !== previous.timers || state.pausedTimers !== previous.pausedTimers ||
+          state.timerSegmentStart !== previous.timerSegmentStart) publish();
     });
     const interval = window.setInterval(publish, 10_000);
     publish();

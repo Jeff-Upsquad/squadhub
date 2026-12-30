@@ -43,6 +43,7 @@ export async function flushPendingTimeSync(qc?: QueryClient): Promise<void> {
           started_at: new Date(item.startedAt).toISOString(),
           stopped_at: item.stoppedAt == null ? undefined : new Date(item.stoppedAt).toISOString(),
           duration_seconds: item.seconds,
+          ...(item.managedSegment ? { managed_segment: item.managedSegment } : {}),
           ...(item.exclusiveSegment ? { exclusive_segment: true } : {}),
         });
         usePMStore.getState().removePendingTimeSyncItem(item.id);
