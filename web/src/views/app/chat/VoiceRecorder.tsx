@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import ChatIcon from './ChatIcon';
 
 interface Props {
   onCancel: () => void;
@@ -122,37 +123,18 @@ export default function VoiceRecorder({ onCancel, onComplete }: Props) {
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
   return (
-    <div className="flex w-full items-center gap-3 rounded-[8px] border border-[#E11D48] bg-[#FFF1F2] px-3 py-2">
-      <button
-        type="button"
-        onClick={handleCancel}
-        className="rounded-[4px] p-1 text-[#9F1239] hover:bg-[#FECDD3]"
-        title="Cancel"
-      >
-        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" d="M6 18L18 6M6 6l12 12" />
-        </svg>
+    <div className="sqc-rec">
+      <button type="button" className="sqc-iconbtn" onClick={handleCancel} title="Cancel recording" aria-label="Cancel recording">
+        <ChatIcon name="close" stroke={2} />
       </button>
-
-      <span className="inline-flex h-2 w-2 animate-pulse rounded-full bg-[#E11D48]" />
-      <span className="font-mono text-[13px] text-[#9F1239]">{fmt(elapsed)}</span>
-
-      {/* Waveform */}
-      <div className="flex h-6 flex-1 items-center gap-[2px]">
+      <span className="sqc-rec__dot" />
+      <span className="sqc-rec__time">{fmt(elapsed)}</span>
+      <div className="sqc-rec__bars" aria-hidden>
         {samples.map((s, i) => (
-          <span
-            key={i}
-            className="w-[3px] rounded-full bg-[#E11D48]"
-            style={{ height: `${Math.max(4, s * 24)}px` }}
-          />
+          <i key={i} style={{ height: `${Math.max(4, s * 24)}px` }} />
         ))}
       </div>
-
-      <button
-        type="button"
-        onClick={handleStop}
-        className="rounded-[4px] bg-[#007A5A] px-3 py-[6px] text-[13px] font-medium text-white hover:bg-[#148567]"
-      >
+      <button type="button" onClick={handleStop} className="sqc-solidbtn">
         Send
       </button>
     </div>

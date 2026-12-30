@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../../../services/api';
 import { getSocket, subscribeToChannelRoom } from '../../../services/socket';
 import type { Message } from '@squadhub/shared';
+import ChatIcon from './ChatIcon';
 import MessageBubble from './MessageBubble';
 import MessageComposer, { type MessageComposerHandle } from './MessageComposer';
 import { usePanelFileDrop } from '../pm/usePanelFileDrop';
@@ -20,6 +21,8 @@ interface Props {
   // (the SquadUp call rail). Drops the resize handle, fixed width and the
   // close button; the host owns the panel's frame.
   embedded?: boolean;
+  // Where the docked panel is in its slide: opening, settled, or closing.
+  phase?: 'in' | 'idle' | 'out';
   // Header title — defaults to "Thread".
   title?: string;
 }
@@ -27,14 +30,15 @@ interface Props {
 // Slack-style thread side panel. Shows the parent message + replies fetched
 // via GET /messages/:id/thread. Reuses MessageComposer with `parentMessageId`
 // so replies post into the thread automatically.
-const THREAD_W_DEFAULT = 400;
+// Width is null until the user picks one; chat.css then sizes the panel for the
+// window, and always leaves the conversation beside it a readable width.
 const THREAD_W_MIN = 320;
-const THREAD_W_MAX = 720;
+const THREAD_W_MAX = 760;
 function threadWidthKey(userId?: string | null) {
   return userId ? `sh-thread-width:${userId}` : 'sh-thread-width';
 }
 
-export default function ThreadPanel({ parentId, channelId, kind, onClose, embedded = false, title = 'Thread' }: Props) {
+export default function ThreadPanel({ parentId, channelId, kind, onClose, embedded = false, phase = 'idle', title = 'Thread' }: Props) {
   const queryClient = useQueryClient();
   const queryKey = ['thread', parentId];
 
@@ -45,10 +49,10 @@ export default function ThreadPanel({ parentId, channelId, kind, onClose, embedd
   const typingUsers = useTypingUsers(channelId, kind, parentId);
   // Resizable width — shared across all chats/channels for this user.
   // Persisted per user in localStorage; clamped to a usable range.
-  const [threadWidth, setThreadWidth] = useState(THREAD_W_DEFAULT);
+  const [threadWidth, setThreadWidth] = useState<number | null>(null);
   const [resizingThread, setResizingThread] = useState(false);
   const threadResize = useRef<{ startX: number; startW: number } | null>(null);
-  const threadWidthRef = useRef(THREAD_W_DEFAULT);
+  const slotRef = useRef<HTMLDivElement>(null);
   // Load the persisted width after mount — lazy-init from localStorage would
   // diverge from the server render and trip hydration.
   useEffect(() => {
@@ -57,7 +61,6 @@ export default function ThreadPanel({ parentId, channelId, kind, onClose, embedd
         Number(window.localStorage.getItem(threadWidthKey(meId))) ||
         Number(window.localStorage.getItem('sh-thread-width'));
       if (Number.isFinite(stored) && stored >= THREAD_W_MIN && stored <= THREAD_W_MAX) {
-        threadWidthRef.current = stored;
         setThreadWidth(stored);
       }
     } catch {
@@ -65,10 +68,24 @@ export default function ThreadPanel({ parentId, channelId, kind, onClose, embedd
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meId]);
+  const clampWidth = (w: number) => Math.round(Math.min(THREAD_W_MAX, Math.max(THREAD_W_MIN, w)));
+  // What's on screen, which CSS may hold below the chosen width.
+  const currentWidth = () => slotRef.current?.offsetWidth || THREAD_W_MIN;
+  const persistWidth = (w: number | null) => {
+    try {
+      // The un-suffixed key covers accounts without an id yet.
+      for (const key of [threadWidthKey(meId), 'sh-thread-width']) {
+        if (w === null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, String(w));
+      }
+    } catch {
+      /* non-critical — width still applies for this session */
+    }
+  };
   const beginThreadResize = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    threadResize.current = { startX: e.clientX, startW: threadWidthRef.current };
+    threadResize.current = { startX: e.clientX, startW: currentWidth() };
     setResizingThread(true);
     e.currentTarget.setPointerCapture(e.pointerId);
     document.body.classList.add('sb-resizing');
@@ -77,12 +94,11 @@ export default function ThreadPanel({ parentId, channelId, kind, onClose, embedd
     const st = threadResize.current;
     if (!st) return;
     // Dragging the left edge leftwards widens the panel, rightwards narrows it.
-    const next = Math.min(THREAD_W_MAX, Math.max(THREAD_W_MIN, st.startW - (e.clientX - st.startX)));
-    threadWidthRef.current = next;
-    setThreadWidth(next);
+    if (e.clientX !== st.startX) setThreadWidth(clampWidth(st.startW - (e.clientX - st.startX)));
   };
   const endThreadResize = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!threadResize.current) return;
+    const st = threadResize.current;
+    if (!st) return;
     threadResize.current = null;
     setResizingThread(false);
     try {
@@ -91,23 +107,19 @@ export default function ThreadPanel({ parentId, channelId, kind, onClose, embedd
       /* pointer already released */
     }
     document.body.classList.remove('sb-resizing');
-    try {
-      window.localStorage.setItem(threadWidthKey(meId), String(threadWidthRef.current));
-      // Keep the legacy shared key in sync for accounts without an id yet.
-      window.localStorage.setItem('sh-thread-width', String(threadWidthRef.current));
-    } catch {
-      /* non-critical — width still applies for this session */
-    }
+    // A plain click (or the first half of a double-click) isn't a resize.
+    if (e.clientX !== st.startX) persistWidth(clampWidth(currentWidth()));
+  };
+  const nudgeThreadWidth = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const next = clampWidth(currentWidth() + (e.key === 'ArrowLeft' ? 24 : -24));
+    setThreadWidth(next);
+    persistWidth(next);
   };
   const resetThreadWidth = () => {
-    threadWidthRef.current = THREAD_W_DEFAULT;
-    setThreadWidth(THREAD_W_DEFAULT);
-    try {
-      window.localStorage.setItem(threadWidthKey(meId), String(THREAD_W_DEFAULT));
-      window.localStorage.setItem('sh-thread-width', String(THREAD_W_DEFAULT));
-    } catch {
-      /* ignore */
-    }
+    setThreadWidth(null);
+    persistWidth(null);
   };
   const [arrivingReplyIds, setArrivingReplyIds] = useState<Set<string>>(() => new Set());
   const arrivalTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -116,7 +128,7 @@ export default function ThreadPanel({ parentId, channelId, kind, onClose, embedd
     kind === 'dm'
       ? dmOthers.map((p) => p.display_name).join(', ') || 'Conversation'
       : channel
-        ? `# ${channel.name}`
+        ? `#${channel.name}`
         : '';
 
   const { data: threadRes } = useQuery({
@@ -271,54 +283,27 @@ export default function ThreadPanel({ parentId, channelId, kind, onClose, embedd
     setHighlightId(null);
   }, [parentId]);
 
-  return (
+  const panel = (
     <div
-      className={
-        embedded
-          ? 'sqc-thread-panel sqc-thread-panel--embedded relative flex min-h-0 flex-1 flex-col bg-white dark:bg-surface'
-          : 'sqc-thread-panel relative flex shrink-0 flex-col border-l border-divider bg-white dark:bg-surface'
-      }
-      style={embedded ? undefined : { width: threadWidth }}
+      className={`sqc-thread-panel${embedded ? ' sqc-thread-panel--embedded' : ''}`}
       {...panelHandlers}
     >
-      {!embedded && (
-        <div
-          className="sqc-thread-resize"
-          data-resizing={resizingThread}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize thread panel"
-          title="Drag to resize — double-click to reset"
-          onPointerDown={beginThreadResize}
-          onPointerMove={moveThreadResize}
-          onPointerUp={endThreadResize}
-          onPointerCancel={endThreadResize}
-          onDoubleClick={resetThreadWidth}
-        />
-      )}
       {dragActive && (
         <div aria-hidden className="sqc-drop-overlay">
           <div className="sqc-drop-overlay__label">Drop a file to attach</div>
         </div>
       )}
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-divider px-4 py-[9px]">
-        <div className="flex items-baseline gap-2 min-w-0">
-          <h3 className="text-[18px] font-extrabold leading-tight text-foreground">{title}</h3>
-          {contextLabel && (
-            <span className="truncate text-[13px] text-foreground-muted">{contextLabel}</span>
-          )}
+      <div className="sqc-thread-panel__head">
+        <div className="sqc-thread-panel__title">
+          <h3>{title}</h3>
+          {contextLabel && <span>{contextLabel}</span>}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
         {isBotDoubt && doubtId && (
           <button
             type="button"
             onClick={toggleCloseDoubt}
-            className={`rounded-[6px] px-2 py-1 text-[12px] font-semibold transition-colors border border-divider/40 ${
-              isClosed
-                ? 'bg-slate-500/10 text-slate-600 dark:text-slate-400 hover:bg-slate-500/20'
-                : 'text-foreground-muted hover:bg-surface-alt hover:text-foreground'
-            }`}
+            className="sqc-pill"
             title={isClosed ? 'Reopen this conversation' : 'Mark conversation as closed'}
           >
             {isClosed ? 'Closed · Reopen' : 'Mark as closed'}
@@ -328,39 +313,32 @@ export default function ThreadPanel({ parentId, channelId, kind, onClose, embedd
           <button
             type="button"
             onClick={() => openConvertToTask(sourceFromThread(root, replies, contextLabel || undefined))}
-            className="rounded-[6px] px-2 py-1 text-[12.5px] font-semibold text-foreground-muted hover:bg-surface-alt hover:text-foreground"
+            className="sqc-pill"
             title="Create a task from this thread (message + all replies)"
           >
-            Convert to task
+            <ChatIcon name="task" size={16} />
+            {/* The bot buttons need the room; the icon still says it. */}
+            {!isBotDoubt && 'Convert to task'}
           </button>
         )}
         {onClose && (
-          <button
-            onClick={onClose}
-            className="rounded-[6px] p-1.5 text-foreground-muted hover:bg-surface-alt hover:text-foreground"
-            aria-label="Close thread"
-          >
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+          <button type="button" onClick={onClose} className="sqc-iconbtn" title="Close thread" aria-label="Close thread">
+            <ChatIcon name="close" stroke={2} />
           </button>
         )}
-        </div>
       </div>
 
       {/* Scroll area: parent message + divider + replies */}
-      <div ref={scrollRef} className="flex flex-1 flex-col overflow-y-auto pb-3">
+      <div ref={scrollRef} className="sqc-thread-body">
         {root && (
-          <>
-            <div className="pt-2">
-              <MessageBubble message={root} inThread highlighted={highlightId === root.id} />
-            </div>
+          <div className={`sqc-thread-root${replies.length > 0 ? ' has-replies' : ''}`}>
+            <MessageBubble message={root} inThread highlighted={highlightId === root.id} />
             {replies.length > 0 && (
               <div className="sqc-thread-divider">
                 {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
               </div>
             )}
-          </>
+          </div>
         )}
         {replies.map((r) => (
           <MessageBubble
@@ -375,22 +353,22 @@ export default function ThreadPanel({ parentId, channelId, kind, onClose, embedd
 
       {/* Guidance banner for open bot doubt */}
       {isBotDoubt && isClosed && (
-        <div className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg border border-divider/60 bg-surface-alt/50 px-3 py-2 text-xs">
-          <span className="text-foreground-muted">
-            ✓ This conversation is closed. Reopen to resume chatting with Squad Bot.
+        <div className="sqc-banner">
+          <span className="sqc-banner__wrap">
+            This conversation is closed. Reopen to resume chatting with Squad Bot.
           </span>
           <button
             type="button"
             onClick={toggleCloseDoubt}
-            className="shrink-0 rounded-md border border-divider bg-surface px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-surface-alt transition cursor-pointer"
+            className="sqc-tilebtn"
           >
             Reopen
           </button>
         </div>
       )}
       {isBotDoubt && doubtStatus === 'open' && !isClosed && (
-        <div className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg border border-blue-500/20 bg-blue-500/5 px-3 py-2 text-xs">
-          <span className="text-foreground-muted">
+        <div className="sqc-banner">
+          <span className="sqc-banner__wrap">
             Chatting with Squad Bot. When ready, finalize guidance to queue the reply.
           </span>
           <button
@@ -401,9 +379,9 @@ export default function ThreadPanel({ parentId, channelId, kind, onClose, embedd
               setFinalizeText(lastHuman?.content || '');
               setFinalizeOpen(true);
             }}
-            className="shrink-0 rounded-md bg-foreground px-2.5 py-1 text-xs font-semibold text-surface shadow-2xs hover:opacity-90 transition cursor-pointer"
+            className="sqc-solidbtn"
           >
-            💡 Finalize guidance
+            Finalize guidance
           </button>
         </div>
       )}
@@ -455,6 +433,33 @@ export default function ThreadPanel({ parentId, channelId, kind, onClose, embedd
           </div>
         </div>
       )}
+    </div>
+  );
+
+  if (embedded) return panel;
+  return (
+    <div ref={slotRef} className="sqc-thread-slot" data-phase={phase} style={threadWidth ? { width: threadWidth } : undefined}>
+      <div
+        className="sqc-thread-resize"
+        data-resizing={resizingThread}
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-label="Resize thread panel"
+        aria-valuemin={THREAD_W_MIN}
+        aria-valuemax={THREAD_W_MAX}
+        aria-valuenow={threadWidth ?? undefined}
+        title="Drag to resize — double-click to reset"
+        onPointerDown={beginThreadResize}
+        onPointerMove={moveThreadResize}
+        onPointerUp={endThreadResize}
+        onPointerCancel={endThreadResize}
+        onDoubleClick={resetThreadWidth}
+        onKeyDown={nudgeThreadWidth}
+      >
+        <i />
+      </div>
+      {panel}
     </div>
   );
 }

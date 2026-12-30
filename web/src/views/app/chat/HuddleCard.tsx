@@ -1,7 +1,7 @@
 import { useHuddle, useJoinHuddle } from '../../../hooks/useHuddles';
 import { useHuddleStore } from '../../../stores/huddleStore';
 import { useAuthStore } from '../../../stores/authStore';
-import { MEETING_ACCENT } from '../meetings/meetingUtils';
+import ChatIcon from './ChatIcon';
 
 // The "X started a SquadUp" card inside a chat message. Live while the SquadUp
 // runs (who's in it, Join), then collapses to a one-line "ended" summary.
@@ -19,11 +19,11 @@ function Avatar({ name, url, seed }: { name: string; url: string | null; seed: s
   const hue = [...seed].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0);
   return (
     <span
-      className="grid h-6 w-6 shrink-0 place-items-center overflow-hidden rounded-[7px] border-2 border-white text-[10px] font-bold text-white"
-      style={{ background: url ? undefined : `hsl(${hue} 60% 45%)`, marginLeft: -6 }}
+      className="sqc-face"
+      style={{ background: url ? undefined : `hsl(${hue} 60% 45%)` }}
       title={name}
     >
-      {url ? <img src={url} alt="" className="h-full w-full object-cover" /> : name[0]?.toUpperCase()}
+      {url ? <img src={url} alt="" /> : name[0]?.toUpperCase()}
     </span>
   );
 }
@@ -38,7 +38,7 @@ export default function HuddleCard({ huddleId }: { huddleId: string }) {
   const connecting = useHuddleStore((s) => s.connecting);
 
   if (isLoading || !detail) {
-    return <div className="mt-1 max-w-md rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#94A3B8]">Loading SquadUp…</div>;
+    return <div className="sqc-endpill">Loading SquadUp…</div>;
   }
 
   const { huddle, starter, participants } = detail;
@@ -48,10 +48,10 @@ export default function HuddleCard({ huddleId }: { huddleId: string }) {
 
   if (ended) {
     return (
-      <div className="mt-1 inline-flex max-w-md items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs text-[#64748B]">
-        <span aria-hidden>🎧</span>
+      <div className="sqc-endpill">
+        <ChatIcon name="headset" size={15} />
         <span>
-          SquadUp ended · lasted {durationLabel(huddle.started_at, huddle.ended_at)}
+          SquadUp ended · {durationLabel(huddle.started_at, huddle.ended_at)}
           {huddle.topic ? ` · ${huddle.topic}` : ''}
         </span>
       </div>
@@ -72,39 +72,29 @@ export default function HuddleCard({ huddleId }: { huddleId: string }) {
   };
 
   return (
-    <div className="mt-1 max-w-md rounded-xl border border-[#E2E8F0] bg-white p-3 shadow-sm">
-      <div className="flex items-center gap-2">
-        <span className="relative grid h-8 w-8 place-items-center rounded-lg text-white" style={{ backgroundColor: MEETING_ACCENT }} aria-hidden>
-          🎧
-          <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#22c55e]" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-[#0F172B]">
-            {starterName} started a SquadUp{huddle.topic ? ` · ${huddle.topic}` : ''}
-          </div>
-          <div className="text-xs text-[#64748B]">
-            {participants.length ? `${participants.length} in the SquadUp · ` : 'Nobody in yet · '}
-            {durationLabel(huddle.started_at, null)}
-          </div>
-        </div>
+    <div className="sqc-card sqc-huddle">
+      <span className="sqc-huddle__icon">
+        <ChatIcon name="headset" size={19} />
+      </span>
+      <div className="sqc-huddle__text">
+        <b>
+          {starterName} started a SquadUp{huddle.topic ? ` · ${huddle.topic}` : ''}
+        </b>
+        <small>
+          {participants.length ? `${participants.length} in it` : 'Nobody in yet'} · {durationLabel(huddle.started_at, null)}
+        </small>
       </div>
-      <div className="mt-2.5 flex items-center justify-between gap-2">
-        <span className="flex pl-1.5">
-          {participants.slice(0, 6).map((p) => (
+      {participants.length > 0 && (
+        <span className="sqc-huddle__faces">
+          {participants.slice(0, 4).map((p) => (
             <Avatar key={p.identity} name={p.display_name} url={p.avatar_url} seed={p.identity} />
           ))}
-          {participants.length > 6 && <span className="ml-1 self-center text-[11px] text-[#64748B]">+{participants.length - 6}</span>}
+          {participants.length > 4 && <small>+{participants.length - 4}</small>}
         </span>
-        <button
-          type="button"
-          onClick={onJoin}
-          disabled={join.isPending || connecting}
-          className="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
-          style={{ backgroundColor: inThisOne ? '#0F172B' : MEETING_ACCENT }}
-        >
-          {inThisOne ? 'Open' : join.isPending || connecting ? 'Joining…' : 'Join'}
-        </button>
-      </div>
+      )}
+      <button type="button" onClick={onJoin} disabled={join.isPending || connecting} className="sqc-solidbtn">
+        {inThisOne ? 'Open' : join.isPending || connecting ? 'Joining…' : 'Join'}
+      </button>
     </div>
   );
 }

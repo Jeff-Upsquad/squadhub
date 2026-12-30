@@ -10,10 +10,11 @@ import { useUploadAttachment } from '../../../hooks/useUploadAttachment';
 import type { ChatKind } from '../../../stores/workspaceStore';
 import { useMeetingPanelStore } from '../../../stores/meetingPanelStore';
 import type { MentionUser } from '../../../components/MentionPicker';
-import EmojiPicker from './EmojiPicker';
+import ChatIcon from './ChatIcon';
+import { EmojiPickerPopover } from './MessageBubble';
 import VoiceRecorder from './VoiceRecorder';
 import ScreenRecorder from './ScreenRecorder';
-import { ScheduleSendModal, ScheduledStrip, formatScheduledTime } from './ScheduleSend';
+import { ScheduleSendMenu, ScheduledStrip, formatScheduledTime } from './ScheduleSend';
 import { useScheduleMessage } from '../../../hooks/useScheduledMessages';
 
 // TipTap's Link mark is inclusive when autolink is on (see extension-link:
@@ -163,6 +164,8 @@ function ToolBtn({
       onClick={onClick}
       disabled={disabled}
       title={title}
+      aria-label={title}
+      aria-pressed={active}
       className={`sqc-composer__tool${active ? ' is-active' : ''}`}
     >
       {children}
@@ -215,7 +218,7 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
   const [focused, setFocused] = useState(false);
   const [hasText, setHasText] = useState(false);
   // Slack shows the formatting bar by default; the Aa button toggles it.
-  const [showFmt, setShowFmt] = useState(true);
+  const [showFmt, setShowFmt] = useState(false);
   const [showSchedule, setShowSchedule] = useState(false);
   const [scheduledNote, setScheduledNote] = useState<string | null>(null);
   // Bumped on every send/state change to force toolbar buttons to re-render
@@ -706,6 +709,8 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
   // and the editor-wrap overflow-y:auto, which would clip an in-flow dropdown.
   // Position it (fixed) just above the composer box.
   const mentionMenuOpen = mentionQuery !== null && (mentionResults.length > 0 || mentionLoading);
+  const emojiBtnRef = useRef<HTMLSpanElement>(null);
+  const scheduleBtnRef = useRef<HTMLSpanElement>(null);
   const composerRect = mentionMenuOpen ? composerBoxRef.current?.getBoundingClientRect() : undefined;
 
   return (
@@ -721,47 +726,38 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
 
       {/* Send error banner */}
       {sendError && (
-        <div className="mb-2 flex w-full items-center justify-between rounded-[6px] border border-[#E11D48] bg-[#FFF1F2] px-3 py-2 text-[12px] text-[#9F1239]">
-          <span className="truncate">{sendError}</span>
-          <button
-            type="button"
-            onClick={() => setSendError(null)}
-            className="ml-2 text-[#9F1239] hover:text-[#7F1D1D]"
-            aria-label="Dismiss"
-          >
-            <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-              <path strokeLinecap="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+        <div className="sqc-banner is-error" role="alert">
+          <span className="sqc-banner__text">{sendError}</span>
+          <button type="button" className="sqc-iconbtn" onClick={() => setSendError(null)} aria-label="Dismiss">
+            <ChatIcon name="close" size={14} stroke={2.2} />
           </button>
         </div>
       )}
 
       {/* Pending attachment chip */}
       {pendingFile && (
-        <div className="mb-2 flex w-full items-center gap-2 rounded-[6px] border border-[var(--sh-border)] bg-[var(--sh-bg-soft)] px-3 py-2 text-[13px]">
-          <svg className="h-4 w-4 text-[var(--sh-text-2)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-          </svg>
-          <span className="flex-1 truncate text-[var(--sh-text)]">{pendingFile.name}</span>
-          <span className="text-[var(--sh-text-2)]">{(pendingFile.size / 1024 / 1024).toFixed(1)} MB</span>
-          {uploading && <span className="text-[var(--sh-link)]">{progress}%</span>}
+        <div className="sqc-banner">
+          <ChatIcon name="file" size={16} />
+          <span className="sqc-banner__text">{pendingFile.name}</span>
+          <span className="sqc-banner__dim">
+            {uploading ? `${progress}%` : `${(pendingFile.size / 1024 / 1024).toFixed(1)} MB`}
+          </span>
           <button
             type="button"
+            className="sqc-iconbtn"
             onClick={() => setPendingFile(null)}
-            className="text-[var(--sh-text-2)] hover:text-[var(--sh-text)]"
             disabled={uploading}
+            aria-label="Remove file"
           >
-            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <ChatIcon name="close" size={14} stroke={2.2} />
           </button>
         </div>
       )}
 
       {/* Solo-send guard prompt (CRM team chat) */}
       {soloPrompt && (
-        <div className="mb-2 flex w-full flex-col gap-2 rounded-[8px] border border-divider bg-surface px-3 py-2.5 shadow-lg">
-          <div className="text-[12.5px] text-foreground">
+        <div className="sqc-banner is-stacked">
+          <div>
             You’re the only one in this chat. Send anyway, or @mention a teammate to bring them in?
           </div>
           <div className="flex items-center gap-2">
@@ -772,7 +768,7 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
                 setSoloPrompt(null);
                 fn();
               }}
-              className="rounded-md bg-[#007A5A] px-3 py-1 text-[12px] font-semibold text-white transition hover:brightness-95"
+              className="sqc-solidbtn"
             >
               Send anyway
             </button>
@@ -782,14 +778,14 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
                 setSoloPrompt(null);
                 insertMentionTrigger();
               }}
-              className="rounded-md border border-divider px-3 py-1 text-[12px] font-medium text-foreground transition hover:bg-surface-alt"
+              className="sqc-tilebtn"
             >
               Mention someone
             </button>
             <button
               type="button"
               onClick={() => setSoloPrompt(null)}
-              className="ml-auto text-[12px] text-foreground-muted transition hover:text-foreground"
+              className="sqc-textbtn ml-auto"
             >
               Cancel
             </button>
@@ -804,13 +800,9 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
         data-fmt={showFmt ? 'on' : 'off'}
       >
         {recording ? (
-          <div className="p-2">
-            <VoiceRecorder onCancel={() => setRecording(false)} onComplete={handleVoiceComplete} />
-          </div>
+          <VoiceRecorder onCancel={() => setRecording(false)} onComplete={handleVoiceComplete} />
         ) : screenRecording ? (
-          <div className="p-2">
-            <ScreenRecorder onCancel={() => setScreenRecording(false)} onComplete={handleScreenComplete} />
-          </div>
+          <ScreenRecorder onCancel={() => setScreenRecording(false)} onComplete={handleScreenComplete} />
         ) : (
           <>
             {/* Formatting toolbar (WYSIWYG via Tiptap commands) */}
@@ -875,18 +867,9 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
             {/* Bottom action row */}
             <div className="sqc-composer__bottom">
               <div className="sqc-composer__bottom-left">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={uploading}
-                  className="sqc-composer__attach"
-                  title="Attach file"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="9" />
-                    <path d="M12 8v8m4-4H8" />
-                  </svg>
-                </button>
+                <ToolBtn title="Attach a file" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+                  <ChatIcon name="plus" size={18} stroke={2} />
+                </ToolBtn>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -895,51 +878,48 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
                   accept="image/*,audio/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"
                 />
                 <ToolBtn title={showFmt ? 'Hide formatting' : 'Show formatting'} active={showFmt} onClick={() => setShowFmt((v) => !v)}>
-                  <span style={{ fontSize: 13, fontWeight: 700, textDecoration: 'underline', textUnderlineOffset: 2 }}>Aa</span>
+                  <span className="sqc-composer__aa">Aa</span>
                 </ToolBtn>
-                <div className="relative">
+                <span
+                  ref={emojiBtnRef}
+                  className="inline-flex"
+                  // The open picker closes on any outside press; without this the
+                  // same click would close it and then open it again.
+                  onMouseDown={(e) => {
+                    if (showEmoji) e.stopPropagation();
+                  }}
+                >
                   <ToolBtn title="Emoji" onClick={() => setShowEmoji((v) => !v)} active={showEmoji}>
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M15.182 15.182a4.5 4.5 0 01-6.364 0M21 12a9 9 0 11-18 0 9 9 0 0118 0zM9.75 9.75c0 .414-.168.75-.375.75S9 10.164 9 9.75 9.168 9 9.375 9s.375.336.375.75zm5.625 0c0 .414-.168.75-.375.75s-.375-.336-.375-.75.168-.75.375-.75.375.336.375.75z" />
-                    </svg>
+                    <ChatIcon name="smile" />
                   </ToolBtn>
-                  {showEmoji && (
-                    <div className="absolute bottom-[36px] left-0 z-50">
-                      <EmojiPicker onPick={insertEmoji} onClose={() => setShowEmoji(false)} />
-                    </div>
-                  )}
-                </div>
-                <ToolBtn title="Mention" onClick={insertMentionTrigger}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="4" />
-                    <path d="M16 8v5a3 3 0 006 0v-1a10 10 0 10-3.92 7.94" />
-                  </svg>
+                </span>
+                {showEmoji && (
+                  <EmojiPickerPopover
+                    anchor={emojiBtnRef.current?.getBoundingClientRect() ?? null}
+                    onPick={insertEmoji}
+                    onClose={() => setShowEmoji(false)}
+                  />
+                )}
+                <ToolBtn title="Mention someone" onClick={insertMentionTrigger}>
+                  <ChatIcon name="at" />
+                </ToolBtn>
+                <Divider />
+                <ToolBtn title="Create a meeting" onClick={() => openMeetingPanel({ channelId, channelKind: kind })}>
+                  <ChatIcon name="calendar" />
+                </ToolBtn>
+                <ToolBtn title="Record a voice note" onClick={() => setRecording(true)}>
+                  <ChatIcon name="mic" />
+                </ToolBtn>
+                <ToolBtn title="Record your screen" onClick={() => setScreenRecording(true)}>
+                  <ChatIcon name="screen" />
                 </ToolBtn>
                 {hasText && !pendingFile && (
-                  <ToolBtn title="Schedule send" onClick={() => setShowSchedule(true)} active={showSchedule}>
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="12" r="9" />
-                      <path d="M12 7v5l3 2" />
-                    </svg>
-                  </ToolBtn>
+                  <span ref={scheduleBtnRef} className="inline-flex">
+                    <ToolBtn title="Schedule send" onClick={() => setShowSchedule((v) => !v)} active={showSchedule}>
+                      <ChatIcon name="clock" />
+                    </ToolBtn>
+                  </span>
                 )}
-                <Divider />
-                <ToolBtn title="Create meeting" onClick={() => openMeetingPanel({ channelId, channelKind: kind })}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                  </svg>
-                </ToolBtn>
-                <ToolBtn title="Record voice note" onClick={() => setRecording(true)}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
-                  </svg>
-                </ToolBtn>
-                <ToolBtn title="Record screen" onClick={() => setScreenRecording(true)}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="2" y="3" width="20" height="14" rx="2" />
-                    <path d="M8 21h8m-4-4v4" />
-                  </svg>
-                </ToolBtn>
               </div>
 
               <div className="sqc-composer__bottom-right">
@@ -947,14 +927,13 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
                   type="submit"
                   disabled={!canSend}
                   title={pendingFile ? 'Send file' : 'Send'}
+                  aria-label={pendingFile ? 'Send file' : 'Send'}
                   className={`sqc-composer__send${canSend ? ' is-active' : ''}`}
                 >
                   {sending || uploading ? (
                     <span className="text-[11px] font-medium">{uploading ? `${progress}%` : '…'}</span>
                   ) : (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-                    </svg>
+                    <ChatIcon name="send" size={16} stroke={2.2} />
                   )}
                 </button>
               </div>
@@ -963,21 +942,11 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
         )}
       </div>
 
-      {/* Slack-style keyboard hint / schedule confirmation */}
-      {scheduledNote ? (
-        <div className="sqc-composer__hint">{scheduledNote}</div>
-      ) : (
-        (focused || hasText) && !recording && !screenRecording && (
-          <div className="sqc-composer__hint">
-            <strong>Shift + Return</strong> to add a new line
-          </div>
-        )
-      )}
+      {scheduledNote && <div className="sqc-composer__hint" role="status">{scheduledNote}</div>}
 
-      {showSchedule && (
-        <ScheduleSendModal onPick={scheduleMessage} onClose={() => setShowSchedule(false)} />
+      {showSchedule && scheduleBtnRef.current && (
+        <ScheduleSendMenu anchor={scheduleBtnRef.current} onPick={scheduleMessage} onClose={() => setShowSchedule(false)} />
       )}
-
 
       {/* @-mention typeahead — portaled out so it isn't clipped by the composer's overflow */}
       {mentionMenuOpen && composerRect &&
@@ -991,7 +960,7 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
               width: 'min(280px, calc(100vw - 32px))',
               zIndex: 1000,
             }}
-            className="max-h-[260px] overflow-y-auto rounded-[6px] border border-divider bg-surface shadow-lg"
+            className="sqc-portal sqc-menu sqc-mention-menu"
           >
             {mentionLoading && mentionResults.length === 0 ? (
               <div className="px-3 py-2 text-[13px] text-foreground-dim">Searching…</div>
@@ -1007,9 +976,7 @@ const MessageComposer = forwardRef<MessageComposerHandle, Props>(function Messag
                     selectUser(u);
                   }}
                   onMouseEnter={() => setMentionHighlight(i)}
-                  className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] transition ${
-                    i === mentionHighlight ? 'bg-sidebar-hover' : ''
-                  }`}
+                  className={`sqc-menu__item${i === mentionHighlight ? ' is-active' : ''}`}
                 >
                   <div className="flex h-6 w-6 items-center justify-center rounded-full bg-foreground/10 text-[10px] font-semibold text-foreground">
                     {u.avatar_url ? (

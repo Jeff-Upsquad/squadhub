@@ -6,12 +6,14 @@ import api from '../../../services/api';
 import { useAuthStore } from '../../../stores/authStore';
 import { useWorkspaceStore } from '../../../stores/workspaceStore';
 import { sourceFromMessage, useConvertToTaskStore } from '../../../stores/convertToTaskStore';
+import ChatIcon from './ChatIcon';
 import EmojiPicker from './EmojiPicker';
 import ImageLightbox from './ImageLightbox';
 import LinkUnfurlCard from './LinkUnfurlCard';
 import MeetingPollCard from './MeetingPollCard';
 import HuddleCard from './HuddleCard';
 import BotDoubtCard from './BotDoubtCard';
+import VoiceNote from './VoiceNote';
 import { URL_PATTERN, URL_TEST, splitTrailingPunct, toHref } from '../../../lib/urlPattern';
 import { openExternalUrl } from '../../../lib/openExternal';
 import SopBreachReportModal from '../../../components/sop/SopBreachReportModal';
@@ -54,7 +56,7 @@ function mentionNamesOf(message: Message): string[] {
   return (message.mentioned_users || []).map((u) => u.display_name).filter(Boolean);
 }
 
-function renderInline(text: string, keyPrefix: string, inlineRe: RegExp) {
+function renderInline(text: string, keyPrefix: string, inlineRe: RegExp, selfName?: string) {
   const parts = text.split(inlineRe);
   return parts.map((part, i) => {
     const key = `${keyPrefix}-${i}`;
@@ -96,7 +98,8 @@ function renderInline(text: string, keyPrefix: string, inlineRe: RegExp) {
       );
     }
     if (part.startsWith('@')) {
-      const isSelf = SELF_MENTIONS.has(part.toLowerCase());
+      const isSelf =
+        SELF_MENTIONS.has(part.toLowerCase()) || (!!selfName && part.toLowerCase() === `@${selfName.toLowerCase()}`);
       return (
         <span key={key} className={`sqc-mention${isSelf ? ' sqc-mention--self' : ''}`}>
           {part}
@@ -128,7 +131,7 @@ function isQuote(line: string) {
   return line.startsWith('> ') || line === '>';
 }
 
-function renderContent(text: string, mentionNames: string[] = []) {
+function renderContent(text: string, mentionNames: string[] = [], selfName?: string) {
   const inlineRe = buildInlineRe(mentionNames);
   const lines = text.split('\n');
   const blocks: React.ReactNode[] = [];
@@ -163,7 +166,7 @@ function renderContent(text: string, mentionNames: string[] = []) {
         <blockquote key={`b${bk++}`} className="sqc-quote">
           {items.map((l, j) => (
             <Fragment key={j}>
-              {renderInline(l, `q${bk}-${j}`, inlineRe)}
+              {renderInline(l, `q${bk}-${j}`, inlineRe, selfName)}
               {j < items.length - 1 && <br />}
             </Fragment>
           ))}
@@ -181,7 +184,7 @@ function renderContent(text: string, mentionNames: string[] = []) {
       }
       blocks.push(
         <ul key={`b${bk++}`} className="sqc-list">
-          {items.map((l, j) => <li key={j}>{renderInline(l, `ul${bk}-${j}`, inlineRe)}</li>)}
+          {items.map((l, j) => <li key={j}>{renderInline(l, `ul${bk}-${j}`, inlineRe, selfName)}</li>)}
         </ul>,
       );
       continue;
@@ -196,7 +199,7 @@ function renderContent(text: string, mentionNames: string[] = []) {
       }
       blocks.push(
         <ol key={`b${bk++}`} className="sqc-list">
-          {items.map((l, j) => <li key={j}>{renderInline(l, `ol${bk}-${j}`, inlineRe)}</li>)}
+          {items.map((l, j) => <li key={j}>{renderInline(l, `ol${bk}-${j}`, inlineRe, selfName)}</li>)}
         </ol>,
       );
       continue;
@@ -218,7 +221,7 @@ function renderContent(text: string, mentionNames: string[] = []) {
       <p key={`b${bk++}`} className="sqc-paragraph">
         {para.map((l, j) => (
           <Fragment key={j}>
-            {renderInline(l, `p${bk}-${j}`, inlineRe)}
+            {renderInline(l, `p${bk}-${j}`, inlineRe, selfName)}
             {j < para.length - 1 && <br />}
           </Fragment>
         ))}
@@ -226,15 +229,6 @@ function renderContent(text: string, mentionNames: string[] = []) {
     );
   }
   return blocks;
-}
-
-// ---- Date separator ----
-export function DateSeparator({ date }: { date: string }) {
-  return (
-    <div className="sqc-day-divider">
-      <div className="sqc-day-divider__label">{date}</div>
-    </div>
-  );
 }
 
 // ---- CRM activity lines ----
@@ -348,7 +342,7 @@ function ReactionsRow({
 }: {
   message: Message;
   onToggle: (emoji: string) => void;
-  onOpenPicker: () => void;
+  onOpenPicker: (anchor: HTMLElement) => void;
 }) {
   const meId = useAuthStore((s) => s.user?.id);
   const reactions = message.reactions || [];
@@ -380,6 +374,7 @@ function ReactionsRow({
               type="button"
               onClick={() => onToggle(emoji)}
               className={`sqc-reaction${mine ? ' is-mine' : ''}`}
+              aria-pressed={mine}
               title={mine ? 'Click to remove your reaction' : 'Click to add your reaction'}
             >
               <span className="sqc-reaction__emoji">{emoji}</span>
@@ -393,58 +388,72 @@ function ReactionsRow({
           </span>
         );
       })}
-      <button type="button" onClick={onOpenPicker} className="sqc-reaction__add" title="Add reaction">
-        <svg className="h-[14px] w-[14px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M15.182 15.182a4.5 4.5 0 01-6.364 0M21 12a9 9 0 11-18 0 9 9 0 0118 0zM9.75 9.75c0 .414-.168.75-.375.75S9 10.164 9 9.75 9.168 9 9.375 9s.375.336.375.75zm5.625 0c0 .414-.168.75-.375.75s-.375-.336-.375-.75.168-.75.375-.75.375.336.375.75z" />
-        </svg>
+      <button
+        type="button"
+        onClick={(e) => onOpenPicker(e.currentTarget)}
+        className="sqc-reaction__add"
+        title="Add reaction"
+        aria-label="Add reaction"
+      >
+        <ChatIcon name="smile" size={15} />
       </button>
     </div>
   );
 }
 
 // ---- Hover actions toolbar ----
+const QUICK_REACTIONS = ['👍', '✅', '🔥'];
+
 function HoverActions({
+  myReactions,
+  onReact,
   onAddReaction,
   onReplyInThread,
   onMore,
-  showMore,
   emojiRef,
   moreRef,
 }: {
+  /** Emoji I've already reacted with. Omit to leave out the quick reactions. */
+  myReactions?: Set<string>;
+  onReact: (emoji: string) => void;
   onAddReaction: () => void;
   onReplyInThread?: () => void;
-  onMore?: () => void;
-  showMore?: boolean;
+  onMore: () => void;
   emojiRef?: React.RefObject<HTMLButtonElement | null>;
   moreRef?: React.RefObject<HTMLButtonElement | null>;
 }) {
   return (
-    <div className="sqc-msg__hover" onClick={(e) => e.stopPropagation()}>
-      <button type="button" title="Mark as complete">
-        <span style={{ fontSize: 14 }}>✓</span>
+    <div className="sqc-msg__hover" role="toolbar" aria-label="Message actions" onClick={(e) => e.stopPropagation()}>
+      {myReactions && QUICK_REACTIONS.map((emoji) => (
+        <button
+          key={emoji}
+          type="button"
+          className="sqc-msg__quick"
+          aria-pressed={myReactions.has(emoji)}
+          title={myReactions.has(emoji) ? `Remove ${emoji}` : `React with ${emoji}`}
+          onClick={() => onReact(emoji)}
+        >
+          {emoji}
+        </button>
+      ))}
+      <button ref={emojiRef} type="button" onClick={onAddReaction} title="Add reaction" aria-label="Add reaction">
+        <ChatIcon name="smile" />
       </button>
-      <button ref={emojiRef} type="button" onClick={onAddReaction} title="Add reaction">
-        <svg className="h-[14px] w-[14px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M15.182 15.182a4.5 4.5 0 01-6.364 0M21 12a9 9 0 11-18 0 9 9 0 0118 0zM9.75 9.75c0 .414-.168.75-.375.75S9 10.164 9 9.75 9.168 9 9.375 9s.375.336.375.75zm5.625 0c0 .414-.168.75-.375.75s-.375-.336-.375-.75.168-.75.375-.75.375.336.375.75z" />
-        </svg>
-      </button>
+      {myReactions && <i className="sqc-msg__hover-rule" />}
       {onReplyInThread && (
-        <button type="button" onClick={onReplyInThread} title="Reply in thread">
-          <svg className="h-[14px] w-[14px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M20.25 8.511c.884.284 1.5 1.128 1.5 2.097v4.286c0 1.136-.847 2.1-1.98 2.193-.34.027-.68.052-1.02.072v3.091l-3-3c-1.354 0-2.694-.055-4.02-.163a2.115 2.115 0 01-.825-.242m9.345-8.334a2.126 2.126 0 00-.476-.095 48.64 48.64 0 00-8.048 0c-1.131.094-1.976 1.057-1.976 2.192v4.286c0 .837.46 1.58 1.155 1.951m9.345-8.334V6.637c0-1.621-1.152-3.026-2.76-3.235A48.455 48.455 0 0011.25 3c-2.115 0-4.198.137-6.24.402-1.608.209-2.76 1.614-2.76 3.235v6.226c0 1.621 1.152 3.026 2.76 3.235.577.075 1.157.14 1.74.194V21l4.155-4.155" />
-          </svg>
+        <button type="button" onClick={onReplyInThread} title="Reply in thread" aria-label="Reply in thread">
+          <ChatIcon name="reply" />
         </button>
       )}
-      <button type="button" title="Save">
-        <svg className="h-[14px] w-[14px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0111.186 0z" />
-        </svg>
+      <button type="button" title="Save" aria-label="Save">
+        <ChatIcon name="save" />
       </button>
-      {showMore && (
-        <button ref={moreRef} type="button" onClick={onMore} title="More">
-          <span style={{ fontSize: 16, lineHeight: 0.7 }}>⋯</span>
-        </button>
-      )}
+      <button type="button" title="Mark as complete" aria-label="Mark as complete">
+        <ChatIcon name="check" stroke={2} />
+      </button>
+      <button ref={moreRef} type="button" onClick={onMore} title="More" aria-label="More">
+        <ChatIcon name="dots" />
+      </button>
     </div>
   );
 }
@@ -478,12 +487,12 @@ function MessageActionMenu({
 }) {
   const menuStyle = useMemo<React.CSSProperties>(() => {
     if (!anchor || typeof window === 'undefined') return { visibility: 'hidden' };
-    const estimatedH = 200; // up to 5 menu items + divider + vertical padding
+    const estimatedH = 226; // up to 5 menu items + divider + vertical padding
     const spaceBelow = window.innerHeight - anchor.bottom;
     const spaceAbove = anchor.top;
     const openUpward = spaceBelow < estimatedH && spaceAbove > spaceBelow;
     // Right-align to the ⋯ button, but never let the menu cross either edge.
-    const right = Math.max(8, Math.min(window.innerWidth - anchor.right, window.innerWidth - 168));
+    const right = Math.max(8, Math.min(window.innerWidth - anchor.right, window.innerWidth - 220));
     return {
       position: 'fixed',
       ...(openUpward ? { bottom: window.innerHeight - anchor.top + 6 } : { top: anchor.bottom + 6 }),
@@ -501,37 +510,32 @@ function MessageActionMenu({
       {/* click-away backdrop */}
       <div style={{ position: 'fixed', inset: 0, zIndex: 99 }} onClick={onClose} />
       <div
-        className="min-w-[160px] overflow-hidden rounded-[8px] border border-[var(--sh-border)] bg-[var(--sh-bg)] py-1 shadow-lg"
+        className="sqc-portal sqc-menu"
         style={menuStyle}
         onClick={(e) => e.stopPropagation()}
         role="menu"
       >
-        <button type="button" className="sqc-msg__menu-item" onClick={onConvertToTask} role="menuitem">
-          Convert to task
+        <button type="button" className="sqc-menu__item" onClick={onConvertToTask} role="menuitem">
+          <ChatIcon name="task" size={16} /> Convert to task
         </button>
         {canEdit && (
-          <button type="button" className="sqc-msg__menu-item" onClick={onEdit} role="menuitem">
-            Edit
+          <button type="button" className="sqc-menu__item" onClick={onEdit} role="menuitem">
+            <ChatIcon name="edit" size={16} /> Edit
           </button>
         )}
         {canViewHistory && (
-          <button type="button" className="sqc-msg__menu-item" onClick={onHistory} role="menuitem">
-            Edit history
+          <button type="button" className="sqc-menu__item" onClick={onHistory} role="menuitem">
+            <ChatIcon name="clock" size={16} /> Edit history
           </button>
         )}
         {canDelete && (
-          <button
-            type="button"
-            className="sqc-msg__menu-item sqc-msg__menu-item--danger"
-            onClick={onDelete}
-            role="menuitem"
-          >
-            Delete
+          <button type="button" className="sqc-menu__item is-danger" onClick={onDelete} role="menuitem">
+            <ChatIcon name="close" size={16} /> Delete
           </button>
         )}
-        <div className="my-1 border-t border-[var(--sh-hair)]" />
-        <button type="button" className="sqc-msg__menu-item text-red-600" onClick={onReport} role="menuitem">
-          🚩 Report SOP breach
+        <hr />
+        <button type="button" className="sqc-menu__item is-danger" onClick={onReport} role="menuitem">
+          <ChatIcon name="flag" size={16} /> Report SOP breach
         </button>
       </div>
     </>,
@@ -540,7 +544,7 @@ function MessageActionMenu({
 }
 
 // ---- Emoji picker popover (portaled, clip-proof like MessageActionMenu) ----
-function EmojiPickerPopover({
+export function EmojiPickerPopover({
   anchor,
   onPick,
   onClose,
@@ -572,7 +576,7 @@ function EmojiPickerPopover({
   if (typeof document === 'undefined') return null;
 
   return createPortal(
-    <div style={pickerStyle}>
+    <div style={pickerStyle} className="sqc-portal" data-sqc-pop>
       <EmojiPicker onPick={onPick} onClose={onClose} />
     </div>,
     document.body,
@@ -702,13 +706,12 @@ function ImageAttachment({ src, alt }: { src: string; alt: string }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="mt-2 block max-w-[480px] cursor-zoom-in"
+        className="sqc-image"
         title="Click to view"
       >
         <img
           src={src}
           alt={alt}
-          className="max-h-[360px] w-auto max-w-full rounded-[8px] border border-[var(--sh-border)] object-contain"
           loading="lazy"
         />
       </button>
@@ -727,14 +730,7 @@ function AttachmentBlock({ message }: { message: Message }) {
   }
 
   if (message.type === 'audio' || mime.startsWith('audio/')) {
-    return (
-      <div className="mt-2 flex items-center gap-3 rounded-[8px] border border-[var(--sh-border)] bg-[var(--sh-bg-soft)] p-2">
-        <audio controls src={message.file_url} className="h-8" />
-        {message.duration_ms && (
-          <span className="text-[12px] text-[var(--sh-text-2)]">{fmtDuration(message.duration_ms)}</span>
-        )}
-      </div>
-    );
+    return <VoiceNote src={message.file_url} id={message.id} durationMs={message.duration_ms} />;
   }
 
   if (message.type === 'video' || mime.startsWith('video/')) {
@@ -742,75 +738,58 @@ function AttachmentBlock({ message }: { message: Message }) {
       <video
         controls
         src={message.file_url}
-        className="mt-2 max-h-[360px] max-w-[480px] rounded-[8px] border border-[var(--sh-border)]"
+        className="sqc-video"
       />
     );
   }
 
-  // Documents and generic files render as a Slack-style card: a "TYPE ⌄"
-  // collapse toggle, then [icon · bold name · type], with an inline preview
-  // below for PDFs.
+  // Documents and generic files render as a card: [type badge · name · size],
+  // with a collapsible inline preview below for PDFs.
   return <FileCard message={message} />;
 }
 
-const FILE_KIND: Record<string, { label: string; iconClass: string }> = {
-  pdf: { label: 'PDF', iconClass: '' },
-  doc: { label: 'Word', iconClass: 'sqc-file-card__icon--doc' },
-  docx: { label: 'Word', iconClass: 'sqc-file-card__icon--doc' },
-  xls: { label: 'Excel', iconClass: 'sqc-file-card__icon--sheet' },
-  xlsx: { label: 'Excel', iconClass: 'sqc-file-card__icon--sheet' },
-  csv: { label: 'CSV', iconClass: 'sqc-file-card__icon--sheet' },
-  ppt: { label: 'PowerPoint', iconClass: 'sqc-file-card__icon--doc' },
-  pptx: { label: 'PowerPoint', iconClass: 'sqc-file-card__icon--doc' },
-  zip: { label: 'Zip', iconClass: 'sqc-file-card__icon--zip' },
-  txt: { label: 'Text', iconClass: 'sqc-file-card__icon--generic' },
-};
+// Short label for the file badge ("PDF", "XLSX", "ZIP").
+function fileBadge(name: string | null | undefined, isPdf: boolean) {
+  if (isPdf) return 'PDF';
+  const ext = (name || '').includes('.') ? name!.split('.').pop()! : '';
+  return ext && ext.length <= 4 ? ext.toUpperCase() : 'FILE';
+}
 
 function FileCard({ message }: { message: Message }) {
   const [collapsed, setCollapsed] = useState(false);
   const isPdf = (message.file_mime || '') === 'application/pdf';
-  const ext = (message.file_name || '').split('.').pop()?.toLowerCase() || '';
-  const kind = isPdf
-    ? FILE_KIND.pdf
-    : FILE_KIND[ext] || { label: ext ? ext.toUpperCase() : 'File', iconClass: 'sqc-file-card__icon--generic' };
   const size = fmtBytes(message.file_size);
 
   return (
-    <div>
-      <button
-        type="button"
-        className="sqc-file-toggle"
-        data-collapsed={collapsed ? 'true' : 'false'}
-        onClick={() => setCollapsed((v) => !v)}
-        title={collapsed ? 'Show file' : 'Hide file'}
-      >
-        {kind.label}
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-        </svg>
-      </button>
-      {!collapsed && (
-        <div className="sqc-file-card">
-          <a className="sqc-file-card__head" href={message.file_url!} target="_blank" rel="noopener noreferrer">
-            <span className={`sqc-file-card__icon ${kind.iconClass}`}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M14 3v4a1 1 0 001 1h4M17 21H7a2 2 0 01-2-2V5a2 2 0 012-2h7l5 5v11a2 2 0 01-2 2z" />
-              </svg>
-            </span>
-            <span className="flex min-w-0 flex-col">
-              <span className="sqc-file-card__name">{message.file_name || 'attachment'}</span>
-              <span className="sqc-file-card__type">{kind.label}{size ? ` · ${size}` : ''}</span>
-            </span>
-          </a>
-          {isPdf && (
-            <div className="sqc-file-card__preview">
-              <object data={message.file_url!} type="application/pdf">
-                <a href={message.file_url!} target="_blank" rel="noopener noreferrer" className="sqc-link block p-3 underline">
-                  Open PDF
-                </a>
-              </object>
-            </div>
-          )}
+    <div className="sqc-file-card">
+      <div className="sqc-file-card__head">
+        <a href={message.file_url!} target="_blank" rel="noopener noreferrer" title="Open file">
+          <span className="sqc-file-card__badge">{fileBadge(message.file_name, isPdf)}</span>
+          <span className="sqc-file-card__meta">
+            <span className="sqc-file-card__name">{message.file_name || 'attachment'}</span>
+            {size && <span className="sqc-file-card__size">{size}</span>}
+          </span>
+        </a>
+        {isPdf && (
+          <button
+            type="button"
+            className="sqc-iconbtn sqc-file-card__fold"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((v) => !v)}
+            title={collapsed ? 'Show the preview' : 'Hide the preview'}
+            aria-label={collapsed ? 'Show the preview' : 'Hide the preview'}
+          >
+            <ChatIcon name="down" size={15} stroke={2.1} />
+          </button>
+        )}
+      </div>
+      {isPdf && !collapsed && (
+        <div className="sqc-file-card__preview">
+          <object data={message.file_url!} type="application/pdf">
+            <a href={message.file_url!} target="_blank" rel="noopener noreferrer" className="sqc-link block p-3">
+              Open PDF
+            </a>
+          </object>
         </div>
       )}
     </div>
@@ -838,47 +817,45 @@ function ParticipantAvatar({ p }: { p: ThreadParticipant }) {
 function fmtReplyTime(iso?: string | null) {
   if (!iso) return '';
   const d = new Date(iso);
-  const now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
-  const isYesterday = d.toDateString() === yesterday.toDateString();
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  if (sameDay) return `Today at ${time}`;
-  if (isYesterday) return `Yesterday at ${time}`;
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' at ' + time;
+  if (d.toDateString() === new Date().toDateString()) return `Last at ${time}`;
+  if (d.toDateString() === yesterday.toDateString()) return `Last yesterday at ${time}`;
+  return `Last on ${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} at ${time}`;
 }
 
 function ThreadFoot({
   replyCount,
   participants,
   lastReplyAt,
+  open,
   onClick,
 }: {
   replyCount: number;
+  open?: boolean;
   participants?: ThreadParticipant[];
   lastReplyAt?: string | null;
   onClick: () => void;
 }) {
   return (
-    <button type="button" onClick={onClick} className="sqc-thread-foot">
-      {participants && participants.length > 0 && (
-        <div className="sqc-thread-foot__avs">
-          {participants.slice(0, 4).map((p) => (
-            <ParticipantAvatar key={p.id} p={p} />
-          ))}
-        </div>
-      )}
+    <button
+      type="button"
+      onClick={onClick}
+      className="sqc-thread-foot"
+      aria-expanded={!!open}
+      title={open ? 'Close thread' : 'Open thread'}
+    >
+      <span className="sqc-thread-foot__avs">
+        {(participants || []).slice(0, 3).map((p) => (
+          <ParticipantAvatar key={p.id} p={p} />
+        ))}
+      </span>
       <span className="sqc-thread-foot__count">
         {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
       </span>
       {lastReplyAt && <span className="sqc-thread-foot__last">{fmtReplyTime(lastReplyAt)}</span>}
-      <span className="sqc-thread-foot__view">View thread</span>
-      <span className="sqc-thread-foot__chev">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-        </svg>
-      </span>
+      <ChatIcon name="right" size={14} stroke={2.1} />
     </button>
   );
 }
@@ -892,6 +869,9 @@ interface ThreadMeta {
 interface Props {
   message: Message;
   onOpenThread?: () => void;
+  /** With threadOpen, lets the reply footer close the thread it opened. */
+  onCloseThread?: () => void;
+  threadOpen?: boolean;
   inThread?: boolean;
   grouped?: boolean;
   threadMeta?: ThreadMeta;
@@ -901,7 +881,8 @@ interface Props {
   animateIn?: boolean;
 }
 
-export default function MessageBubble({ message, onOpenThread, inThread, grouped, threadMeta, highlighted, animateIn }: Props) {
+export default function MessageBubble(props: Props) {
+  const { message, highlighted, animateIn } = props;
   // CRM-mirrored activity rows render as system lines, not chat bubbles.
   // (Branch lives in this hook-free wrapper so ChatMessageBubble's hooks
   // always run unconditionally.)
@@ -909,10 +890,20 @@ export default function MessageBubble({ message, onOpenThread, inThread, grouped
   if (activity) {
     return <ActivityRow message={message} meta={activity} highlighted={highlighted} animateIn={animateIn} />;
   }
-  return <ChatMessageBubble {...{ message, onOpenThread, inThread, grouped, threadMeta, highlighted, animateIn }} />;
+  return <ChatMessageBubble {...props} />;
 }
 
-function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGrouped, threadMeta, highlighted, animateIn }: Props) {
+function ChatMessageBubble({
+  message,
+  onOpenThread,
+  onCloseThread,
+  threadOpen,
+  inThread,
+  grouped: rawGrouped,
+  threadMeta,
+  highlighted,
+  animateIn,
+}: Props) {
   const isGrouped = message.metadata?.kind === 'bot_doubt' ? false : rawGrouped;
   const queryClient = useQueryClient();
   const [showPicker, setShowPicker] = useState(false);
@@ -942,6 +933,11 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
     }
   };
 
+  const myReactions = useMemo(
+    () => new Set((message.reactions || []).filter((r) => r.user_id === meId).map((r) => r.emoji)),
+    [message.reactions, meId],
+  );
+  const myName = useAuthStore((s) => s.user?.display_name) || undefined;
   const isAdmin = useAuthStore((s) => s.user?.is_admin) ?? false;
   const openConvertToTask = useConvertToTaskStore((s) => s.open);
   const convertContextLabel = useWorkspaceStore((s) => {
@@ -962,8 +958,8 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
 
   // Capture the trigger button's viewport rect when opening a popover so the
   // menu can be rendered via portal with position:fixed (clip-proof).
-  const captureRect = (ref: React.RefObject<HTMLButtonElement | null>) => {
-    const r = ref.current?.getBoundingClientRect();
+  const captureRect = (el: HTMLElement | null) => {
+    const r = el?.getBoundingClientRect();
     return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right } : null;
   };
 
@@ -976,8 +972,6 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
   const canEdit = isOwn && message.type === 'text' && withinWindow;
   const canDelete = isOwn && withinWindow;
   const canViewHistory = isAdmin;
-  // SOP report is always available — anyone can flag anyone else's chat breach.
-  const showMore = true;
   const [showReport, setShowReport] = useState(false);
   const [flagDetail, setFlagDetail] = useState<any>(null);
 
@@ -1037,11 +1031,6 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
     ?? (message as unknown as { last_reply_at?: string | null }).last_reply_at
     ?? null;
   const showThreadBar = !inThread && replyCount > 0 && onOpenThread;
-  const isMentioned = useMemo(() => {
-    if (!message.mentions || !meId) return false;
-    return message.mentions.includes(meId);
-  }, [message.mentions, meId]);
-
   // Stable avatar gradient when there's no avatar_url
   const avatarBg = useMemo(() => {
     if (sender?.avatar_url) return undefined;
@@ -1060,45 +1049,28 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
 
     return (
       <div
-        className={`group relative mx-4 my-1 flex items-center justify-between gap-3 rounded-lg border border-divider/60 bg-surface-alt/40 px-3 py-1.5 text-xs text-foreground-muted shadow-2xs backdrop-blur-xs transition hover:border-divider hover:bg-surface-alt/80 hover:text-foreground cursor-pointer ${
-          highlighted ? 'sqc-msg--highlight' : ''
-        }`}
+        className={`sqc-activity sqc-activity--closed${highlighted ? ' is-search-hit' : ''}`}
         data-message-id={message.id}
         onClick={onOpenThread}
         title="Closed bot doubt — click to view thread"
       >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-            <svg className="h-3 w-3" viewBox="0 0 20 20" fill="currentColor">
-              <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-            </svg>
-          </span>
-          <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-foreground-muted border border-divider/40 shrink-0">
-            Closed
-          </span>
-          <span className="font-semibold text-foreground truncate shrink-0 max-w-[120px]">
-            {sender?.display_name || 'Squad Bot'}
-          </span>
-          <span className="text-divider-subtle shrink-0">•</span>
-          <span className="truncate text-foreground-muted flex-1 min-w-0">
+        <div className="sqc-activity__gutter">
+          <span className="sqc-activity__icon"><ChatIcon name="check" size={12} stroke={2.6} /></span>
+        </div>
+        <div className="sqc-activity__body">
+          <span className="sqc-activity__text">
+            Closed · <strong>{sender?.display_name || 'Squad Bot'}</strong>:{' '}
             {message.content || (message.metadata?.question as string) || 'Bot doubt'}
           </span>
-        </div>
-
-        <div className="flex items-center gap-2.5 shrink-0 text-[11px]">
           {replyCount > 0 && (
-            <span className="inline-flex items-center gap-1 font-medium text-foreground-muted">
-              💬 {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
-            </span>
-          )}
-          {lastReplyAt && (
-            <span className="hidden sm:inline text-foreground-muted/70">
-              {fmtReplyTime(lastReplyAt)}
+            <span className="sqc-activity__time" title={fmtReplyTime(lastReplyAt)}>
+              {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
             </span>
           )}
           {doubtId && channelId && (
             <button
               type="button"
+              className="sqc-activity__btn"
               onClick={async (e) => {
                 e.stopPropagation();
                 try {
@@ -1109,16 +1081,21 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
                   console.error('Failed to reopen:', err);
                 }
               }}
-              className="opacity-0 group-hover:opacity-100 rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground-muted hover:bg-surface hover:text-foreground transition border border-divider/40"
               title="Reopen this conversation"
             >
               Reopen
             </button>
           )}
-          <span className="inline-flex items-center gap-1 rounded bg-surface/70 px-2 py-0.5 text-xs font-medium text-foreground hover:bg-surface shadow-2xs transition">
-            <span>View</span>
-            <span className="text-[10px]">↗</span>
-          </span>
+          <button
+            type="button"
+            className="sqc-activity__btn is-tile"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenThread?.();
+            }}
+          >
+            View
+          </button>
         </div>
       </div>
     );
@@ -1127,25 +1104,26 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
   const cls =
     'sqc-msg' +
     (isGrouped ? ' is-grouped' : '') +
-    (isMentioned ? ' is-mentioned' : '') +
+    (showThreadBar ? ' has-thread' : '') +
     (highlighted ? ' is-search-hit' : '') +
     (animateIn ? ' is-live-arrival' : '');
 
   return (
-    <div className={cls} data-message-id={message.id}>
+    <div className={cls} data-message-id={message.id} data-on={menuOpen || showPicker || undefined}>
       <HoverActions
+        myReactions={inThread ? undefined : myReactions}
+        onReact={toggleReaction}
         emojiRef={emojiBtnRef}
         moreRef={moreBtnRef}
         onAddReaction={() => {
-          setPickerAnchor(captureRect(emojiBtnRef));
+          setPickerAnchor(captureRect(emojiBtnRef.current));
           setShowPicker(true);
         }}
         onReplyInThread={!inThread && onOpenThread ? onOpenThread : undefined}
         onMore={() => {
-          setMenuAnchor(captureRect(moreBtnRef));
+          setMenuAnchor(captureRect(moreBtnRef.current));
           setMenuOpen((v) => !v);
         }}
-        showMore={showMore}
       />
       {menuOpen && (
         <MessageActionMenu
@@ -1210,7 +1188,7 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
           <div className="sqc-msg__header">
             <span className="sqc-msg__author">{sender?.display_name || 'Unknown'}</span>
             {(message.metadata?.kind === 'bot_doubt' || sender?.display_name === 'Squad Bot') && (
-              <span className="sqc-msg__author-role">BOT</span>
+              <span className="sqc-msg__author-role">Bot</span>
             )}
             <span className="sqc-msg__time">{time}</span>
           </div>
@@ -1223,17 +1201,17 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
               value={draft}
               autoFocus
               placeholder="Edit message…"
-              rows={3}
+              rows={1}
               ref={(el) => {
                 if (el) {
                   el.style.height = 'auto';
-                  el.style.height = `${Math.min(220, Math.max(64, el.scrollHeight))}px`;
+                  el.style.height = `${Math.min(220, Math.max(42, el.scrollHeight))}px`;
                 }
               }}
               onChange={(e) => {
                 setDraft(e.target.value);
                 e.target.style.height = 'auto';
-                e.target.style.height = `${Math.min(220, Math.max(64, e.target.scrollHeight))}px`;
+                e.target.style.height = `${Math.min(220, Math.max(42, e.target.scrollHeight))}px`;
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -1246,28 +1224,21 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
                 }
               }}
             />
-            {actionError && <div className="sqc-msg__edit-error sqc-msg__edit-error--inside">{actionError}</div>}
-            <div className="sqc-msg__edit-actions">
-              <span className="sqc-msg__edit-hint">
-                <kbd>Enter</kbd> to save · <kbd>Esc</kbd> to cancel
-              </span>
+            {actionError && <div className="sqc-msg__edit-error">{actionError}</div>}
+            <div className="sqc-msg__edit-hint">
+              Enter to{' '}
+              <button type="button" onClick={saveEdit} disabled={busy || !draft.trim()}>
+                {busy ? 'saving…' : 'save'}
+              </button>
+              , Esc to{' '}
               <button
                 type="button"
-                className="sqc-msg__edit-btn"
                 onClick={() => {
                   setEditing(false);
                   setActionError('');
                 }}
               >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="sqc-msg__edit-btn sqc-msg__edit-btn--primary"
-                onClick={saveEdit}
-                disabled={busy || !draft.trim()}
-              >
-                {busy ? 'Saving…' : 'Save'}
+                cancel
               </button>
             </div>
           </div>
@@ -1276,7 +1247,7 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
           // the card itself says everything.
           message.content && !message.huddle_id && (
             <div className="sqc-msg__content">
-              {renderContent(message.content, mentionNamesOf(message))}
+              {renderContent(message.content, mentionNamesOf(message), myName)}
               {editedAt && (
                 <span className="sqc-msg__edited" title={`Edited ${new Date(editedAt).toLocaleString()}`}>
                   {' '}(edited)
@@ -1295,14 +1266,22 @@ function ChatMessageBubble({ message, onOpenThread, inThread, grouped: rawGroupe
         {message.unfurl && <LinkUnfurlCard unfurl={message.unfurl} />}
         <AttachmentBlock message={message} />
 
-        <ReactionsRow message={message} onToggle={toggleReaction} onOpenPicker={() => setShowPicker(true)} />
+        <ReactionsRow
+          message={message}
+          onToggle={toggleReaction}
+          onOpenPicker={(el) => {
+            setPickerAnchor(captureRect(el));
+            setShowPicker(true);
+          }}
+        />
 
         {showThreadBar && (
           <ThreadFoot
             replyCount={replyCount}
             participants={threadParticipants}
             lastReplyAt={lastReplyAt}
-            onClick={onOpenThread!}
+            open={threadOpen}
+            onClick={threadOpen && onCloseThread ? onCloseThread : onOpenThread!}
           />
         )}
       </div>
