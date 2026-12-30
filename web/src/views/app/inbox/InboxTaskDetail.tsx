@@ -51,9 +51,6 @@ export default function InboxTaskDetail({
   const addComment = useAddComment(taskId);
   const updateTask = useUpdateTask((task as any)?.list_id || null);
 
-  const [reminderError, setReminderError] = useState('');
-  const [snoozing, setSnoozing] = useState(false);
-  const [snoozeMinutes, setSnoozeMinutes] = useState(10);
   const [text, setText] = useState('');
   const [mentions, setMentions] = useState<string[]>([]);
 
@@ -149,20 +146,9 @@ export default function InboxTaskDetail({
         </button>
       </div>
 
-      {reminderNotification && !isDone && <div style={{ padding: '12px 20px', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-        <select aria-label="Snooze duration" value={snoozeMinutes} onChange={e => setSnoozeMinutes(Number(e.target.value))} style={{ background: 'var(--surface)', color: 'var(--sh-ink)', padding: 6 }}>{[5,10,15,30,60,1440].map(m => <option key={m} value={m}>{m === 1440 ? '1 day' : `${m} minutes`}</option>)}</select>
-        <button disabled={snoozing} className="top-btn ghost-border" onClick={async () => {
-          setSnoozing(true); setReminderError('');
-          try {
-            await api.post(`/pm/tasks/${taskId}/reminder-action`, { notification_id: reminderNotification.id, action: 'snooze', minutes: snoozeMinutes });
-            void queryClient.invalidateQueries({ queryKey: ['task', taskId] });
-            void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-            void queryClient.invalidateQueries({ queryKey: ['my-tasks'] });
-          } catch (e: any) { setReminderError(e.response?.data?.error || 'Could not snooze reminder'); }
-          finally { setSnoozing(false); }
-        }}>Snooze reminder</button>
-        {reminderError && <p role="alert" style={{ color: '#ef4444', fontSize: 12 }}>{reminderError}</p>}
-      </div>}
+      {reminderNotification && !isDone && (
+        <InboxTaskReminder key={reminderNotification.id} taskId={taskId} notificationId={reminderNotification.id} />
+      )}
 
       <div className="th-scroll">
         {assignees.length > 0 && (
@@ -244,6 +230,30 @@ export default function InboxTaskDetail({
           placeholder="Reply… use @ to mention"
         />
       </div>
+    </div>
+  );
+}
+
+export function InboxTaskReminder({ taskId, notificationId }: { taskId: string; notificationId: string }) {
+  const queryClient = useQueryClient();
+  const [reminderError, setReminderError] = useState('');
+  const [snoozing, setSnoozing] = useState(false);
+  const [snoozeMinutes, setSnoozeMinutes] = useState(10);
+
+  return (
+    <div style={{ padding: '12px 20px', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+      <select aria-label="Snooze duration" value={snoozeMinutes} onChange={e => setSnoozeMinutes(Number(e.target.value))} style={{ background: 'var(--surface)', color: 'var(--sh-ink)', padding: 6 }}>{[5,10,15,30,60,1440].map(m => <option key={m} value={m}>{m === 1440 ? '1 day' : `${m} minutes`}</option>)}</select>
+      <button type="button" disabled={snoozing} className="top-btn ghost-border" onClick={async () => {
+        setSnoozing(true); setReminderError('');
+        try {
+          await api.post(`/pm/tasks/${taskId}/reminder-action`, { notification_id: notificationId, action: 'snooze', minutes: snoozeMinutes });
+          void queryClient.invalidateQueries({ queryKey: ['task', taskId] });
+          void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+          void queryClient.invalidateQueries({ queryKey: ['my-tasks'] });
+        } catch (e: any) { setReminderError(e.response?.data?.error || 'Could not snooze reminder'); }
+        finally { setSnoozing(false); }
+      }}>Snooze reminder</button>
+      {reminderError && <p role="alert" style={{ color: '#ef4444', fontSize: 12 }}>{reminderError}</p>}
     </div>
   );
 }
