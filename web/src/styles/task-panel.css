@@ -187,6 +187,14 @@
   --sh-ink: #F5F5F5; --sh-ink-2: #D5D8DA; --sh-ink-4: #7F8589; --sh-hair: rgba(255,255,255,.12);
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.15), inset 0 1px 0 rgba(255,255,255,.2), -30px 40px 90px -20px #000;
 }
+.task-panel-embed { position: relative; flex: 1; min-height: 0; }
+.task-panel-embed > .tdx-embedded {
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  border-radius: 0;
+  box-shadow: none;
+}
 /* Fine grain over the panel background, behind the content. */
 .tdx::before {
   content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; opacity: .09; pointer-events: none;

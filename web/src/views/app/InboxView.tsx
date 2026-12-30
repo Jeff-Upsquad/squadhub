@@ -5,10 +5,12 @@ import api from '../../services/api';
 import { usePMStore } from '../../stores/pmStore';
 import { useWorkspaceStore, type ChatKind } from '../../stores/workspaceStore';
 import type { HomeView } from '../../layouts/MainLayout';
-import InboxTaskDetail from './inbox/InboxTaskDetail';
+import InboxTaskDetail, { InboxTaskReminder } from './inbox/InboxTaskDetail';
+import TaskPanelHost from './home/TaskPanelHost';
 import InboxMessageDetail from './inbox/InboxMessageDetail';
 import DesktopNotificationsBanner from '../../components/DesktopNotificationsBanner';
 import InstallPwaPrompt from '../../components/InstallPwaPrompt';
+import { useClearTaskNotifications } from '../../hooks/useClearTaskNotifications';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { openSopFromNotification, openSopSource, sopSourceFromNotification, sopTargetFromNotification } from '../../lib/openSopResource';
 import SopNotifCard from '../../components/sop/SopNotifCard';
@@ -251,6 +253,7 @@ export default function InboxView({
   setHomeView?: (v: HomeView) => void;
 } = {}) {
   const queryClient = useQueryClient();
+  const clearTaskNotifications = useClearTaskNotifications(null);
   const setActiveTask = usePMStore((s) => s.setActiveTask);
   const setActiveChannel = useWorkspaceStore((s) => s.setActiveChannel);
   const requestMessageJump = useWorkspaceStore((s) => s.requestMessageJump);
@@ -390,10 +393,12 @@ export default function InboxView({
 
   const onRowClick = (n: Notification) => {
     setActiveId(n.id);
+    if (!isMobile && n.reference_type === 'task' && n.metadata?.task_id) {
+      clearTaskNotifications(n.metadata.task_id as string);
+      return;
+    }
     if (!n.is_read) markRead.mutate(n.id);
-    // Chat notifications stay in the right detail pane (which has its own
-    // "Open in chat" button) instead of navigating away to the channel on
-    // click. Tasks and other sources still open their source directly.
+    // Chat notifications stay in the detail pane until opened in chat.
     if (chatTargetFor(n)) return;
     openSource(n);
   };
@@ -685,6 +690,7 @@ export default function InboxView({
             // read) keeps this thread on screen instead of falling through
             // to shown[0] — the next notification.
             () => setActiveId(current.id),
+            isMobile,
           )
         ) : (
           <div className="ib-empty" style={{ padding: 32 }}>
@@ -696,7 +702,7 @@ export default function InboxView({
   );
 }
 
-function renderDetail(n: Notification, onOpen: (jump?: ChatJump) => void, onStay?: () => void) {
+function renderDetail(n: Notification, onOpen: (jump?: ChatJump) => void, onStay: () => void, isMobile: boolean) {
   if (n.type === 'sop_flag' || n.type === 'sop_strike') {
     return (
       <div className="th-pane" style={{ justifyContent: 'center', padding: 28, color: 'var(--sh-ink-3)', fontSize: 13, textAlign: 'center' }}>
@@ -705,7 +711,24 @@ function renderDetail(n: Notification, onOpen: (jump?: ChatJump) => void, onStay
     );
   }
   if (n.reference_type === 'task' && n.metadata?.task_id) {
-    return <InboxTaskDetail taskId={n.metadata.task_id as string} onOpen={onOpen} onStay={onStay} reminderNotification={n.type === 'task_reminder' ? n as any : undefined} />;
+    const taskId = n.metadata.task_id as string;
+    if (isMobile) {
+      return <InboxTaskDetail key={taskId} taskId={taskId} onOpen={onOpen} onStay={onStay} reminderNotification={n.type === 'task_reminder' ? n : undefined} />;
+    }
+    return (
+      <TaskPanelHost
+        key={taskId}
+        taskId={taskId}
+        closing={false}
+        embedded={{
+          onExpand: () => onOpen(),
+          onComment: onStay,
+          reminder: n.type === 'task_reminder'
+            ? <InboxTaskReminder key={n.id} taskId={taskId} notificationId={n.id} />
+            : undefined,
+        }}
+      />
+    );
   }
   if (n.reference_type === 'message' && (n.metadata?.message_id || n.reference_id)) {
     return (

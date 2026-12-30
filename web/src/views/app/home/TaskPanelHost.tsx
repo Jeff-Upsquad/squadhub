@@ -5,11 +5,11 @@ import { useIsAdmin } from '../../../hooks/usePermissions';
 import { canAtLeast } from '../../../lib/access';
 import api from '../../../services/api';
 import type { SpaceStatus, AccessLevel, Task } from '@squadhub/shared';
-import TaskDetailPanel from '../pm/TaskDetailPanel';
+import TaskDetailPanel, { type EmbeddedTaskPanel } from '../pm/TaskDetailPanel';
 
 /** Loads the list, space and folder a task lives in and draws its panel. Used
  *  by the main panel, the side-by-side peek and the stacked subtask sliders. */
-export default function TaskPanelHost({ taskId, closing, isPeek, depth = 0, parentId }: {
+export default function TaskPanelHost({ taskId, closing, isPeek, depth = 0, parentId, embedded }: {
   taskId: string;
   closing: boolean;
   isPeek?: boolean;
@@ -17,9 +17,10 @@ export default function TaskPanelHost({ taskId, closing, isPeek, depth = 0, pare
   depth?: number;
   /** The task this slider was opened from. */
   parentId?: string;
+  embedded?: EmbeddedTaskPanel;
 }) {
   const qc = useQueryClient();
-  const { data: task } = useTask(taskId);
+  const { data: task, isPending } = useTask(taskId);
   // A subtask nearly always shares its parent's list. Starting from it (and
   // keeping the last one between siblings) keeps the slider on screen while
   // the subtask itself loads.
@@ -49,7 +50,9 @@ export default function TaskPanelHost({ taskId, closing, isPeek, depth = 0, pare
   });
   const isAdmin = useIsAdmin();
 
-  if (!listId) return null;
+  if (!listId) {
+    return embedded ? <div className="ib-empty">{isPending ? 'Loading task…' : 'Task unavailable.'}</div> : null;
+  }
 
   const statuses: SpaceStatus[] =
     spaceData?.space_statuses || spaceData?.statuses || listData?.space_statuses || [];
@@ -69,6 +72,7 @@ export default function TaskPanelHost({ taskId, closing, isPeek, depth = 0, pare
       listName={listData?.name || null}
       taskIdOverride={taskId}
       closing={closing}
+      embedded={embedded}
       isPeek={isPeek}
       depth={depth}
       parentId={parentId}

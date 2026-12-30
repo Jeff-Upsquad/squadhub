@@ -68,4 +68,6 @@ export function useClearTaskNotifications(taskId: string | null | undefined) {
       socket.off('new_notification', handleNotification);
     };
   }, [taskId, clear]);
+
+  return clear;
 }

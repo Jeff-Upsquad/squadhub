@@ -376,6 +376,12 @@ function renderActivity(e: ActivityForRender): { icon: string; body: React.React
   }
 }
 
+export type EmbeddedTaskPanel = {
+  onExpand: () => void;
+  onComment: () => void;
+  reminder?: ReactNode;
+};
+
 export default function TaskDetailPanel({
   statuses,
   listId,
@@ -391,6 +397,7 @@ export default function TaskDetailPanel({
   depth = 0,
   parentId,
   closing = false,
+  embedded,
 }: {
   statuses: SpaceStatus[];
   listId: string;
@@ -414,6 +421,7 @@ export default function TaskDetailPanel({
   parentId?: string;
   /** Sliding out: still on screen, no longer interactive. */
   closing?: boolean;
+  embedded?: EmbeddedTaskPanel;
 }) {
   const pmStore = usePMStore();
   const { activeTaskId, timers, timerSegmentStart } = pmStore;
@@ -423,7 +431,7 @@ export default function TaskDetailPanel({
   // Opening a task's panel counts as reading its notifications (the task
   // equivalent of ChatPanel clearing a conversation it has on screen). The
   // hover peek is a preview, not a deliberate open, so it stays excluded.
-  useClearTaskNotifications(isPeek ? null : effectiveTaskId);
+  const clearTaskNotifications = useClearTaskNotifications(isPeek || embedded ? null : effectiveTaskId);
   // Close routes: peek closes peekTaskId, primary closes activeTaskId. Opening
   // a subtask from inside a peek opens it into the peek slot (replacing the
   // current peek task) — that matches the user's mental model of "this side
@@ -434,11 +442,11 @@ export default function TaskDetailPanel({
   const openTask = isPeek ? pmStore.setPeekTask : pmStore.setActiveTask;
   const setActiveTask = useCallback((id: string | null) => {
     if (id === null && depth > 0) backToDepth(depth - 1);
-    else openTask(id);
-  }, [depth, backToDepth, openTask]);
+    else if (id !== null || !embedded) openTask(id);
+  }, [depth, backToDepth, openTask, embedded]);
   const isMobile = useIsMobile();
-  const openSubtask = (id: string) => (isPeek || isMobile ? openTask(id) : stackSubtask(depth, id));
-  const covered = !isPeek && pmStore.subtaskTrail.length > depth;
+  const openSubtask = (id: string) => (isPeek || isMobile || embedded ? openTask(id) : stackSubtask(depth, id));
+  const covered = embedded ? !!activeTaskId : !isPeek && pmStore.subtaskTrail.length > depth;
   const { data: parentTask } = useTask(depth > 0 ? parentId ?? null : null);
   const [subtaskPopup, setSubtaskPopup] = useState<{ id: string; kind: RowPopup } | null>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -784,6 +792,10 @@ export default function TaskDetailPanel({
       const el = document.activeElement as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+      if (embedded) {
+        if (closeTopPopup.current()) e.preventDefault();
+        return;
+      }
       // Keep the desktop webview from also performing its default Escape action.
       e.preventDefault();
       if (e.repeat) return;
@@ -792,7 +804,7 @@ export default function TaskDetailPanel({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [effectiveTaskId, covered, closing, setActiveTask, titleLinksArmed, showDeleteModal, deleteTask.isPending]);
+  }, [effectiveTaskId, covered, closing, embedded, setActiveTask, titleLinksArmed, showDeleteModal, deleteTask.isPending]);
 
   // Cmd/Ctrl+Shift+D — open the delete confirmation for the open task; Enter
   // inside the dialog confirms, so deleting is fully keyboard-driven. Peek
@@ -809,12 +821,13 @@ export default function TaskDetailPanel({
       const el = document.activeElement as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+      if (embedded && !panelRef.current?.contains(el)) return;
       e.preventDefault();
       setShowDeleteModal(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [effectiveTaskId, isPeek, covered, canEdit, task, showDeleteModal]);
+  }, [effectiveTaskId, isPeek, covered, canEdit, task, showDeleteModal, embedded]);
 
   // Disarm title links when switching tasks.
   useEffect(() => {
@@ -1066,9 +1079,14 @@ export default function TaskDetailPanel({
 
   const handleAddComment = () => {
     if (!commentText.trim()) return;
+    embedded?.onComment();
     addComment.mutate(
       { content: commentText.trim(), mentions: commentMentions },
-      { onSuccess: () => { setCommentText(''); setCommentMentions([]); } },
+      { onSuccess: () => {
+        setCommentText('');
+        setCommentMentions([]);
+        if (embedded && effectiveTaskId) clearTaskNotifications(effectiveTaskId);
+      } },
     );
   };
 
@@ -1551,7 +1569,7 @@ export default function TaskDetailPanel({
       onClick={(e) => e.stopPropagation()}
       {...(canEdit && task ? panelHandlers : {})}
       ref={panelRef}
-      className="slide-panel tdx"
+      className={embedded ? "tdx tdx-embedded" : "slide-panel tdx"}
       aria-label={depth ? 'Subtask' : 'Task'}
       data-peek={isPeek ? 'true' : undefined}
       data-depth={depth || undefined}
@@ -1559,14 +1577,20 @@ export default function TaskDetailPanel({
       inert={covered}
       // The resting transform keeps fixed-position children anchored to the
       // panel; under a subtask it steps back a little.
-      style={{ transform: covered ? 'translateX(-17px)' : 'translateX(0)', '--depth': depth } as React.CSSProperties}
+      style={{ transform: covered && !embedded ? 'translateX(-17px)' : 'translateX(0)', '--depth': depth } as React.CSSProperties}
     >
       {panelDragActive && canEdit && task && <div aria-hidden className="tx-drop">Drop files to attach</div>}
 
       <header className="tx-hd">
-        <button type="button" className="tx-ib" title={backTitle} aria-label={backTitle} onClick={() => setActiveTask(null)}>
-          <PanelIcon d="M13 17l5-5-5-5M6 17l5-5-5-5" size={17} />
-        </button>
+        {embedded ? (
+          <button type="button" className="tx-ib" title="Open full task" aria-label="Open full task" onClick={embedded.onExpand}>
+            <PanelIcon d="M7 17 17 7M7 7h10v10" size={17} />
+          </button>
+        ) : (
+          <button type="button" className="tx-ib" title={backTitle} aria-label={backTitle} onClick={() => setActiveTask(null)}>
+            <PanelIcon d="M13 17l5-5-5-5M6 17l5-5-5-5" size={17} />
+          </button>
+        )}
         {depth > 0 && (
           <nav className="tx-cr" aria-label="Where this subtask lives">
             <button type="button" className="tx-up" title={`${backTitle}: ${parentTask?.title ?? ''}`} onClick={() => setActiveTask(null)}>{parentTask?.title}</button>
@@ -1684,6 +1708,7 @@ export default function TaskDetailPanel({
         ))}
       </header>
 
+      {task && !isDone && embedded?.reminder}
       {(!task || isLoading) ? <p className="tx-none">Loading…</p> : (
         <div className="tx-body">
           <div className="tx-scr tx-main">
@@ -2149,14 +2174,14 @@ export default function TaskDetailPanel({
   );
 
   return (
-    <div className={`slide-root fixed inset-0 z-[90]${isMobile ? ' td-mobile-root' : ''}`} data-closing={closing || undefined}>
+    <div className={embedded ? 'task-panel-embed' : `slide-root fixed inset-0 z-[90]${isMobile ? ' td-mobile-root' : ''}`} data-closing={closing || undefined}>
       {/* Backdrop — no blur; a peek only tints, its host has dimmed the page */}
-      <div
+      {!embedded && <div
         className="slide-backdrop absolute inset-0"
         style={{ background: isMobile || isPeek ? 'rgba(10,10,10,0.18)' : depth ? 'rgba(0,0,0,.5)' : 'rgba(6,7,8,.55)', cursor: depth ? 'pointer' : undefined }}
         title={depth ? backTitle : undefined}
         onClick={() => setActiveTask(null)}
-      />
+      />}
 
       {!isMobile ? renderDesktopPanel() : (
       <aside
