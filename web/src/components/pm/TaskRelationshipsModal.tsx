@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { isAxiosError } from 'axios';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getTaskStatusCategory, getTaskStatusDef, type SpaceStatus, type Task } from '@squadhub/shared';
 import api from '../../services/api';
@@ -49,6 +50,14 @@ interface SearchHit {
   space_color?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
+}
+
+function requestErrorMessage(error: unknown, fallback: string): string {
+  if (isAxiosError(error)) {
+    const message = error.response?.data?.error;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return fallback;
 }
 
 function useDebounced<T>(value: T, ms: number) {
@@ -138,10 +147,11 @@ export default function TaskRelationshipsModal({
       const res = await api.get('/pm/search', {
         params: { workspace_id: workspaceId, q: debouncedQuery, limit: 30, include_subtasks: true },
       });
-      return res.data?.data?.tasks || [];
+      return res.data.data.tasks;
     },
     enabled: !!workspaceId && debouncedQuery.length > 0 && mode !== 'overview',
     staleTime: 15000,
+    retry: false,
   });
 
   // Default suggestions from user's open tasks
@@ -181,6 +191,28 @@ export default function TaskRelationshipsModal({
     return defaultSuggestions;
   }, [debouncedQuery, searchResults.data, defaultSuggestions, taskId]);
 
+  const searchIsSettling = searchQuery.trim() !== debouncedQuery;
+  const searchError = !debouncedQuery || searchIsSettling
+    ? null
+    : !workspaceId
+      ? 'Select a workspace to search for tasks.'
+      : searchResults.isError
+        ? requestErrorMessage(searchResults.error, 'Could not search tasks. Check your connection and try again.')
+        : null;
+  const candidateIds = displayedTasks.map((task) => task.id).sort().join(',');
+  const linkableTasks = useQuery<string[]>({
+    queryKey: ['task-relationship-linkable', taskId, candidateIds],
+    queryFn: async () => {
+      const res = await api.get(`/pm/tasks/${taskId}/relationships/linkable`, {
+        params: { target_ids: candidateIds },
+      });
+      return res.data.data;
+    },
+    enabled: mode !== 'overview' && !!candidateIds && !searchIsSettling && !searchError,
+    retry: false,
+  });
+  const linkableIds = new Set(linkableTasks.isSuccess ? linkableTasks.data : []);
+
   // Connect mutation
   const connectMutation = useMutation({
     mutationFn: async ({ type, targetTaskId }: { type: 'waiting_on' | 'blocks'; targetTaskId: string }) => {
@@ -188,6 +220,7 @@ export default function TaskRelationshipsModal({
         type,
         target_task_id: targetTaskId,
       });
+      if (res.data?.success !== true) throw new Error('Relationship save was not confirmed');
       return res.data;
     },
     onSuccess: (_, vars) => {
@@ -203,11 +236,7 @@ export default function TaskRelationshipsModal({
           list_name: target?.list_name ?? null,
         },
       ]);
-      if (vars.type === 'waiting_on') {
-        showToast(`Linked: This task is now waiting on "${targetTitle}". Status updated to Waiting on dependency.`, 'success');
-      } else {
-        showToast(`Linked: "${targetTitle}" is now blocked by this task. Its status updated to Waiting on dependency.`, 'success');
-      }
+      showToast(`Linked: "${targetTitle}".`, 'success');
       qc.invalidateQueries({ queryKey: ['task-relationships', taskId] });
       qc.invalidateQueries({ queryKey: ['task-relationships', vars.targetTaskId] });
       qc.invalidateQueries({ queryKey: ['task', taskId] });
@@ -217,8 +246,11 @@ export default function TaskRelationshipsModal({
       qc.invalidateQueries({ queryKey: ['my-tasks'] });
       refetchRels();
     },
-    onError: (err: any) => {
-      showToast(err?.response?.data?.error || 'Failed to connect task', 'error');
+    onError: (error) => {
+      showToast(requestErrorMessage(error, 'Failed to connect task'), 'error');
+      if (isAxiosError(error) && error.response?.status === 403) {
+        qc.resetQueries({ queryKey: ['task-relationship-linkable', taskId] });
+      }
     },
   });
 
@@ -684,10 +716,30 @@ export default function TaskRelationshipsModal({
             {/* Results List */}
             <div className="flex-1 overflow-y-auto p-4 space-y-1">
               <p className="px-2 pb-2 text-[11px] font-semibold uppercase tracking-wider text-foreground-dim">
-                {debouncedQuery ? `Search Results (${displayedTasks.length})` : 'Your open tasks'}
+                {debouncedQuery || searchIsSettling ? 'Search results' : 'Your open tasks'}
               </p>
 
-              {displayedTasks.length === 0 ? (
+              {!searchError && !searchIsSettling && linkableTasks.isError && candidateIds && (
+                <div role="alert" className="px-2 pb-2 text-xs text-foreground-muted">
+                  {requestErrorMessage(linkableTasks.error, 'Could not check which tasks you can link.')}
+                  <button type="button" className="ml-2 font-semibold underline" onClick={() => linkableTasks.refetch()}>
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {searchError ? (
+                <div role="alert" className="py-8 text-center text-xs text-foreground-muted">
+                  <p>{searchError}</p>
+                  {workspaceId && (
+                    <button type="button" className="mt-2 font-semibold underline" onClick={() => searchResults.refetch()}>
+                      Retry search
+                    </button>
+                  )}
+                </div>
+              ) : searchIsSettling || (debouncedQuery && searchResults.isLoading) ? (
+                <div role="status" className="py-8 text-center text-xs text-foreground-dim">Searching…</div>
+              ) : displayedTasks.length === 0 ? (
                 <div className="py-8 text-center text-xs text-foreground-dim">
                   {debouncedQuery ? `No tasks found matching "${debouncedQuery}"` : 'No open tasks found'}
                 </div>
@@ -727,10 +779,10 @@ export default function TaskRelationshipsModal({
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                             ✓ {isWaitingOnThis ? 'Waiting on' : 'Blocked'}
                           </span>
-                        ) : (
+                        ) : linkableIds.has(t.id) ? (
                           <button
                             type="button"
-                            disabled={isPending}
+                            disabled={connectMutation.isPending}
                             onClick={() =>
                               connectMutation.mutate({
                                 type: mode as 'waiting_on' | 'blocks',
@@ -741,7 +793,7 @@ export default function TaskRelationshipsModal({
                           >
                             {isPending ? 'Connecting…' : `+ Connect ${mode === 'waiting_on' ? 'Dependency' : 'Block'}`}
                           </button>
-                        )}
+                        ) : null}
                       </div>
                     </div>
                   );

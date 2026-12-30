@@ -12,8 +12,10 @@ const TASK_SCAN_BATCH_SIZE = 1000;
 router.use(requireAuth);
 router.use(requireUserType('internal', ...PARTNER_USER_TYPES, 'client', 'client_staff'));
 
-function logStep(step: string, error: unknown) {
-  if (error) console.error(`[pm/search] ${step}:`, error);
+function checkSearchScope(step: string, error: unknown) {
+  if (!error) return;
+  console.error(`[pm/search] ${step}:`, error);
+  throw error;
 }
 
 // Resolve workspace-scoped admin status (workspace_members can have multiple rows
@@ -25,7 +27,7 @@ async function isAdminInWorkspace(userId: string, workspaceId: string): Promise<
     .eq('user_id', userId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
-  logStep('isAdminInWorkspace', error);
+  checkSearchScope('isAdminInWorkspace', error);
   return data?.role === 'admin' || data?.role === 'super_admin';
 }
 
@@ -72,7 +74,7 @@ router.get('/search', async (req: Request, res: Response) => {
       .select('id, name, created_by, kind, status, position')
       .eq('workspace_id', workspaceId)
       .is('deleted_at', null);
-    logStep('spaces', spacesErr);
+    checkSearchScope('spaces', spacesErr);
 
     const workspaceSpaceIds = (workspaceSpaces || []).map((s: any) => s.id);
     if (workspaceSpaceIds.length === 0) {
@@ -97,7 +99,7 @@ router.get('/search', async (req: Request, res: Response) => {
         .select('id, space_id')
         .in('space_id', workspaceSpaceIds)
         .is('deleted_at', null);
-      logStep('admin allLists', allListsErr);
+      checkSearchScope('admin allLists', allListsErr);
       for (const list of allLists || []) spaceByList.set(list.id, list.space_id);
     } else {
       // Resolve via creator-of + resource_memberships at each level
@@ -118,9 +120,9 @@ router.get('/search', async (req: Request, res: Response) => {
           .eq('resource_type', 'list')
           .eq('user_id', userId),
       ]);
-      logStep('memSpace', memSpaceRes.error);
-      logStep('memFolder', memFolderRes.error);
-      logStep('memList', memListRes.error);
+      checkSearchScope('memSpace', memSpaceRes.error);
+      checkSearchScope('memFolder', memFolderRes.error);
+      checkSearchScope('memList', memListRes.error);
 
       for (const id of (memSpaceRes.data || []).map((m: any) => m.resource_id)) {
         if (workspaceSpaceIds.includes(id)) accessibleSpaceIds.add(id);
@@ -137,7 +139,7 @@ router.get('/search', async (req: Request, res: Response) => {
           .select('id, folder_id, space_id')
           .in('space_id', Array.from(accessibleSpaceIds))
           .is('deleted_at', null);
-        logStep('listsViaSpace', r.error);
+        checkSearchScope('listsViaSpace', r.error);
         listsViaSpace = r.data || [];
       }
 
@@ -149,7 +151,7 @@ router.get('/search', async (req: Request, res: Response) => {
           .select('id, space_id')
           .in('id', folderMemIds)
           .is('deleted_at', null);
-        logStep('folderRows', r.error);
+        checkSearchScope('folderRows', r.error);
         for (const f of r.data || []) {
           if (workspaceSpaceIds.includes((f as any).space_id)) {
             accessibleFolderIds.add((f as any).id);
@@ -162,7 +164,7 @@ router.get('/search', async (req: Request, res: Response) => {
           .select('id, space_id')
           .eq('created_by', userId)
           .is('deleted_at', null);
-        logStep('createdFolders', r.error);
+        checkSearchScope('createdFolders', r.error);
         for (const f of r.data || []) {
           if (workspaceSpaceIds.includes((f as any).space_id)) {
             accessibleFolderIds.add((f as any).id);
@@ -178,7 +180,7 @@ router.get('/search', async (req: Request, res: Response) => {
           .select('id')
           .in('folder_id', Array.from(accessibleFolderIds))
           .is('deleted_at', null);
-        logStep('listsViaFolder', r.error);
+        checkSearchScope('listsViaFolder', r.error);
         listsViaFolder = r.data || [];
       }
 
@@ -191,7 +193,7 @@ router.get('/search', async (req: Request, res: Response) => {
           .select('id, space_id')
           .in('id', listMemIds)
           .is('deleted_at', null);
-        logStep('listsViaDirect', r.error);
+        checkSearchScope('listsViaDirect', r.error);
         listsViaDirect = (r.data || []).filter((l: any) =>
           workspaceSpaceIds.includes(l.space_id),
         );
@@ -203,7 +205,7 @@ router.get('/search', async (req: Request, res: Response) => {
         .select('id, space_id')
         .eq('created_by', userId)
         .is('deleted_at', null);
-      logStep('createdLists', createdListsRes.error);
+      checkSearchScope('createdLists', createdListsRes.error);
       const listsViaCreator = (createdListsRes.data || []).filter((l: any) =>
         workspaceSpaceIds.includes(l.space_id),
       );
@@ -491,7 +493,7 @@ router.get('/search', async (req: Request, res: Response) => {
         .from('tasks')
         .select('id, title, list_id')
         .in('id', parentIds);
-      logStep('parents', parentsErr);
+      if (parentsErr) console.error('[pm/search] parents:', parentsErr);
       const accessible = new Set(accessibleListIds);
       for (const p of (parents || []) as any[]) {
         if (accessible.has(p.list_id)) parentTitleById.set(p.id, p.title);
@@ -560,7 +562,7 @@ router.get('/search', async (req: Request, res: Response) => {
     });
   } catch (err) {
     console.error('GET /pm/search error:', err);
-    res.status(500).json({ success: false, error: 'Internal server error' });
+    res.status(500).json({ success: false, error: 'Could not search tasks in this workspace' });
   }
 });
 

@@ -2356,6 +2356,45 @@ router.get('/tasks/:id/relationships', async (req: Request, res: Response) => {
   }
 });
 
+async function canLinkTasksInList(userId: string, listId: string): Promise<boolean> {
+  const level = await checkResourceAccess(userId, 'list', listId);
+  return !!level && meetsAccessLevel(level, 'member');
+}
+
+// Check the same list permissions as the relationship write for visible candidates.
+router.get('/tasks/:id/relationships/linkable', async (req: Request, res: Response) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    const targetIds = z.string().transform((value) => value.split(','))
+      .pipe(z.array(z.string().uuid()).min(1).max(30)).parse(req.query.target_ids);
+    const userId = req.userId!;
+    const listId = await getTaskListId(id);
+    if (!listId || !(await canLinkTasksInList(userId, listId))) {
+      res.json({ success: true, data: [] });
+      return;
+    }
+
+    const { data: targets, error } = await supabaseAdmin.from('tasks')
+      .select('id, list_id').in('id', targetIds).neq('id', id);
+    if (error) throw error;
+
+    const listIds = [...new Set(targets.map((task) => task.list_id))];
+    const permissions = await Promise.all(listIds.map(async (targetListId) => [
+      targetListId,
+      targetListId === listId || await canLinkTasksInList(userId, targetListId),
+    ] as const));
+    const canLink = new Map(permissions);
+    res.json({ success: true, data: targets.filter((task) => canLink.get(task.list_id)).map((task) => task.id) });
+  } catch (err) {
+    if (err instanceof z.ZodError) {
+      res.status(400).json({ success: false, error: 'Invalid task IDs' });
+      return;
+    }
+    console.error('Check task relationship permissions error:', err);
+    res.status(500).json({ success: false, error: 'Could not check which tasks you can link' });
+  }
+});
+
 // POST /pm/tasks/:id/relationships — connect tasks (waiting_on or blocks)
 router.post('/tasks/:id/relationships', async (req: Request, res: Response) => {
   try {
@@ -2377,19 +2416,22 @@ router.post('/tasks/:id/relationships', async (req: Request, res: Response) => {
       return;
     }
 
-    const [levelA, levelB] = await Promise.all([
-      checkResourceAccess(req.userId!, 'list', listIdA),
-      checkResourceAccess(req.userId!, 'list', listIdB),
+    const [canLinkA, canLinkB] = await Promise.all([
+      canLinkTasksInList(req.userId!, listIdA),
+      canLinkTasksInList(req.userId!, listIdB),
     ]);
-    if (!levelA || !meetsAccessLevel(levelA, 'member') || !levelB || !meetsAccessLevel(levelB, 'member')) {
+    if (!canLinkA || !canLinkB) {
       res.status(403).json({ success: false, error: 'Member access required on both tasks to connect them' });
       return;
     }
 
-    const [{ data: taskA }, { data: taskB }] = await Promise.all([
-      supabaseAdmin.from('tasks').select('id, title, status, metadata').eq('id', id).single(),
-      supabaseAdmin.from('tasks').select('id, title, status, metadata').eq('id', body.target_task_id).single(),
+    const [source, target] = await Promise.all([
+      supabaseAdmin.from('tasks').select('id, status, metadata').eq('id', id).eq('list_id', listIdA).maybeSingle(),
+      supabaseAdmin.from('tasks').select('id, status, metadata').eq('id', body.target_task_id).eq('list_id', listIdB).maybeSingle(),
     ]);
+    if (source.error || target.error) throw source.error || target.error;
+    const taskA = source.data;
+    const taskB = target.data;
 
     if (!taskA || !taskB) {
       res.status(404).json({ success: false, error: 'One or both tasks not found' });
@@ -2445,10 +2487,17 @@ router.post('/tasks/:id/relationships', async (req: Request, res: Response) => {
       patchB.metadata = next.metadata;
     }
 
-    await Promise.all([
-      supabaseAdmin.from('tasks').update(patchA).eq('id', id),
-      supabaseAdmin.from('tasks').update(patchB).eq('id', body.target_task_id),
-    ]);
+    const { error: saveError } = await supabaseAdmin.rpc('pm_save_task_relationship', {
+      p_tasks: [
+        { ...taskA, list_id: listIdA, patch: patchA },
+        { ...taskB, list_id: listIdB, patch: patchB },
+      ],
+    });
+    if (saveError?.code === '40001') {
+      res.status(409).json({ success: false, error: 'A task changed while linking. Try connecting again.' });
+      return;
+    }
+    if (saveError) throw saveError;
 
     // Log activities
     const eventsA: any[] = [{ event_type: 'field_change', field: 'relationships', old_value: null, new_value: { type: body.type, target_task_id: body.target_task_id } }];
