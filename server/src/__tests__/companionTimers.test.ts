@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server as HttpServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { Server } from 'socket.io';
@@ -10,6 +10,7 @@ let http: HttpServer;
 let server: Server;
 let url: string;
 let clients: Socket[];
+const saveDisconnected = vi.fn(async (_userId: string, _timer: CompanionTaskTimer) => ({ success: true }));
 const timer: CompanionTaskTimer = {
   taskId: randomUUID(), taskTitle: 'Review comps', listId: randomUUID(), status: 'running',
   elapsedSeconds: 1799, sampledAt: Date.now(), sessionId: 'session-1',
@@ -37,7 +38,8 @@ beforeEach(async () => {
   http = createServer();
   server = new Server(http);
   server.use((socket, next) => { (socket as any).userId = socket.handshake.auth.userId; next(); });
-  installCompanionTimers(server, 100);
+  saveDisconnected.mockClear();
+  installCompanionTimers(server, 100, saveDisconnected);
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
   url = `http://127.0.0.1:${(http.address() as any).port}`;
 });
@@ -111,6 +113,24 @@ describe('authenticated companion task timer relay', () => {
     const companion = await client('alice');
     expect((await control(companion, randomUUID())).success).toBe(false);
     expect(executions).toBe(0);
+  });
+  it('saves a disconnected solo timer once and isolates it from other users', async () => {
+    const owner = await client('alice');
+    const solo = { ...timer, exclusiveSegmentStartedAt: timer.sampledAt - 1799_000 };
+    await publish(owner, [solo]);
+    const companion = await client('alice');
+    const initial = state(companion);
+    companion.emit('companion_timer_watch');
+    await initial;
+    const offline = state(companion);
+    owner.disconnect();
+    await offline;
+
+    const stranger = await client('bob');
+    expect((await control(stranger)).success).toBe(false);
+    expect((await control(companion)).success).toBe(true);
+    expect((await control(companion)).success).toBe(true);
+    expect(saveDisconnected).toHaveBeenCalledExactlyOnceWith('alice', solo);
   });
   it('reports disconnects and never claims that an unacknowledged stop succeeded', async () => {
     const owner = await client('alice');

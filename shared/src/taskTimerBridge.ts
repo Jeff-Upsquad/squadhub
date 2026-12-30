@@ -11,6 +11,8 @@ export interface CompanionTaskTimer {
   sampledAt: number;
   /** Stable across pause/resume; used to seed 30-minute reminders. */
   sessionId: string;
+  /** Original start of an uninterrupted, single-task segment. */
+  exclusiveSegmentStartedAt?: number;
 }
 
 export interface CompanionTimerSnapshot {

@@ -36,6 +36,7 @@ export interface TimerState {
   startedAt: number;
   baseTracked: number;
   elapsedBefore?: number;
+  allowDetachedStop?: boolean;
   sessionId?: string;
 }
 
@@ -53,6 +54,7 @@ export const MAX_TIMER_SESSION_MS = 8 * 60 * 60 * 1000;
 // timer start/stop events is divided evenly among every timer that was running
 // through that segment; callers persist each share as a task time entry.
 export interface TimerShare {
+  exclusiveSegment?: boolean;
   taskId: string;
   listId: string;
   /** Segment start (ms epoch) — becomes the time entry's started_at. */
@@ -68,6 +70,7 @@ export interface ManualSplitResult {
 }
 
 export interface PendingTimeSyncItem {
+  exclusiveSegment?: boolean;
   id: string;
   taskId: string;
   listId: string;
@@ -100,7 +103,9 @@ function closeSegmentShares(timers: TimerState[], segmentStart: number | null, n
   if (timers.length === 1) {
     const [timer] = timers;
     const seconds = Math.round(elapsed);
-    return seconds < 1 ? [] : [{ taskId: timer.taskId, listId: timer.listId, startedAt: segmentStart, seconds }];
+    return seconds < 1 ? [] : [{ taskId: timer.taskId, listId: timer.listId, startedAt: segmentStart, seconds,
+      ...(timer.allowDetachedStop && segmentStart === timer.startedAt && !timer.elapsedBefore
+        ? { exclusiveSegment: true } : {}) }];
   }
 
   const wholeSeconds = Math.floor(elapsed);
@@ -648,7 +653,7 @@ export const usePMStore = create<PMState>()(
         if (timers.some((t) => t.taskId === taskId)) return null;
         if (timers.length >= MAX_PARALLEL_TIMERS) return null;
         const shares = [...settled.shares, ...closeSegmentShares(timers, settled.segmentStart, now)];
-        const nextTimers = [...timers, { taskId, taskTitle, listId, startedAt: now, baseTracked }];
+        const nextTimers = [...timers, { taskId, taskTitle, listId, startedAt: now, baseTracked, allowDetachedStop: true }];
         set({
           timers: nextTimers,
           pausedTimers: get().pausedTimers.filter(t => t.taskId !== taskId),
@@ -781,6 +786,7 @@ export const usePMStore = create<PMState>()(
             listId: s.listId,
             startedAt: s.startedAt,
             stoppedAt: s.stoppedAt,
+            exclusiveSegment: s.exclusiveSegment,
             seconds: s.seconds,
             createdAt: now,
           }));

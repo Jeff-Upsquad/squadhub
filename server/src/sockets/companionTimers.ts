@@ -11,6 +11,7 @@ const timersSchema = z.array(z.object({
   listName: z.string().max(500).optional(), estimateSeconds: z.number().finite().nonnegative().optional(),
   status: z.enum(['running', 'paused']), elapsedSeconds: z.number().finite().nonnegative(),
   sampledAt: z.number().finite().nonnegative(), sessionId: z.string().max(100),
+  exclusiveSegmentStartedAt: z.number().int().nonnegative().optional(),
 })).max(100);
 const commandSchema = z.object({
   requestId: z.string().uuid(), action: z.enum(['pause', 'resume', 'stop', 'pause_all']),
@@ -19,7 +20,13 @@ const commandSchema = z.object({
 
 /** Relay only within the authenticated user's sockets. One browser executes each
  * command; broadcasting a stop to every tab would log the same segment twice. */
-export function installCompanionTimers(io: Server<any, any>, commandTimeoutMs = 12_000) {
+export function installCompanionTimers(
+  io: Server<any, any>,
+  commandTimeoutMs = 12_000,
+  saveDisconnected?: (userId: string, timer: CompanionTaskTimer) => Promise<CompanionTimerReply>,
+) {
+  const retained = new Map<string, CompanionTaskTimer>();
+  const stoppedDetached = new Map<string, CompanionTaskTimer>();
   const publishers = new Map<string, Map<string, { socket: Socket; timers: CompanionTaskTimer[]; at: number }>>();
   const replies = new Map<string, Map<string, Promise<CompanionTimerReply>>>();
   const busy = new Set<string>();
@@ -46,7 +53,23 @@ export function installCompanionTimers(io: Server<any, any>, commandTimeoutMs = 
         ? `${current.timers.length} timer(s) from socket ${current.socket.id}`
         : 'no publisher'}`);
     }
-    io.to(room(userId)).emit('companion_timer_state', { available: !!current, timers: current?.timers || [] });
+    if (current) {
+      const running = current.timers.filter(timer => timer.status === 'running');
+      const solo = running.length === 1 ? running[0] : undefined;
+      if (solo?.exclusiveSegmentStartedAt != null &&
+          solo.exclusiveSegmentStartedAt <= solo.sampledAt &&
+          solo.sampledAt <= Date.now() + 60_000 &&
+          stoppedDetached.get(userId)?.sessionId !== solo.sessionId) retained.set(userId, solo);
+      else retained.delete(userId);
+    }
+    const cached = retained.get(userId);
+    const stopped = stoppedDetached.get(userId);
+    io.to(room(userId)).emit('companion_timer_state', {
+      available: !!current,
+      timers: current?.timers || [],
+      ...(cached && !current ? { detachedTimer: cached } : {}),
+      ...(stopped ? { stoppedSessionId: stopped.sessionId } : {}),
+    });
   };
 
   io.on('connection', (socket: Socket) => {
@@ -97,7 +120,34 @@ export function installCompanionTimers(io: Server<any, any>, commandTimeoutMs = 
       const existing = replies.get(userId)?.get(command.requestId);
       if (existing) { respond(await existing); return; }
       const current = owner(userId);
-      if (!current) { respond({ success: false, error: 'Open SquadHub in your browser to control task timers.' }); return; }
+      if (!current) {
+        const timer = retained.get(userId);
+        if (!timer && command.action === 'stop' && stoppedDetached.get(userId)?.taskId === command.taskId) {
+          respond({ success: true });
+          return;
+        }
+        if (!timer || !saveDisconnected || timer.taskId !== command.taskId || command.action !== 'stop') {
+          respond({ success: false, error: 'Open SquadHub in your browser to control task timers.' });
+          return;
+        }
+        if (busy.has(userId)) { respond({ success: false, error: 'A timer action is still in progress.' }); return; }
+        busy.add(userId);
+        try {
+          const result = await saveDisconnected(userId, timer);
+          if (result.success) {
+            stoppedDetached.set(userId, timer);
+            if (retained.get(userId) === timer) retained.delete(userId);
+            publish(userId);
+          }
+          respond(result);
+        } catch (error) {
+          console.error('[companion] detached timer save failed', error);
+          respond({ success: false, error: 'Could not save this timer. Try again.' });
+        } finally {
+          busy.delete(userId);
+        }
+        return;
+      }
       if (busy.has(userId)) { respond({ success: false, error: 'A timer action is still in progress.' }); return; }
       if (command.taskId && !current.timers.some(t => t.taskId === command.taskId)) {
         respond({ success: false, error: 'This task timer has changed. Try again.' }); return;
@@ -120,6 +170,12 @@ export function installCompanionTimers(io: Server<any, any>, commandTimeoutMs = 
     });
   });
   const sweep = setInterval(() => {
+    const now = Date.now();
+    for (const collection of [retained, stoppedDetached]) {
+      for (const [userId, timer] of collection) {
+        if (now >= (timer.exclusiveSegmentStartedAt ?? 0) + 8 * 60 * 60_000) collection.delete(userId);
+      }
+    }
     for (const [userId, clients] of publishers) {
       for (const [id, client] of clients) if (Date.now() - client.at >= 90_000) clients.delete(id);
       if (!clients.size) { publishers.delete(userId); replies.delete(userId); owners.delete(userId); seenSessions.delete(userId); }

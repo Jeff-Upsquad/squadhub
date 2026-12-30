@@ -26,11 +26,34 @@ export function useCompanionTaskTimers(userId: string | undefined, workspaceId: 
     const loading = new Set<string>();
     let disposed = false;
     let executing = false;
+    let checkingSegment: number | null = null;
     const completed = new Map<string, Promise<CompanionTimerReply>>();
     const publish = () => {
       if (disposed || !socket.connected) return;
       const state = usePMStore.getState();
       const now = Date.now();
+      const solo = state.timers.length === 1 ? state.timers[0] : undefined;
+      const segmentStart = state.timerSegmentStart;
+      const exclusive = solo?.allowDetachedStop && segmentStart === solo.startedAt && !solo.elapsedBefore ? solo : undefined;
+      if (exclusive && segmentStart != null && socket.connected && checkingSegment !== segmentStart) {
+        checkingSegment = segmentStart;
+        void api.get(`/pm/tasks/${exclusive.taskId}/companion-segment-stop`, {
+          params: { started_at: new Date(segmentStart).toISOString() },
+        }).then(({ data }) => {
+          if (disposed || !data.data?.stopped_at) return;
+          const current = usePMStore.getState();
+          if (current.timerSegmentStart !== segmentStart || current.timers.length !== 1 ||
+              current.timers[0]?.taskId !== exclusive.taskId) return;
+          usePMStore.setState({ timers: [], timerSegmentStart: null });
+          broadcastTimerState([], null);
+          void qc.invalidateQueries({ queryKey: ['my-tasks'] });
+          void qc.invalidateQueries({ queryKey: ['my-tasks-summary'] });
+          void qc.invalidateQueries({ queryKey: ['task', exclusive.taskId] });
+          void qc.invalidateQueries({ queryKey: ['task-time-entries'] });
+        }).catch(() => {}).finally(() => {
+          if (checkingSegment === segmentStart) checkingSegment = null;
+        });
+      }
       const mapTimer = (timer: TimerState, running: boolean): CompanionTaskTimer => {
         if (!details.has(timer.taskId) && !loading.has(timer.taskId)) {
           loading.add(timer.taskId);
@@ -45,6 +68,7 @@ export function useCompanionTaskTimers(userId: string | undefined, workspaceId: 
           ...(detail?.time_estimate ? { estimateSeconds: detail.time_estimate * 60 } : {}),
           status: running ? 'running' : 'paused', elapsedSeconds: elapsed(timer, now, running),
           sampledAt: now, sessionId: timer.sessionId || `${timer.taskId}:${timer.startedAt}`,
+          ...(timer === exclusive && segmentStart != null ? { exclusiveSegmentStartedAt: segmentStart } : {}),
         };
       };
       socket.emit('companion_timer_publish', [
