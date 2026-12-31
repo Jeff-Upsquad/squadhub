@@ -6,7 +6,11 @@ The server relays `companion_timer_*` socket events only within the authenticate
 
 Pause closes the current task segment through `useParallelTimers.stopTimer`, preserving parallel splits, work-block/group-run accounting and the persistent offline upload queue. The paused task and elapsed display are saved in the existing PM store. Resume switches the work clock to Work and starts a fresh task segment while preserving the displayed session. Stop on a paused task clears the saved pause without logging it again. Switching to Break or No work from the companion pauses running tasks before changing the work clock.
 
+The timer shows running tasks, or the first paused one. Everything else being worked on sits in the In progress list below it: paused clocks first, then `GET /pm/tasks/in-progress` (My Home's rules, minus work blocks and the per-browser Focus/Evening/Night placement). `start` times a task with no clock yet and leaves others running; the Switch task menu pauses them first. A browser tab loaded before `start` existed rejects it until refreshed.
+
 The notch renders actual titles, estimates and list names. It seeds 30-minute reminder marks from the first snapshot, so reconnecting or launching does not replay old milestones. No sample tasks are included in the production build.
+
+Files added in Quick Add upload straight away to `tasks/drafts/<user>/…` and are attached once the task exists. Removing one, or closing the panel without adding the task, deletes it; files orphaned by a quit are deleted on the next launch.
 
 Validation:
 

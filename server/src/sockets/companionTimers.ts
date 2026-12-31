@@ -14,7 +14,7 @@ const timersSchema = z.array(z.object({
   exclusiveSegmentStartedAt: z.number().int().nonnegative().optional(),
 })).max(100);
 const commandSchema = z.object({
-  requestId: z.string().uuid(), action: z.enum(['pause', 'resume', 'stop', 'pause_all']),
+  requestId: z.string().uuid(), action: z.enum(['start', 'pause', 'resume', 'stop', 'pause_all']),
   taskId: z.string().uuid().optional(),
   sessionId: z.string().max(100).optional(),
 }).refine(c => c.action === 'pause_all' || !!c.taskId);
@@ -221,7 +221,7 @@ export function installCompanionTimers(
         return;
       }
       if (busy.has(userId)) { respond({ success: false, error: 'A timer action is still in progress.' }); return; }
-      if (command.taskId && !current.timers.some(t => t.taskId === command.taskId && (!command.sessionId || t.sessionId === command.sessionId))) {
+      if (command.taskId && command.action !== 'start' && !current.timers.some(t => t.taskId === command.taskId && (!command.sessionId || t.sessionId === command.sessionId))) {
         respond({ success: false, error: 'This task timer has changed. Try again.' }); return;
       }
       busy.add(userId);

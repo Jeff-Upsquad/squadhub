@@ -24,7 +24,8 @@ export interface CompanionTimerSnapshot {
 
 export interface CompanionTimerCommand {
   requestId: string;
-  action: 'pause' | 'resume' | 'stop' | 'pause_all';
+  /** `start` times a task that has no running or paused clock yet. */
+  action: 'start' | 'pause' | 'resume' | 'stop' | 'pause_all';
   taskId?: string;
   sessionId?: string;
 }

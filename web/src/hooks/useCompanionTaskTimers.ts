@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { CompanionTaskTimer, CompanionTimerCommand, CompanionTimerReply } from '@squadhub/shared';
-import { usePMStore, broadcastTimerState, MAX_TIMER_SESSION_MS, type TimerState } from '../stores/pmStore';
+import { usePMStore, broadcastTimerState, MAX_PARALLEL_TIMERS, MAX_TIMER_SESSION_MS, type TimerState } from '../stores/pmStore';
 import { useAuthStore } from '../stores/authStore';
 import { connectSocket } from '../services/socket';
 import api from '../services/api';
@@ -125,8 +125,10 @@ export function useCompanionTaskTimers(userId: string | undefined, workspaceId: 
           usePMStore.setState({ pausedTimers: usePMStore.getState().pausedTimers.filter(t => t.taskId !== command.taskId) });
         } else {
           const paused = state.pausedTimers.find(t => t.taskId === command.taskId);
-          if (!paused) throw new Error('This task is no longer paused.');
-          // Explicit resume means return to Work; avoid opening a browser-only prompt.
+          if (!paused && command.action === 'resume') throw new Error('This task is no longer paused.');
+          if (state.timers.some(t => t.taskId === command.taskId)) return { success: true };
+          if (state.timers.length >= MAX_PARALLEL_TIMERS) throw new Error(`Stop a timer first: ${MAX_PARALLEL_TIMERS} can run at once.`);
+          // Explicit start or resume means return to Work; avoid opening a browser-only prompt.
           const userType = useAuthStore.getState().user?.user_type;
           const context = userType === 'partner' || userType === 'partner_employee' ? 'partners' : 'teammates';
           const active = await api.get('/timer/active', { params: { workspace_id: workspaceId, context } });
@@ -136,14 +138,14 @@ export function useCompanionTaskTimers(userId: string | undefined, workspaceId: 
             void qc.invalidateQueries({ queryKey: ['timer-active'] });
             void qc.invalidateQueries({ queryKey: ['timer-stats'] });
           }
-          const fresh = await api.get(`/pm/tasks/${paused.taskId}`);
+          const fresh = (await api.get(`/pm/tasks/${command.taskId}`)).data?.data;
           if (disposed || useAuthStore.getState().user?.id !== userId) throw new Error('Your account changed. Try again.');
           const started = await controlsRef.current.startTimer({
-            taskId: paused.taskId, taskTitle: paused.taskTitle, listId: paused.listId,
-            baseTracked: fresh.data?.data?.time_tracked ?? paused.baseTracked,
+            taskId: command.taskId!, taskTitle: paused?.taskTitle ?? fresh?.title ?? 'Task', listId: paused?.listId ?? fresh?.list_id ?? '',
+            baseTracked: fresh?.time_tracked ?? paused?.baseTracked ?? 0,
           });
-          if (!started) throw new Error('Could not resume. Check the task timers in SquadHub.');
-          usePMStore.setState(s => ({ timers: s.timers.map(t => t.taskId === paused.taskId
+          if (!started) throw new Error('Could not start the timer. Check the task timers in SquadHub.');
+          if (paused) usePMStore.setState(s => ({ timers: s.timers.map(t => t.taskId === paused.taskId
             ? { ...t, elapsedBefore: paused.elapsedBefore, sessionId: paused.sessionId } : t) }));
         }
         broadcast();

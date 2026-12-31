@@ -21,7 +21,7 @@ import { getUserSkillLevel, checkLoggedTimeChange, isUserAdmin } from '../../uti
 import { resolveClientSource } from '../../utils/clientSource';
 import { recordWorkBlockCompletionIfActive } from './workBlocks';
 import { recordGroupRunCompletionIfActive } from './groupRuns';
-import { getUserWorkedTaskHistory, workDateMovedStamp } from '../../utils/inProgressTasks';
+import { getUserWorkedTaskHistory, staysInProgress, workDateMovedStamp } from '../../utils/inProgressTasks';
 import { getHomeTaskCandidates } from '../../utils/homeTaskCandidates';
 import { normalizeTaskStatusForList, defaultTaskStatusForList, getListStageInfo } from '../../utils/statusGroups';
 
@@ -1011,6 +1011,66 @@ router.get('/tasks/my', async (req: Request, res: Response) => {
     res.json({ success: true, data: { ...buckets, worked_at_by_task: Object.fromEntries(workedHistory) } });
   } catch (err) {
     console.error('Get my tasks error:', err);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+});
+
+// GET /pm/tasks/in-progress — the caller's My Home "In progress" tasks, most
+// recently worked on first, in the few fields the desktop companion shows.
+// Work blocks are left out: they are timed as runs, which it can't control.
+// MUST stay declared before '/tasks/:id' below.
+router.get('/tasks/in-progress', async (req: Request, res: Response) => {
+  try {
+    let timeZone = 'Asia/Kolkata';
+    if (typeof req.query.tz === 'string') {
+      try {
+        new Intl.DateTimeFormat('en-CA', { timeZone: req.query.tz });
+        timeZone = req.query.tz;
+      } catch {
+        res.status(400).json({ success: false, error: 'Unknown time zone' });
+        return;
+      }
+    }
+
+    const workedAt = await getUserWorkedTaskHistory(req.userId!);
+    if (workedAt.size === 0) {
+      res.json({ success: true, data: [] });
+      return;
+    }
+
+    const rows = await getHomeTaskCandidates(req.userId!, 'worked', { taskIds: [...workedAt.keys()] });
+    const isOpen = (status: string | null | undefined) =>
+      !['done', 'closed'].includes(getTaskStatusCategory(status ?? '') ?? '');
+    const kept = await hydrateLists(rows.filter((t) =>
+      isOpen(t.status) && staysInProgress(t, workedAt.get(t.id)!, timeZone)));
+
+    const spaceIds = [...new Set(kept.map((t: any) => t.space?.id).filter(Boolean))] as string[];
+    const [{ data: blockTypes, error: typesError }, { data: doneStatuses, error: statusesError }] = await Promise.all([
+      supabaseAdmin.from('task_types').select('id').eq('key', 'work_block'),
+      spaceIds.length
+        ? supabaseAdmin.from('space_statuses').select('space_id, name').in('space_id', spaceIds).in('category', ['done', 'closed'])
+        : { data: [] as { space_id: string; name: string }[], error: null },
+    ]);
+    if (typesError || statusesError) throw typesError || statusesError;
+    const blockTypeIds = new Set((blockTypes || []).map((t: any) => t.id));
+    const doneKeys = new Set((doneStatuses || []).map((s: any) => `${s.space_id}::${String(s.name).toLowerCase()}`));
+
+    res.json({
+      success: true,
+      data: kept
+        .filter((t: any) => !blockTypeIds.has(t.task_type_id)
+          && !doneKeys.has(`${t.space?.id}::${String(t.status || '').toLowerCase().trim()}`))
+        .sort((a: any, b: any) => Date.parse(workedAt.get(b.id)!) - Date.parse(workedAt.get(a.id)!))
+        .map((t: any) => ({
+          id: t.id,
+          title: t.title,
+          list_name: t.list?.name ?? null,
+          due_date: t.due_date ?? null,
+          time_tracked: Math.max(0, t.time_tracked || 0),
+        })),
+    });
+  } catch (err) {
+    console.error('Get in-progress tasks error:', err);
     res.status(500).json({ success: false, error: 'Internal server error' });
   }
 });

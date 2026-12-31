@@ -9,10 +9,12 @@ import { useAuthStore } from './stores/authStore';
 import {
   fetchWorkspaces,
   fetchActiveTimer,
+  fetchInProgressTasks,
   fetchTimerStats,
   startTimerSession,
   stopTimerSession,
   timerContextForUserType,
+  type InProgressTask,
   type TimerType,
   type TimerSession,
   type TimerStats,
@@ -21,6 +23,7 @@ import { NOW_CHANGED, NOW_REQUEST, STOP_SESSION, swapToAdd, type NowInfo, type P
 import { formatDuration } from './timeDuration';
 import { PanelHeader, StopButton } from './PanelHeader';
 import { PanelIcon } from './PanelIcon';
+import { InProgress, type InProgressItem } from './InProgress';
 
 // Window widths: the pill and panel (see panel.css) plus a 16px flare each side.
 const PILL_W = 652;
@@ -81,11 +84,17 @@ export default function Notch() {
   const [busy, setBusy] = useState(false);
   const [synced, setSynced] = useState(false);
   const taskTimers = useCompanionTaskTimers();
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [inProgress, setInProgress] = useState<InProgressTask[]>([]);
   const [taskPickerOpen, setTaskPickerOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const taskMarks = useRef(new Map<string, number>());
-  const task = taskTimers.timers.find(t => t.taskId === selectedTaskId) || taskTimers.timers[0];
+  // The timer shows what is running, else the first paused task; the rest wait
+  // in the In progress list below it.
+  const mainTimers = useMemo(() => {
+    const running = taskTimers.timers.filter(t => t.status === 'running');
+    return running.length ? running : taskTimers.timers.slice(0, 1);
+  }, [taskTimers.timers]);
+  const task = mainTimers[0];
   const taskSeconds = task ? task.elapsedSeconds + (task.status === 'running'
     ? Math.max(0, Math.floor((now - task.sampledAt) / 1000)) : 0) : 0;
 
@@ -100,6 +109,7 @@ export default function Notch() {
   const autoHideRef = useRef<number | null>(null);
   const viewRef = useRef<View>('collapsed');
   viewRef.current = view;
+  const onScreenRef = useRef(false);
 
   // ── window placement (top-center, hanging from the notch) ──────────────────
   const place = useCallback(async (w: number, h: number) => {
@@ -157,6 +167,7 @@ export default function Notch() {
 
   const dismiss = useCallback(() => {
     cancelAutoHide();
+    onScreenRef.current = false;
     const el = cardRef.current;
     if (!el) {
       void win.hide();
@@ -176,6 +187,7 @@ export default function Notch() {
     async (nextView: View, { autoHide = false, animate = true } = {}) => {
       cancelAutoHide();
       cancelExit();
+      onScreenRef.current = true;
       setView(nextView);
       await nextRender();
       await fit();
@@ -205,6 +217,7 @@ export default function Notch() {
     taskMarks.current.clear();
     setSession(null);
     setStats(null);
+    setInProgress([]);
     setActionError(null);
     invoke('set_timer_title', { title: '' }).catch(() => {});
   }, [userId]);
@@ -259,6 +272,25 @@ export default function Notch() {
       /* non-critical */
     }
   }, [resolveScope]);
+
+  const pollInProgress = useCallback(async () => {
+    if (!useAuthStore.getState().accessToken) return;
+    const ownerId = useAuthStore.getState().userId;
+    try {
+      const tasks = await fetchInProgressTasks();
+      if (ownerId === useAuthStore.getState().userId) setInProgress(tasks);
+    } catch {
+      /* keep the last list; the next pass retries */
+    }
+  }, []);
+
+  // Kept fresh only while the panel is up; `view` stays expanded once hidden.
+  useEffect(() => {
+    if (!authHydrated || !isAuthenticated || view !== 'expanded') return;
+    void pollInProgress();
+    const id = window.setInterval(() => { if (onScreenRef.current) void pollInProgress(); }, STATS_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [authHydrated, isAuthenticated, userId, view, pollInProgress]);
 
   useEffect(() => {
     if (!authHydrated || !isAuthenticated) return;
@@ -352,12 +384,13 @@ export default function Notch() {
   useEffect(() => {
     const unexpand = win.listen<{ swap?: boolean } | null>('notch:expand', ({ payload }) => {
       void useAuthStore.getState().hydrate();
+      if (viewRef.current === 'expanded') void pollInProgress(); // else the effect above does
       void surface('expanded', { animate: !payload?.swap });
     });
     return () => {
       void unexpand.then((f) => f());
     };
-  }, [win, surface]);
+  }, [win, surface, pollInProgress]);
 
   // Click-away dismiss (menu-bar popover behaviour). Once the notch covers the
   // tray it can't be toggled from there, so losing focus hides it — the menu-bar
@@ -461,6 +494,7 @@ export default function Notch() {
   const openTab = useCallback((next: PanelTab) => {
     if (next === 'timer') return;
     cancelAutoHide();
+    onScreenRef.current = false;
     void swapToAdd(next).then(() => win.hide()).catch(() => {});
   }, [cancelAutoHide, win]);
 
@@ -485,21 +519,37 @@ export default function Notch() {
   }, [win]);
 
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
-  const controlTask = async (action: 'pause' | 'resume' | 'stop', taskId = task?.taskId) => {
+  const controlTask = async (action: 'start' | 'pause' | 'resume' | 'stop', taskId = task?.taskId, { only = false } = {}) => {
     if (!taskId || busy) return;
     setBusy(true);
     setBusyTaskId(taskId);
     setActionError(null);
     try {
+      if (only && taskTimers.timers.some(t => t.status === 'running')) await taskTimers.control('pause_all');
       await taskTimers.control(action, taskId);
       await pollActive();
-      await pollStats();
+      await Promise.all([pollStats(), pollInProgress()]);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Could not update the task timer.');
     } finally { setBusy(false); setBusyTaskId(null); }
   };
   const secondsFor = (timer: (typeof taskTimers.timers)[number]) => timer.elapsedSeconds + (timer.status === 'running'
     ? Math.max(0, Math.floor((now - timer.sampledAt) / 1000)) : 0);
+
+  // Paused tasks lead the list; each keeps showing the clock it will resume.
+  const waiting = taskTimers.timers.filter((t) => !mainTimers.includes(t));
+  const timed = new Set(taskTimers.timers.map((t) => t.taskId));
+  const inProgressItems: InProgressItem[] = [
+    ...waiting.map((t) => ({
+      id: t.taskId, title: t.taskTitle, listName: t.listName ?? null, seconds: t.elapsedSeconds, paused: true,
+      due: inProgress.find((x) => x.id === t.taskId)?.due_date ?? null,
+    })),
+    ...inProgress.filter((t) => !timed.has(t.id)).map((t) => ({
+      id: t.id, title: t.title, listName: t.list_name, seconds: t.time_tracked, paused: false, due: t.due_date,
+    })),
+  ];
+  const startItem = (item: InProgressItem, only = false) => void controlTask(item.paused ? 'resume' : 'start', item.id, { only });
+  const openTask = (item: InProgressItem) => { void openWorkspace(`/app?open_task=${item.id}`); dismiss(); };
 
   // ── Today totals (today's logged + the live current segment) ────────────────
   const today = stats?.today;
@@ -542,7 +592,7 @@ export default function Notch() {
           </span>
           <span className="cw-notch-gap" />
           <span className="cw-wing cw-wing-right">
-            {taskTimers.timers.length > 1 && <em>+{taskTimers.timers.length - 1}</em>}
+            {mainTimers.length > 1 && <em>+{mainTimers.length - 1}</em>}
             <strong>{task ? formatClock(taskSeconds, true) : meta ? formatClock(elapsed, true) : '—'}</strong>
           </span>
         </button>
@@ -552,7 +602,7 @@ export default function Notch() {
 
   // ── render: expanded timer panel ────────────────────────────────────────────
   const controlsOff = busy || !taskTimers.available;
-  const several = taskTimers.timers.length > 1;
+  const several = mainTimers.length > 1;
   const syncLabel = synced ? 'Synced' : 'Not synced';
 
   return (
@@ -568,9 +618,8 @@ export default function Notch() {
         <div className="cw-timer">
           <div className="cw-task">
             {several ? (
-              <>
                 <ul className="cw-rows" aria-label="Task timers">
-                  {taskTimers.timers.map((timer) => {
+                  {mainTimers.map((timer) => {
                     const secs = secondsFor(timer);
                     const running = timer.status === 'running';
                     return (
@@ -586,7 +635,7 @@ export default function Notch() {
                           {timer.estimateSeconds ? <Progress seconds={secs} estimate={timer.estimateSeconds} /> : null}
                         </div>
                         <strong>{formatClock(secs, true)}</strong>
-                        <button type="button" className="cw-round filled" disabled={controlsOff}
+                        <button type="button" className="cw-round filled stop" disabled={controlsOff}
                           onClick={() => void controlTask('stop', timer.taskId)}
                           title="Stop and log time" aria-label={`Stop ${timer.taskTitle} and log time`}>
                           <PanelIcon name="stop" size={13} />
@@ -595,10 +644,6 @@ export default function Notch() {
                     );
                   })}
                 </ul>
-                <button type="button" className="cw-link" onClick={openSquadHub}>
-                  Start another task in SquadHub <PanelIcon name="external" size={13} />
-                </button>
-              </>
             ) : task ? (
               <>
                 <div className="cw-task-main">
@@ -612,7 +657,7 @@ export default function Notch() {
                     <TaskMeta listName={task.listName} estimateSeconds={task.estimateSeconds} />
                   </div>
                   <strong className="cw-clock">{formatClock(taskSeconds)}</strong>
-                  <button type="button" className="cw-round filled large" disabled={controlsOff}
+                  <button type="button" className="cw-round filled large stop" disabled={controlsOff}
                     onClick={() => void controlTask('stop')} title="Stop and log time" aria-label="Stop task timer and log time">
                     <PanelIcon name="stop" size={14} />
                   </button>
@@ -630,9 +675,9 @@ export default function Notch() {
                 {taskPickerOpen && (
                   <div className="cw-popover" aria-label="Switch task">
                     <small>Switch task</small>
-                    {taskTimers.timers.map(timer => (
-                      <button type="button" key={timer.taskId} onClick={() => { setSelectedTaskId(timer.taskId); setTaskPickerOpen(false); }}>
-                        <b>{timer.taskTitle}</b><em>{timer.status === 'running' ? 'Running' : 'Paused'}</em>
+                    {inProgressItems.slice(0, 5).map(item => (
+                      <button type="button" key={item.id} disabled={controlsOff} onClick={() => { setTaskPickerOpen(false); startItem(item, true); }}>
+                        <b>{item.title}</b><em>{item.paused ? 'Paused' : formatDuration(Math.round(item.seconds / 60))}</em>
                       </button>
                     ))}
                     <button type="button" onClick={openSquadHub}>
@@ -645,7 +690,8 @@ export default function Notch() {
               <div className="cw-empty">
                 <b>{taskTimers.available ? 'No task timer running' : 'Connect your task timers'}</b>
                 <p>{taskTimers.available
-                  ? 'Start one from a task in SquadHub, or use “Start timer” when adding a task.'
+                  ? inProgressItems.length ? 'Pick one below, or start from SquadHub.'
+                    : 'Start one from a task in SquadHub, or use “Start timer” when adding a task.'
                   : 'Open SquadHub in your browser to see and control your task timers here.'}</p>
                 <button type="button" className="cw-pillbtn" onClick={openSquadHub}>
                   Open SquadHub <PanelIcon name="external" size={15} />
@@ -668,6 +714,10 @@ export default function Notch() {
             })}
           </div>
         </div>
+
+        <InProgress items={inProgressItems} disabled={controlsOff} busyId={busyTaskId}
+          onStart={(item) => startItem(item)} onStop={(item) => void controlTask('stop', item.id)}
+          onOpen={openTask} onOpenAll={openSquadHub} />
       </div>
     </div>
   );

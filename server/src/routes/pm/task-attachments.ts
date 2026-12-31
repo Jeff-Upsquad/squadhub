@@ -14,6 +14,7 @@ import {
   headR2Object,
   deleteR2Object,
   r2Client,
+  taskDraftPrefix,
 } from '../../r2';
 import { PARTNER_USER_TYPES } from '@squadhub/shared';
 import { logTaskActivity } from '../../utils/taskActivity';
@@ -77,8 +78,10 @@ router.get('/tasks/:taskId/attachments', async (req: Request, res: Response) => 
 
 // POST /pm/task-attachments/presign — returns a pre-signed PUT URL for direct R2 upload.
 // No DB row is written here; the client must call /confirm after the upload succeeds.
+// Without a task_id the file belongs to a task the caller is still writing: it
+// is confirmed once that task exists, or removed through /draft/discard.
 const presignSchema = z.object({
-  task_id: z.string().uuid(),
+  task_id: z.string().uuid().optional(),
   filename: z.string().min(1).max(255),
   content_type: z.string().min(1).max(255),
   file_size: z.number().int().positive(),
@@ -88,8 +91,7 @@ router.post('/task-attachments/presign', async (req: Request, res: Response) => 
   try {
     const body = presignSchema.parse(req.body);
 
-    const listId = await requireTaskAccess(req.userId!, body.task_id, 'member');
-    if (!listId) {
+    if (body.task_id && !(await requireTaskAccess(req.userId!, body.task_id, 'member'))) {
       res.status(403).json({ success: false, error: 'Member access required' });
       return;
     }
@@ -103,7 +105,7 @@ router.post('/task-attachments/presign', async (req: Request, res: Response) => 
     }
 
     const { uploadUrl, objectKey, publicUrl } = await generateTaskUploadUrl(
-      body.task_id,
+      body.task_id ? { taskId: body.task_id } : { draftOf: req.userId! },
       body.filename,
       body.content_type,
     );
@@ -146,12 +148,26 @@ router.post('/task-attachments/confirm', async (req: Request, res: Response) => 
       return;
     }
 
-    // The object key is server-generated and starts with `tasks/<task_id>/`.
-    // Reject confirms that point outside the task's own prefix to prevent
-    // attaching arbitrary blobs the user didn't upload through us.
-    if (!body.object_key.startsWith(`tasks/${body.task_id}/`)) {
+    // The object key is server-generated and starts with `tasks/<task_id>/`, or
+    // the caller's own draft prefix when it was uploaded before the task existed.
+    // Reject confirms that point anywhere else to prevent attaching arbitrary
+    // blobs the user didn't upload through us.
+    const isDraft = body.object_key.startsWith(taskDraftPrefix(req.userId!));
+    if (!isDraft && !body.object_key.startsWith(`tasks/${body.task_id}/`)) {
       res.status(400).json({ success: false, error: 'Invalid object key' });
       return;
+    }
+    // A draft is attached once. Repeating the same confirm (its reply was lost)
+    // returns the attachment instead of adding it twice.
+    if (isDraft) {
+      const { data: existing, error: existingErr } = await supabaseAdmin
+        .from('task_attachments').select('*').eq('object_key', body.object_key).limit(1);
+      if (existingErr) throw existingErr;
+      if (existing?.[0]) {
+        if (existing[0].task_id === body.task_id) res.json({ success: true, data: existing[0] });
+        else res.status(400).json({ success: false, error: 'This file is already attached to another task' });
+        return;
+      }
     }
 
     const head = await headR2Object(body.object_key);
@@ -222,6 +238,32 @@ router.post('/task-attachments/confirm', async (req: Request, res: Response) => 
       return;
     }
     console.error('Task attachment confirm error:', err);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+});
+
+// POST /pm/task-attachments/draft/discard — removes a file uploaded for a task
+// that was never added. Only the caller's own drafts, and never one in use.
+const discardSchema = z.object({ object_key: z.string().min(1).max(1024) });
+
+router.post('/task-attachments/draft/discard', async (req: Request, res: Response) => {
+  try {
+    const { object_key } = discardSchema.parse(req.body);
+    if (!object_key.startsWith(taskDraftPrefix(req.userId!))) {
+      res.status(400).json({ success: false, error: 'Invalid object key' });
+      return;
+    }
+    const { data: attached, error } = await supabaseAdmin
+      .from('task_attachments').select('id').eq('object_key', object_key).limit(1);
+    if (error) throw error;
+    if (!attached?.length) await deleteR2Object(object_key);
+    res.json({ success: true, data: { deleted: !attached?.length } });
+  } catch (err) {
+    if (err instanceof z.ZodError) {
+      res.status(400).json({ success: false, error: err.errors[0].message });
+      return;
+    }
+    console.error('Discard draft attachment error:', err);
     res.status(500).json({ success: false, error: 'Internal server error' });
   }
 });

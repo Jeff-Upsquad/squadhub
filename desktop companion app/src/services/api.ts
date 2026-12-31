@@ -399,6 +399,21 @@ export function stopTimerSession(sessionId: string | undefined, workspaceId: str
   });
 }
 
+export interface InProgressTask {
+  id: string;
+  title: string;
+  list_name: string | null;
+  due_date: string | null;
+  /** Seconds logged so far. */
+  time_tracked: number;
+}
+
+/** GET /pm/tasks/in-progress — My Home's "In progress" tasks, latest worked on first. */
+export function fetchInProgressTasks(): Promise<InProgressTask[]> {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+  return apiJson<InProgressTask[]>(`/pm/tasks/in-progress?tz=${encodeURIComponent(tz)}`);
+}
+
 interface PresignResponse {
   upload_url: string;
   public_url: string;
@@ -406,34 +421,34 @@ interface PresignResponse {
   expires_in: number;
 }
 
-/**
- * Attach a file to an existing task, mirroring the web app's direct-to-R2 flow:
- *   1. presign  → server hands back a short-lived R2 PUT URL,
- *   2. PUT       → upload the raw bytes straight to R2 (NOT via apiFetch — no
- *                  auth header, and the Content-Type must match what was signed),
- *   3. confirm   → server HEAD-validates the object and writes the DB row.
- * Throws on any step so the caller can surface a per-file failure.
- */
 /** Upload stages reported to the UI. The native PUT has no byte progress, so
  * `put` carries a size-based estimate the caller can animate across. */
-export type UploadStage = { stage: 'presign' | 'read' | 'put' | 'confirm' | 'done'; estimateMs?: number };
+export type UploadStage = { stage: 'presign' | 'read' | 'put' | 'done'; estimateMs?: number };
 
-export async function uploadTaskAttachment(
-  taskId: string,
+const contentTypeOf = (file: File) => file.type || 'application/octet-stream';
+
+/**
+ * Upload a file for a task that doesn't exist yet, mirroring the web app's
+ * direct-to-R2 flow: presign, then PUT the raw bytes straight to R2 (NOT via
+ * apiFetch — no auth header, and the Content-Type must match what was signed).
+ * `onKey` returns false to stop before the bytes are sent.
+ */
+export async function uploadDraftFile(
   file: File,
+  onKey: (key: string) => boolean,
   onStage?: (s: UploadStage) => void,
-): Promise<void> {
-  const contentType = file.type || 'application/octet-stream';
+): Promise<string> {
+  const contentType = contentTypeOf(file);
 
   const presign = await apiJson<PresignResponse>('/pm/task-attachments/presign', {
     method: 'POST',
     body: JSON.stringify({
-      task_id: taskId,
       filename: file.name,
       content_type: contentType,
       file_size: file.size,
     }),
   });
+  if (!onKey(presign.key)) throw new Error('Upload discarded');
   onStage?.({ stage: 'presign' });
 
   // Use Tauri's native HTTP client (reqwest) rather than the webview's fetch:
@@ -453,16 +468,27 @@ export async function uploadTaskAttachment(
     throw new Error(`Upload failed (${put.status})`);
   }
 
-  onStage?.({ stage: 'confirm' });
+  onStage?.({ stage: 'done' });
+  return presign.key;
+}
 
+/** Attach an uploaded file to its task. Safe to repeat. */
+export async function attachDraftFile(taskId: string, key: string, file: File): Promise<void> {
   await apiJson('/pm/task-attachments/confirm', {
     method: 'POST',
     body: JSON.stringify({
       task_id: taskId,
-      object_key: presign.key,
+      object_key: key,
       file_name: file.name,
-      mime_type: contentType,
+      mime_type: contentTypeOf(file),
     }),
   });
-  onStage?.({ stage: 'done' });
+}
+
+/** Delete an uploaded file whose task was never added. The server keeps attached ones. */
+export async function discardDraftFile(key: string): Promise<void> {
+  await apiJson('/pm/task-attachments/draft/discard', {
+    method: 'POST',
+    body: JSON.stringify({ object_key: key }),
+  });
 }

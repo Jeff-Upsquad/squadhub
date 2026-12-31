@@ -319,7 +319,7 @@ router.post('/:token/voice-note/presign', uploadLimit, async (req: Request, res:
       return;
     }
     const { uploadUrl, objectKey } = await generateTaskUploadUrl(
-      body.task_id,
+      { taskId: body.task_id },
       body.filename,
       body.content_type,
     );
@@ -470,7 +470,7 @@ router.post('/:token/attachment/presign', uploadLimit, async (req: Request, res:
       return;
     }
     const { uploadUrl, objectKey } = await generateTaskUploadUrl(
-      body.task_id,
+      { taskId: body.task_id },
       body.filename,
       body.content_type,
     );
