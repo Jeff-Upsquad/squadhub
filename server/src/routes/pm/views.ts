@@ -19,6 +19,7 @@ const configSchema = z
   .object({
     filters: z.record(z.any()).optional(),
     groupBy: z.string().optional(),
+    secondaryGroupBy: z.string().optional(),
     sortBy: z.string().optional(),
     keywords: z.array(z.string()).optional(),
     includeInTimeReport: z.boolean().optional(),

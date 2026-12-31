@@ -15,6 +15,7 @@ interface TaskGroupCardProps {
   label: string;
   dotColor?: string;
   tasks: Task[];
+  subgroupTasks?: (tasks: Task[]) => { key: string; label: string; tasks: Task[] }[];
   allStatuses: SpaceStatus[];
   listId: string | null;
   onStatusChange: (taskId: string, statusId: string) => void;
@@ -42,6 +43,7 @@ export default function TaskGroupCard({
   label,
   dotColor,
   tasks,
+  subgroupTasks,
   allStatuses,
   listId,
   onStatusChange,
@@ -59,6 +61,19 @@ export default function TaskGroupCard({
   columns,
   columnControls,
 }: TaskGroupCardProps) {
+  const subgroups = subgroupTasks?.(tasks);
+  const renderTask = (task: Task) => (
+    <TaskRow
+      key={task.id}
+      task={task}
+      statuses={allStatuses}
+      onStatusChange={onStatusChange}
+      canEdit={canEdit}
+      listId={listId || task.list_id || task.list?.id || ''}
+      dimmed={dimFocused && variant !== 'focus' && isTaskFocused(task) && !isTaskCompleted(task)}
+      columns={columns ?? DEFAULT_VISIBLE_COLUMNS}
+    />
+  );
   const visibleColumns: ListViewColumnId[] = columns ?? DEFAULT_VISIBLE_COLUMNS;
   const headGridStyle = { gridTemplateColumns: gridTemplateFor(visibleColumns) };
   const labelFor = (id: ListViewColumnId) => COLUMN_DEFS.find((d) => d.id === id)?.label ?? id;
@@ -272,18 +287,15 @@ export default function TaskGroupCard({
       {/* Task rows */}
       {!isCollapsed && (
         <div className="lv-card-body">
-          {tasks.map((task) => (
-            <TaskRow
-              key={task.id}
-              task={task}
-              statuses={allStatuses}
-              onStatusChange={onStatusChange}
-              canEdit={canEdit}
-              listId={listId || (task as any).list_id || task.list?.id || ''}
-              dimmed={dimFocused && !isFocus && isTaskFocused(task) && !isTaskCompleted(task)}
-              columns={visibleColumns}
-            />
-          ))}
+          {subgroups?.length ? subgroups.map((subgroup) => (
+            <div key={subgroup.key}>
+              <div className="tov-sub-head">
+                <span className="tov-sub-name">{subgroup.label}</span>
+                <span className="tov-sub-rule" />
+              </div>
+              {subgroup.tasks.map(renderTask)}
+            </div>
+          )) : tasks.map(renderTask)}
 
           {/* Inline add-task */}
           {showAddRow && canEdit && listId && (
