@@ -1,5 +1,6 @@
 import ReminderCard, { useCompanionReminders } from './ReminderCard';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { emitTo } from '@tauri-apps/api/event';
 import { getCurrentWindow, LogicalSize, LogicalPosition, currentMonitor } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 import { openWorkspace } from './services/workspace';
@@ -16,15 +17,15 @@ import {
   type TimerSession,
   type TimerStats,
 } from './services/api';
-import { getRecentLists, type RecentList } from './services/recents';
+import { NOW_CHANGED, NOW_REQUEST, STOP_SESSION, swapToAdd, type NowInfo, type PanelTab } from './services/panels';
 import { formatDuration } from './timeDuration';
+import { PanelHeader, StopButton } from './PanelHeader';
 import { PanelIcon } from './PanelIcon';
 
-// ── layout constants (match the Quick Creation Panel design) ─────────────────
-const PILL_W = 460;
-const PILL_H = 54;
-const PANEL_W = 896;
-const PANEL_H = 344;
+// Window widths: the pill and panel (see panel.css) plus a 16px flare each side.
+const PILL_W = 652;
+const PANEL_W = 932;
+const SHADOW_H = 28; // room under the card for its shadow
 const WEB_URL = 'https://squadhub.in';
 
 // Poll cadence mirrors the web app (active every 20s, stats every 60s) so the
@@ -36,7 +37,6 @@ const MARK_SECONDS = 1800; // surface the notch at each 30-minute mark
 const AUTO_HIDE_MS = 8_000;
 
 type View = 'collapsed' | 'expanded';
-type Tab = 'timer' | 'add' | 'tray';
 
 const MODE_META: Record<TimerType, { label: string; tag: string; color: string; status: string }> = {
   work: { label: 'Work', tag: 'WORK', color: '#39c66b', status: 'Working' },
@@ -64,6 +64,9 @@ function startClockLabel(iso: string): string {
   }
 }
 
+/** Let React commit first. Not requestAnimationFrame: it is paused while hidden. */
+const nextRender = () => new Promise<void>((resolve) => window.setTimeout(resolve, 16));
+
 export default function Notch() {
   const win = useMemo(() => getCurrentWindow(), []);
   const authHydrated = useAuthStore((s) => s.hydrated);
@@ -72,12 +75,11 @@ export default function Notch() {
 
   const { reminder, dismiss: dismissReminder } = useCompanionReminders(isAuthenticated && authHydrated);
   const [view, setView] = useState<View>('collapsed');
-  const [tab, setTab] = useState<Tab>('timer');
   const [session, setSession] = useState<TimerSession | null>(null);
   const [stats, setStats] = useState<TimerStats | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
-  const [recents, setRecents] = useState<RecentList[]>([]);
+  const [synced, setSynced] = useState(false);
   const taskTimers = useCompanionTaskTimers();
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [taskPickerOpen, setTaskPickerOpen] = useState(false);
@@ -125,7 +127,22 @@ export default function Notch() {
   // The visible card (pill when collapsed, panel when expanded). Only one is
   // mounted at a time; the entrance/exit animation plays on this element.
   const cardRef = useRef<HTMLElement | null>(null);
+
+  /** Size the window to whatever the card currently needs. */
+  const fit = useCallback(async () => {
+    const el = cardRef.current;
+    if (el) await place(el.classList.contains('cw-pill') ? PILL_W : PANEL_W, el.offsetHeight + SHADOW_H);
+  }, [place]);
+
   const ANIM_OUT_MS = 340;
+  const exitTimerRef = useRef<number | null>(null);
+  const cancelExit = useCallback(() => {
+    if (exitTimerRef.current != null) {
+      clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+    cardRef.current?.classList.remove('sh-out');
+  }, []);
 
   /** Restart the drop-in animation on the current card (runs after React paints). */
   const playEnter = useCallback(() => {
@@ -148,20 +165,26 @@ export default function Notch() {
     el.classList.remove('sh-in');
     void el.offsetWidth;
     el.classList.add('sh-out');
-    window.setTimeout(() => void win.hide(), ANIM_OUT_MS);
+    if (exitTimerRef.current != null) clearTimeout(exitTimerRef.current);
+    exitTimerRef.current = window.setTimeout(() => {
+      exitTimerRef.current = null;
+      void win.hide();
+    }, ANIM_OUT_MS);
   }, [cancelAutoHide, win]);
 
   const surface = useCallback(
-    async (nextView: View, autoHide = false) => {
+    async (nextView: View, { autoHide = false, animate = true } = {}) => {
       cancelAutoHide();
+      cancelExit();
       setView(nextView);
-      await place(nextView === 'expanded' ? PANEL_W : PILL_W, nextView === 'expanded' ? PANEL_H : PILL_H);
+      await nextRender();
+      await fit();
       try {
         await invoke('notch_show');
       } catch {
         await win.show().catch(() => {});
       }
-      playEnter();
+      if (animate) playEnter();
       if (autoHide) {
         autoHideRef.current = window.setTimeout(() => {
           autoHideRef.current = null;
@@ -170,13 +193,10 @@ export default function Notch() {
         }, AUTO_HIDE_MS);
       }
     },
-    [cancelAutoHide, place, win, playEnter, dismiss],
+    [cancelAutoHide, cancelExit, fit, win, playEnter, dismiss],
   );
 
-  const expand = useCallback(() => {
-    setTab('timer');
-    void surface('expanded');
-  }, [surface]);
+  const expand = useCallback(() => void surface('expanded'), [surface]);
 
   useEffect(() => {
     scopeRef.current = null;
@@ -192,7 +212,6 @@ export default function Notch() {
   // ── resolve scope + hydrate auth ───────────────────────────────────────────
   useEffect(() => {
     useAuthStore.getState().hydrate();
-    void getRecentLists().then(setRecents).catch(() => {});
   }, []);
 
   const resolveScope = useCallback(async (): Promise<{ workspaceId: string; context: string } | null> => {
@@ -219,9 +238,12 @@ export default function Notch() {
     if (!scope) return;
     try {
       const res = await fetchActiveTimer(scope.workspaceId, scope.context);
-      if (ownerId === useAuthStore.getState().userId) setSession(res.session);
+      if (ownerId === useAuthStore.getState().userId) {
+        setSession(res.session);
+        setSynced(true);
+      }
     } catch {
-      /* keep last known state; next tick retries */
+      setSynced(false); // keep last known state; next tick retries
     }
   }, [resolveScope]);
 
@@ -294,7 +316,7 @@ export default function Notch() {
           body: `You've been ${meta.status.toLowerCase()} for ${mins} minutes. Keep going or take a break.`,
           url: `${WEB_URL}/app`,
         }).catch(() => {});
-        void surface('collapsed', true);
+        void surface('collapsed', { autoHide: true });
       }
     }
 
@@ -303,7 +325,7 @@ export default function Notch() {
       seenSessionRef.current = session.id; // launch: adopt silently
     } else if (seenSessionRef.current !== session.id) {
       seenSessionRef.current = session.id;
-      void surface('collapsed', true);
+      void surface('collapsed', { autoHide: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.id, session?.timer_type, elapsed, task?.taskId, task?.status, taskSeconds]);
@@ -321,25 +343,21 @@ export default function Notch() {
           body: `This task timer has reached ${mark * 30} minutes.`,
           url: `${WEB_URL}/app`,
         }).catch(() => {});
-        void surface('collapsed', true);
+        void surface('collapsed', { autoHide: true });
       }
     }
   }, [taskTimers.timers, now, surface]);
 
   // ── react to Rust events (tray click / menu) ────────────────────────────────
   useEffect(() => {
-    const unexpand = win.listen('notch:expand', () => {
-      cancelAutoHide();
+    const unexpand = win.listen<{ swap?: boolean } | null>('notch:expand', ({ payload }) => {
       void useAuthStore.getState().hydrate();
-      setTab('timer');
-      setView('expanded');
-      void place(PANEL_W, PANEL_H);
-      playEnter();
+      void surface('expanded', { animate: !payload?.swap });
     });
     return () => {
       void unexpand.then((f) => f());
     };
-  }, [win, place, cancelAutoHide, playEnter]);
+  }, [win, surface]);
 
   // Click-away dismiss (menu-bar popover behaviour). Once the notch covers the
   // tray it can't be toggled from there, so losing focus hides it — the menu-bar
@@ -364,18 +382,18 @@ export default function Notch() {
     };
   }, [win, dismiss]);
 
-  // Timer view behaves like a hover card: once the pointer has been over the
+  // The timer behaves like a hover card: once the pointer has been over the
   // panel, moving off it closes it. Add task / Tray keep click-away only.
   const hoverArmedRef = useRef(false);
   const leaveTimerRef = useRef<number | null>(null);
-  const hoverCloses = view === 'expanded' && tab === 'timer' && !taskPickerOpen && !busy;
+  const hoverCloses = view === 'expanded' && !taskPickerOpen && !busy;
   const clearLeave = useCallback(() => {
     if (leaveTimerRef.current != null) { clearTimeout(leaveTimerRef.current); leaveTimerRef.current = null; }
   }, []);
   useEffect(() => {
     hoverArmedRef.current = false;
     clearLeave();
-  }, [view, tab, clearLeave]);
+  }, [view, clearLeave]);
   const onPanelEnter = useCallback(() => { hoverArmedRef.current = true; clearLeave(); }, [clearLeave]);
   const onPanelLeave = useCallback(() => {
     if (!hoverCloses || !hoverArmedRef.current) return;
@@ -439,10 +457,32 @@ export default function Notch() {
     }
   }, [busy, session, resolveScope, pollStats]);
 
-  const openQuickAdd = useCallback(() => {
-    invoke('quick_add_show').catch(() => {});
-    dismiss();
-  }, [dismiss]);
+  // Add task and Tray are drawn by the quick-add window, in this same spot.
+  const openTab = useCallback((next: PanelTab) => {
+    if (next === 'timer') return;
+    cancelAutoHide();
+    void swapToAdd(next).then(() => win.hide()).catch(() => {});
+  }, [cancelAutoHide, win]);
+
+  const openSquadHub = useCallback(() => { void openWorkspace(); dismiss(); }, [dismiss]);
+
+  // The Tray shows (and can stop) this session from the other window.
+  const nowInfo = useMemo<NowInfo | null>(
+    () => (session && meta ? { status: meta.status, color: meta.color, startedAt: session.start_time } : null),
+    [session, meta],
+  );
+  const stopAllRef = useRef(stopAll);
+  stopAllRef.current = stopAll;
+  useEffect(() => {
+    const publish = () => void emitTo('quickadd', NOW_CHANGED, nowInfo).catch(() => {});
+    publish();
+    const unlisten = win.listen(NOW_REQUEST, publish);
+    return () => void unlisten.then((f) => f());
+  }, [win, nowInfo]);
+  useEffect(() => {
+    const unlisten = win.listen(STOP_SESSION, () => void stopAllRef.current());
+    return () => void unlisten.then((f) => f());
+  }, [win]);
 
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const controlTask = async (action: 'pause' | 'resume' | 'stop', taskId = task?.taskId) => {
@@ -460,7 +500,6 @@ export default function Notch() {
   };
   const secondsFor = (timer: (typeof taskTimers.timers)[number]) => timer.elapsedSeconds + (timer.status === 'running'
     ? Math.max(0, Math.floor((now - timer.sampledAt) / 1000)) : 0);
-  const runningCount = taskTimers.timers.filter(t => t.status === 'running').length;
 
   // ── Today totals (today's logged + the live current segment) ────────────────
   const today = stats?.today;
@@ -468,274 +507,191 @@ export default function Notch() {
   const workSec = (today?.total_work_seconds || 0) + liveFor('work');
   const breakSec = (today?.total_break_seconds || 0) + liveFor('break');
   const offSec = (today?.total_no_work_seconds || 0) + liveFor('no_work');
-  const totalSec = Math.max(1, workSec + breakSec + offSec);
+  const totals: Record<TimerType, number> = { work: workSec, break: breakSec, no_work: offSec };
 
-  useEffect(() => { if (reminder) void surface('expanded', false); }, [reminder?.id, surface, view]);
+  useEffect(() => { if (reminder) void surface('expanded'); }, [reminder?.id, surface, view]);
 
-  if (reminder) return <div className="notch-root"><div className="notch-panel" ref={cardRef as any}><ReminderCard key={reminder.id} reminder={reminder} dismiss={dismissReminder} /></div></div>;
+  // Rows, errors and the reminder all change the card's height; follow it.
+  const cardKey = reminder ? 'reminder' : view;
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => void fit());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [cardKey, fit]);
+
+  if (reminder) {
+    return (
+      <div className="cw cw-root">
+        <div className="cw-panel" ref={cardRef as any}>
+          <ReminderCard key={reminder.id} reminder={reminder} dismiss={dismissReminder} />
+        </div>
+      </div>
+    );
+  }
 
   // ── render: collapsed pill ──────────────────────────────────────────────────
   if (view === 'collapsed') {
     return (
-      <div className="notch-root">
-        <button
-          type="button"
-          ref={cardRef as any}
-          className="notch-pill"
-          onClick={expand}
-          title="Open timer"
-          aria-label="Open timer"
-        >
-          <span className="notch-wing notch-wing-left">
-            {meta ? (
-              <>
-                <span className="notch-dot" style={{ background: meta.color }} />
-                <span className="notch-state" style={{ color: meta.color }}>{meta.status}</span>
-              </>
-            ) : (
-              <span className="notch-state notch-muted">{task ? task.status === 'running' ? 'Task running' : 'Task paused' : 'No timer'}</span>
-            )}
+      <div className="cw cw-root">
+        <button type="button" ref={cardRef as any} className="cw-pill" onClick={expand} title="Open timer">
+          <span className="cw-wing">
+            <i className="cw-pulse" data-run={task?.status === 'running'} />
+            <b>{task ? task.taskTitle : meta ? meta.status : 'No timer'}</b>
           </span>
-          <span className="notch-wing notch-wing-right">
-            {task && <span className="notch-pill-task">{task.taskTitle}</span>}
-            {taskTimers.timers.length > 1 && <span className="notch-pill-more">+{taskTimers.timers.length - 1}</span>}
-            <span className="notch-clock">{task ? formatClock(taskSeconds, true) : meta ? formatClock(elapsed, true) : '—'}</span>
+          <span className="cw-notch-gap" />
+          <span className="cw-wing cw-wing-right">
+            {taskTimers.timers.length > 1 && <em>+{taskTimers.timers.length - 1}</em>}
+            <strong>{task ? formatClock(taskSeconds, true) : meta ? formatClock(elapsed, true) : '—'}</strong>
           </span>
         </button>
       </div>
     );
   }
 
-  // ── render: expanded panel (Timer / Add task / Tray) ────────────────────────
+  // ── render: expanded timer panel ────────────────────────────────────────────
+  const controlsOff = busy || !taskTimers.available;
+  const several = taskTimers.timers.length > 1;
+  const syncLabel = synced ? 'Synced' : 'Not synced';
+
   return (
-    <div className="notch-root">
-      <div className="notch-panel" ref={cardRef as any} onMouseEnter={onPanelEnter} onMouseMove={onPanelEnter} onMouseLeave={onPanelLeave}>
-        <div className="notch-head">
-          <div className="notch-tabs" role="tablist" aria-label="Companion views">
-            <button type="button" role="tab" aria-selected={tab === 'timer'} className={`notch-tab${tab === 'timer' ? ' active' : ''}`} onClick={() => setTab('timer')}>
-              <PanelIcon name="timer" /> Timer
-            </button>
-            <button type="button" role="tab" aria-selected={tab === 'add'} className={`notch-tab${tab === 'add' ? ' active' : ''}`} onClick={() => setTab('add')}>
-              <PanelIcon name="add" /> Add task
-            </button>
-            <button type="button" role="tab" aria-selected={tab === 'tray'} className={`notch-tab${tab === 'tray' ? ' active' : ''}`} onClick={() => setTab('tray')}>
-              <PanelIcon name="tray" /> Tray
-            </button>
-          </div>
-          <button
-            type="button"
-            className="notch-collapse"
-            onClick={() => surface('collapsed')}
-            title="Collapse"
-            aria-label="Collapse"
-          >
-            <PanelIcon name="collapse" />
-          </button>
-        </div>
+    <div className="cw cw-root">
+      <div className="cw-panel" ref={cardRef as any} onMouseEnter={onPanelEnter} onMouseMove={onPanelEnter} onMouseLeave={onPanelLeave}>
+        <PanelHeader tab="timer" onTab={openTab} onCollapse={() => void surface('collapsed')} collapseLabel="Collapse">
+          <span className="cw-sync">{session ? `Since ${startClockLabel(session.start_time)} · ${syncLabel}` : syncLabel}</span>
+          {session && <StopButton disabled={busy} onClick={() => void stopAll()} />}
+        </PanelHeader>
 
-        {actionError && <div className="notch-action-error" role="alert">{actionError}</div>}
-        {tab === 'timer' && (
-          <div className="notch-timer">
-            {/* Left: Work / Break / No-work + the live session clock */}
-            <div className="notch-col notch-col-mode">
-              <div className="notch-seg">
-                {MODES.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`notch-seg-btn${mode === m ? ' active' : ''}`}
-                    data-mode={m}
-                    disabled={busy}
-                    onClick={() => void switchMode(m)}
-                  >
-                    <span className="notch-seg-dot" style={{ background: MODE_META[m].color }} />
-                    {MODE_META[m].label}
+        {actionError && <div className="cw-error cw-error-row" role="alert">{actionError}</div>}
+
+        <div className="cw-timer">
+          <div className="cw-task">
+            {several ? (
+              <>
+                <ul className="cw-rows" aria-label="Task timers">
+                  {taskTimers.timers.map((timer) => {
+                    const secs = secondsFor(timer);
+                    const running = timer.status === 'running';
+                    return (
+                      <li key={timer.taskId} className="cw-row" data-run={running} data-busy={busyTaskId === timer.taskId}>
+                        <button type="button" className="cw-play small" data-run={running} disabled={controlsOff}
+                          onClick={() => void controlTask(running ? 'pause' : 'resume', timer.taskId)}
+                          title={running ? 'Pause' : 'Resume'} aria-label={`${running ? 'Pause' : 'Resume'} ${timer.taskTitle}`}>
+                          <PanelIcon name={running ? 'pause' : 'play'} size={13} />
+                        </button>
+                        <div className="cw-task-info">
+                          <b title={timer.taskTitle}>{timer.taskTitle}</b>
+                          <TaskMeta listName={timer.listName} estimateSeconds={timer.estimateSeconds} />
+                          {timer.estimateSeconds ? <Progress seconds={secs} estimate={timer.estimateSeconds} /> : null}
+                        </div>
+                        <strong>{formatClock(secs, true)}</strong>
+                        <button type="button" className="cw-round filled" disabled={controlsOff}
+                          onClick={() => void controlTask('stop', timer.taskId)}
+                          title="Stop and log time" aria-label={`Stop ${timer.taskTitle} and log time`}>
+                          <PanelIcon name="stop" size={13} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <button type="button" className="cw-link" onClick={openSquadHub}>
+                  Start another task in SquadHub <PanelIcon name="external" size={13} />
+                </button>
+              </>
+            ) : task ? (
+              <>
+                <div className="cw-task-main">
+                  <button type="button" className="cw-play" data-run={task.status === 'running'} disabled={controlsOff}
+                    onClick={() => void controlTask(task.status === 'running' ? 'pause' : 'resume')}
+                    title={task.status === 'running' ? 'Pause' : 'Resume'} aria-label={task.status === 'running' ? 'Pause task timer' : 'Resume task timer'}>
+                    <PanelIcon name={task.status === 'running' ? 'pause' : 'play'} size={22} />
                   </button>
-                ))}
-              </div>
-              {meta ? (
-                <>
-                  <div className="notch-state-line" style={{ color: meta.color }}>
-                    <span className="notch-dot" style={{ background: meta.color }} /> {meta.status}
+                  <div className="cw-task-info">
+                    <b title={task.taskTitle}>{task.taskTitle}</b>
+                    <TaskMeta listName={task.listName} estimateSeconds={task.estimateSeconds} />
                   </div>
-                  <div className="notch-bigclock">{formatClock(elapsed)}</div>
-                  <div className="notch-sub">Since {startClockLabel(session!.start_time)} · resets when you switch</div>
-                </>
-              ) : (
-                <>
-                  <div className="notch-state-line notch-muted">No timer running</div>
-                  <div className="notch-bigclock notch-muted">0:00:00</div>
-                  <div className="notch-sub">Pick Work, Break or No work to start the clock.</div>
-                </>
-              )}
-            </div>
-
-            <div className="notch-divider" aria-hidden="true" />
-
-            {/* Middle: task timer (companion-started tasks surface here) */}
-            <div className="notch-col notch-col-task">
-              <div className="notch-col-label">
-                {taskTimers.timers.length > 1 ? `Task timers · ${runningCount} running` : 'Task timer'}
-              </div>
-              {taskTimers.timers.length > 1 ? (
-                <>
-                  <ul className="notch-timer-list" aria-label="Running task timers">
-                    {taskTimers.timers.map((timer, i) => {
-                      const secs = secondsFor(timer);
-                      const rowBusy = busyTaskId === timer.taskId;
-                      return (
-                        <li key={timer.taskId} className={`notch-timer-row ${timer.status}${i === 0 ? ' primary' : ''}${rowBusy ? ' busy' : ''}`}>
-                          <span className="notch-timer-dot" aria-hidden />
-                          <div className="notch-timer-info">
-                            <div className="notch-timer-title" title={timer.taskTitle}>{timer.taskTitle}</div>
-                            <div className="notch-timer-meta">
-                              {timer.listName || 'SquadHub task'}
-                              {timer.estimateSeconds ? ` · est. ${formatDuration(Math.round(timer.estimateSeconds / 60))}` : ''}
-                            </div>
-                            {timer.estimateSeconds ? (
-                              <div className="notch-timer-progress" aria-hidden>
-                                <span style={{ width: `${Math.min(100, secs / timer.estimateSeconds * 100)}%` }} />
-                              </div>
-                            ) : null}
-                          </div>
-                          <span className="notch-timer-clock">{formatClock(secs, true)}</span>
-                          <button type="button" className="notch-timer-btn play" disabled={busy || !taskTimers.available}
-                            onClick={() => void controlTask(timer.status === 'running' ? 'pause' : 'resume', timer.taskId)}
-                            title={timer.status === 'running' ? 'Pause' : 'Resume'}
-                            aria-label={`${timer.status === 'running' ? 'Pause' : 'Resume'} ${timer.taskTitle}`}>
-                            <PanelIcon name={timer.status === 'running' ? 'pause' : 'play'} />
-                          </button>
-                          <button type="button" className="notch-timer-btn stop" disabled={busy || !taskTimers.available}
-                            onClick={() => void controlTask('stop', timer.taskId)}
-                            title="Stop and log time" aria-label={`Stop ${timer.taskTitle} and log time`}>
-                            <PanelIcon name="stop" />
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <button type="button" className="notch-timer-more" onClick={() => { void openWorkspace(); dismiss(); }}>
-                    Start another task in SquadHub ↗
+                  <strong className="cw-clock">{formatClock(taskSeconds)}</strong>
+                  <button type="button" className="cw-round filled large" disabled={controlsOff}
+                    onClick={() => void controlTask('stop')} title="Stop and log time" aria-label="Stop task timer and log time">
+                    <PanelIcon name="stop" size={14} />
                   </button>
-                </>
-              ) : task ? (
-                <>
-                  <div className="notch-task-info">
-                    <div className="notch-task-title" title={task.taskTitle}>{task.taskTitle}</div>
-                    <div className="notch-task-meta">
-                      {task.listName || 'SquadHub task'}
-                      {task.estimateSeconds ? ` · est. ${formatDuration(Math.round(task.estimateSeconds / 60))}` : ''}
-                    </div>
-                  </div>
-                  <div className="notch-task-time">
-                    <span>{formatClock(taskSeconds)}</span>
-                    <small className={task.status}>{task.status === 'running' ? 'Running' : 'Paused'}</small>
-                  </div>
-                  {task.estimateSeconds ? (
-                    <div className="notch-task-progress" role="progressbar" aria-label="Time against estimate"
-                      aria-valuemin={0} aria-valuemax={task.estimateSeconds} aria-valuenow={Math.min(taskSeconds, task.estimateSeconds)}>
-                      <span style={{ width: `${Math.min(100, taskSeconds / task.estimateSeconds * 100)}%` }} />
-                    </div>
-                  ) : <div className="notch-task-progress" aria-hidden="true" />}
-                  <div className="notch-task-actions">
-                    <button type="button" className="notch-task-play" disabled={busy || !taskTimers.available}
-                      onClick={() => void controlTask(task.status === 'running' ? 'pause' : 'resume')}
-                      title={task.status === 'running' ? 'Pause' : 'Resume'} aria-label={task.status === 'running' ? 'Pause task timer' : 'Resume task timer'}>
-                      <PanelIcon name={task.status === 'running' ? 'pause' : 'play'} />
-                    </button>
-                    <button type="button" className="notch-task-stop" disabled={busy || !taskTimers.available}
-                      onClick={() => void controlTask('stop')} title="Stop and log time" aria-label="Stop task timer and log time">
-                      <PanelIcon name="stop" />
-                    </button>
-                    <button type="button" className="notch-task-switch" disabled={busy}
-                      aria-expanded={taskPickerOpen} onClick={() => setTaskPickerOpen(v => !v)}>Switch task</button>
-                  </div>
-                  {taskPickerOpen && <div className="notch-task-picker" aria-label="Task timers">
-                    {taskTimers.timers.map(timer => <button type="button" key={timer.taskId}
-                      onClick={() => { setSelectedTaskId(timer.taskId); setTaskPickerOpen(false); }}>
-                      {timer.taskTitle}<small>{timer.status}</small>
-                    </button>)}
-                    <button type="button" onClick={() => { void openWorkspace(); dismiss(); }}>Choose another task in SquadHub ↗</button>
-                  </div>}
-                </>
-              ) : (
-                <div className="notch-task-empty">
-                  <div className="notch-task-empty-title">{taskTimers.available ? 'No task timer running' : 'Connect your task timers'}</div>
-                  <div className="notch-sub">{taskTimers.available
-                    ? 'Start one from a task in SquadHub, or use “Start timer” when adding a task.'
-                    : 'Open SquadHub in your browser to see and control your task timers here.'}</div>
-                  <button type="button" className="notch-ghost-btn" onClick={() => { void openWorkspace(); dismiss(); }}>Open SquadHub ↗</button>
+                  <button type="button" className="cw-round filled large" disabled={busy} title="Switch task" aria-label="Switch task"
+                    aria-expanded={taskPickerOpen} onClick={() => setTaskPickerOpen(v => !v)}>
+                    <PanelIcon name="switch" />
+                  </button>
                 </div>
-              )}
-            </div>
-
-            <div className="notch-divider" aria-hidden="true" />
-
-            {/* Right: Today — work / break / no-work totals */}
-            <div className="notch-col notch-col-today">
-              <div className="notch-col-label">Today</div>
-              <div className="notch-bar" aria-hidden>
-                <span className="notch-bar-seg" style={{ width: `${(workSec / totalSec) * 100}%`, background: MODE_META.work.color }} />
-                <span className="notch-bar-seg" style={{ width: `${(breakSec / totalSec) * 100}%`, background: MODE_META.break.color }} />
-                <span className="notch-bar-seg" style={{ width: `${(offSec / totalSec) * 100}%`, background: MODE_META.no_work.color }} />
-              </div>
-              <ul className="notch-today-list">
-                <li><span className="notch-dot" style={{ background: MODE_META.work.color }} /> Work <b>{formatDuration(Math.round(workSec / 60))}</b></li>
-                <li><span className="notch-dot" style={{ background: MODE_META.break.color }} /> Break <b>{formatDuration(Math.round(breakSec / 60))}</b></li>
-                <li><span className="notch-dot" style={{ background: MODE_META.no_work.color }} /> No work <b>{formatDuration(Math.round(offSec / 60))}</b></li>
-              </ul>
-              <div className="notch-foot">
-                {session && (
-                  <button type="button" className="notch-stop-btn" disabled={busy} onClick={() => void stopAll()}>
-                    <span className="notch-stop-sq" aria-hidden /> Stop
-                  </button>
+                {task.estimateSeconds ? (
+                  <div className="cw-estimate">
+                    <Progress seconds={taskSeconds} estimate={task.estimateSeconds} />
+                    <span>{remainingLabel(taskSeconds, task.estimateSeconds)}</span>
+                  </div>
+                ) : null}
+                {taskPickerOpen && (
+                  <div className="cw-popover" aria-label="Switch task">
+                    <small>Switch task</small>
+                    {taskTimers.timers.map(timer => (
+                      <button type="button" key={timer.taskId} onClick={() => { setSelectedTaskId(timer.taskId); setTaskPickerOpen(false); }}>
+                        <b>{timer.taskTitle}</b><em>{timer.status === 'running' ? 'Running' : 'Paused'}</em>
+                      </button>
+                    ))}
+                    <button type="button" onClick={openSquadHub}>
+                      <b>Choose another task in SquadHub</b><PanelIcon name="external" size={15} />
+                    </button>
+                  </div>
                 )}
-                <span className="notch-sync">Synced with your timesheet</span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {tab === 'add' && (
-          <div className="notch-add">
-            <div className="notch-add-title">Quick add a task</div>
-            <p className="notch-sub">
-              Capture anything into SquadHub — with where, who, priority, dates, labels and an
-              optional running timer.
-            </p>
-            <button type="button" className="notch-primary-btn" onClick={openQuickAdd}>Open quick add</button>
-            <div className="notch-add-hint">or press ⌘⇧T anywhere</div>
-          </div>
-        )}
-
-        {tab === 'tray' && (
-          <div className="notch-tray">
-            <div className="notch-col-label">Now</div>
-            {session && meta ? (
-              <div className="notch-tray-row">
-                <span className="notch-dot" style={{ background: meta.color }} />
-                <span className="notch-tray-main">{meta.status}</span>
-                <span className="notch-clock">{formatClock(elapsed)}</span>
-                <button type="button" className="notch-stop-btn" disabled={busy} onClick={() => void stopAll()}>
-                  <span className="notch-stop-sq" aria-hidden /> Stop
+              </>
+            ) : (
+              <div className="cw-empty">
+                <b>{taskTimers.available ? 'No task timer running' : 'Connect your task timers'}</b>
+                <p>{taskTimers.available
+                  ? 'Start one from a task in SquadHub, or use “Start timer” when adding a task.'
+                  : 'Open SquadHub in your browser to see and control your task timers here.'}</p>
+                <button type="button" className="cw-pillbtn" onClick={openSquadHub}>
+                  Open SquadHub <PanelIcon name="external" size={15} />
                 </button>
               </div>
-            ) : (
-              <div className="notch-sub">No timer running.</div>
-            )}
-            <div className="notch-col-label" style={{ marginTop: 14 }}>Recent lists</div>
-            {recents.length ? (
-              <ul className="notch-recents">
-                {recents.slice(0, 5).map((r) => (
-                  <li key={r.id}>{r.name}</li>
-                ))}
-              </ul>
-            ) : (
-              <div className="notch-sub">Lists you add to will show up here.</div>
             )}
           </div>
-        )}
+
+          <div className="cw-modes" data-tall={several}
+            style={{ gridTemplateColumns: MODES.map((m) => (m === mode ? '138px' : 'minmax(0, 1fr)')).join(' ') }}>
+            {MODES.map((m) => {
+              const total = formatDuration(Math.round(totals[m] / 60));
+              return (
+                <button key={m} type="button" className="cw-mode" aria-pressed={mode === m} disabled={busy} onClick={() => void switchMode(m)}>
+                  <span><i className="cw-dot" style={{ background: MODE_META[m].color }} />{MODE_META[m].label}</span>
+                  <strong>{mode === m ? formatClock(elapsed) : total}</strong>
+                  <small>{mode === m ? `${total} today` : 'today'}</small>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
     </div>
   );
+}
+
+function TaskMeta({ listName, estimateSeconds }: { listName?: string | null; estimateSeconds?: number | null }) {
+  return (
+    <span className="cw-meta">
+      {listName || 'SquadHub task'}
+      {estimateSeconds ? ` · est. ${formatDuration(Math.round(estimateSeconds / 60))}` : ''}
+    </span>
+  );
+}
+
+function Progress({ seconds, estimate }: { seconds: number; estimate: number }) {
+  return (
+    <div className="cw-progress" role="progressbar" aria-label="Time against estimate"
+      aria-valuemin={0} aria-valuemax={estimate} aria-valuenow={Math.min(seconds, estimate)}>
+      <i style={{ width: `${Math.min(100, (seconds / estimate) * 100)}%` }} />
+    </div>
+  );
+}
+
+function remainingLabel(seconds: number, estimate: number): string {
+  const minutes = formatDuration(Math.round(Math.abs(estimate - seconds) / 60));
+  return seconds > estimate ? `${minutes} over` : `${minutes} left`;
 }

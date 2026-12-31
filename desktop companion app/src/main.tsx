@@ -7,6 +7,7 @@ import App from './App';
 import QuickAdd from './QuickAdd';
 import Notch from './Notch';
 import './styles.css';
+import './panel.css';
 
 // All three windows load this same SPA; branch on the window label so each
 // renders its own surface: the spotlight quick-add, the notch timer, or the

@@ -1,5 +1,6 @@
 import { hasReminderIntent, parseReminderTitle } from '../../shared/src/reminders';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { emitTo } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useAuthStore } from './stores/authStore';
 import {
@@ -24,7 +25,6 @@ import {
   type AssignableUser,
   type EffectiveStatusGroupRow,
   type ListLite,
-  type SpaceStatus,
   type TaskPriority,
   type TaskTag,
   type TaskType,
@@ -34,7 +34,12 @@ import { DesktopAuthError, login } from './services/auth';
 import { openWorkspaceSignIn, unified } from './services/workspace';
 import { getRecentLists, pushRecentList, type RecentList } from './services/recents';
 import { formatDuration, parseDuration } from './timeDuration';
-import { PanelIcon } from './PanelIcon';
+import { PanelIcon, type PanelIconName } from './PanelIcon';
+import { PanelHeader, StopButton } from './PanelHeader';
+import { DateMenu, DurationMenu, OptionMenu, RangeMenu, type MenuGroup } from './PanelMenus';
+import { LocationTiles, LocationTree, type PickableList, type SelectedList } from './Locations';
+import { dateLabel, toYmd } from './dates';
+import { NOW_CHANGED, NOW_REQUEST, STOP_SESSION, SWAP_TO_ADD, swapToTimer, type NowInfo, type PanelTab } from './services/panels';
 
 // Cached across summons of the (persistent) quickadd window so we only resolve
 // the personal list / list tree once per app run.
@@ -42,7 +47,6 @@ let cachedPersonal: { id: string; name: string; spaceId: string; defaultTaskType
 
 type Phase = 'idle' | 'saving' | 'done' | 'error';
 type MenuKey = 'list' | 'assignee' | 'priority' | 'date' | 'rangedate' | 'labels' | 'goal' | 'logged' | 'estimate' | 'type' | 'status' | null;
-type SelectedList = { id: string; name: string; spaceId?: string; defaultTaskTypeId?: string | null };
 
 // A file the user has dropped onto the panel, queued to upload once the task
 // itself is created. `previewUrl` is an object URL for images (revoked on
@@ -69,6 +73,8 @@ type BgUploadJob = {
   active: boolean;
 };
 
+const PEOPLE_COLORS = ['#5b7bc0', '#a8648c', '#4f8a74', '#b07a45'];
+
 const PRIORITIES: { value: TaskPriority; label: string; color: string }[] = [
   { value: 'emergency', label: 'Emergency', color: '#dc2626' },
   { value: 'urgent', label: 'Urgent', color: '#f97316' },
@@ -78,27 +84,6 @@ const PRIORITIES: { value: TaskPriority; label: string; color: string }[] = [
   { value: 'none', label: 'No priority', color: '#6b7280' },
 ];
 
-// ── date helpers ────────────────────────────────────────────────────────────
-function ymd(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-function todayYmd(): string {
-  return ymd(new Date());
-}
-function tomorrowYmd(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  return ymd(d);
-}
-function dateLabel(s: string | null): string {
-  if (!s) return 'Work date';
-  if (s === todayYmd()) return 'Today';
-  if (s === tomorrowYmd()) return 'Tomorrow';
-  return new Date(`${s}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
 function initials(name: string | null | undefined, email?: string): string {
   const src = (name && name.trim()) || (email && email.trim()) || '?';
   const parts = src.split(/\s+/).filter(Boolean);
@@ -199,8 +184,6 @@ const TASK_STATUS_CATALOG: CatalogStatus[] = [
   { key: 'cancelled', label: 'Cancelled', description: 'No longer needed; closed without completing.', ...ST('done'), color: '#6b7280' },
 ];
 
-const STATUS_GROUP_ORDER: StatusGroup[] = WORKSPACE_STAGES.map((s) => s.key);
-
 const TASK_STATUS_BY_KEY: Record<string, CatalogStatus> = TASK_STATUS_CATALOG.reduce(
   (m, d) => { m[d.key] = d; return m; },
   {} as Record<string, CatalogStatus>,
@@ -275,107 +258,24 @@ function rowsToCatalogStatuses(rows: EffectiveStatusGroupRow[]): CatalogStatus[]
   return defs.length > 0 ? defs : TASK_STATUS_CATALOG;
 }
 
-function catalogDefForSpaceStatus(name: string, catalog: CatalogStatus[]): CatalogStatus | null {
-  const slug = toStatusSlug(name);
-  const lower = name.toLowerCase();
-  return (
-    catalog.find((d) => d.key === slug || d.key.toLowerCase() === lower || d.label.toLowerCase() === lower) ||
-    TASK_STATUS_BY_KEY[slug] ||
-    TASK_STATUS_BY_KEY[lower] ||
-    null
-  );
-}
-
-function groupCatalogStatuses(
-  catalog: CatalogStatus[],
-  query: string,
-): { group: StatusGroup; label: string; emoji: string; position: number; items: CatalogStatus[] }[] {
-  const q = query.trim().toLowerCase();
-  const matched = !q
-    ? catalog
-    : catalog.filter(
-        (d) =>
-          d.label.toLowerCase().includes(q) ||
-          d.description.toLowerCase().includes(q) ||
-          d.groupLabel.toLowerCase().includes(q),
-      );
-  const map = new Map<string, { group: StatusGroup; label: string; emoji: string; position: number; items: CatalogStatus[] }>();
-  let order = 0;
-  for (const d of matched) {
+/** Catalog statuses under their workflow stage, in stage order. */
+function groupCatalogStatuses(catalog: CatalogStatus[]): { label: string; position: number; items: CatalogStatus[] }[] {
+  const map = new Map<string, { label: string; position: number; items: CatalogStatus[] }>();
+  for (const d of catalog) {
     const key = d.group || 'not_started';
-    let entry = map.get(key);
-    if (!entry) {
-      const meta = stageMetaFor(key);
-      entry = {
-        group: key,
-        label: d.groupLabel || meta?.label || key,
-        emoji: d.groupEmoji || meta?.emoji || '📋',
-        position: d.groupPosition ?? meta?.position ?? 1000 + order,
-        items: [],
-      };
-      map.set(key, entry);
-      order += 1;
+    const hit = map.get(key);
+    if (hit) {
+      hit.items.push(d);
+      continue;
     }
-    entry.items.push(d);
+    const meta = stageMetaFor(key);
+    map.set(key, {
+      label: d.groupLabel || meta?.label || key,
+      position: d.groupPosition ?? meta?.position ?? 1000 + map.size,
+      items: [d],
+    });
   }
   return [...map.values()].sort((a, b) => a.position - b.position);
-}
-
-type GroupedSpaceStatus = {
-  groupName: string;
-  emoji: string;
-  items: { status: SpaceStatus; description: string }[];
-};
-
-function groupSpaceStatuses(statuses: SpaceStatus[], catalog: CatalogStatus[], query: string): GroupedSpaceStatus[] {
-  const q = query.trim().toLowerCase();
-  const enriched = statuses.map((s) => {
-    const def = catalogDefForSpaceStatus(s.name, catalog);
-    let groupKey: string;
-    let groupName: string;
-    let emoji: string;
-    if (def) {
-      groupKey = def.group;
-      groupName = def.groupLabel;
-      emoji = def.groupEmoji;
-    } else if (s.category === 'todo') {
-      groupKey = 'not_started';
-      groupName = 'Not started';
-      emoji = '📥';
-    } else if (s.category === 'closed' || s.category === 'done') {
-      groupKey = 'done';
-      groupName = 'Closed';
-      emoji = '✅';
-    } else {
-      groupKey = 'in_motion';
-      groupName = 'In progress';
-      emoji = '🏃';
-    }
-    return { status: s, description: def?.description || '', groupKey, groupName, emoji };
-  });
-  const filtered = enriched.filter(
-    (e) =>
-      !q ||
-      e.status.name.toLowerCase().includes(q) ||
-      e.description.toLowerCase().includes(q) ||
-      e.groupName.toLowerCase().includes(q),
-  );
-  const map = new Map<string, GroupedSpaceStatus>();
-  for (const e of filtered) {
-    const hit = map.get(e.groupKey);
-    if (hit) hit.items.push({ status: e.status, description: e.description });
-    else map.set(e.groupKey, { groupName: e.groupName, emoji: e.emoji, items: [{ status: e.status, description: e.description }] });
-  }
-  const ordered: GroupedSpaceStatus[] = [];
-  for (const g of STATUS_GROUP_ORDER) {
-    const hit = map.get(g);
-    if (hit) {
-      ordered.push(hit);
-      map.delete(g);
-    }
-  }
-  for (const [, grp] of map) ordered.push(grp);
-  return ordered;
 }
 
 // ── task-type grouping (mirrors web TaskTypeDropdown order) ─────────────────
@@ -397,104 +297,14 @@ function taskTypeGroup(t: TaskType): string {
   return t.group_name || 'Other';
 }
 
-function groupTaskTypes(types: TaskType[], query: string): { group: string; items: TaskType[] }[] {
-  const q = query.trim().toLowerCase();
-  const filtered = types.filter(
-    (t) =>
-      !q ||
-      t.name.toLowerCase().includes(q) ||
-      (t.description || '').toLowerCase().includes(q) ||
-      taskTypeGroup(t).toLowerCase().includes(q) ||
-      t.key.toLowerCase().includes(q),
-  );
-  const out: { group: string; items: TaskType[] }[] = [];
-  for (const g of TYPE_GROUP_ORDER) {
-    const items = filtered.filter((t) => taskTypeGroup(t) === g);
-    if (items.length) out.push({ group: g, items });
-  }
-  for (const t of filtered) {
-    const g = taskTypeGroup(t);
-    if (!TYPE_GROUP_ORDER.includes(g) && !out.some((o) => o.group === g)) {
-      out.push({ group: g, items: filtered.filter((x) => taskTypeGroup(x) === g) });
-    }
-  }
-  return out;
-}
-
-// ── work-date shortcuts (local dates) ────────────────────────────────────────
-/** Upcoming Saturday (today if Saturday). */
-function weekendYmd(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7));
-  return ymd(d);
-}
-/** Next Monday (7 days out if today is Monday). */
-function nextWeekYmd(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + (((8 - d.getDay()) % 7) || 7));
-  return ymd(d);
-}
-function shortDay(s: string): string {
-  return new Date(`${s}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short' });
-}
-
-// ── compact month calendar (Monday-first) ────────────────────────────────────
-function MiniCalendar({ value, onPick }: { value: string | null; onPick: (s: string) => void }) {
-  const seed = value ? new Date(`${value}T00:00:00`) : new Date();
-  const [view, setView] = useState({ y: seed.getFullYear(), m: seed.getMonth() });
-  const todayStr = ymd(new Date());
-  const first = new Date(view.y, view.m, 1);
-  const lead = (first.getDay() + 6) % 7;
-  const days = new Date(view.y, view.m + 1, 0).getDate();
-  const cells: (number | null)[] = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
-  const cellYmd = (day: number) => ymd(new Date(view.y, view.m, day));
-
-  return (
-    <div className="qa-cal">
-      <div className="qa-cal-head">
-        <button
-          type="button"
-          className="qa-cal-nav"
-          aria-label="Previous month"
-          onClick={() => setView((v) => (v.m === 0 ? { y: v.y - 1, m: 11 } : { y: v.y, m: v.m - 1 }))}
-        >
-          ‹
-        </button>
-        <span className="qa-cal-title">{first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
-        <button
-          type="button"
-          className="qa-cal-nav"
-          aria-label="Next month"
-          onClick={() => setView((v) => (v.m === 11 ? { y: v.y + 1, m: 0 } : { y: v.y, m: v.m + 1 }))}
-        >
-          ›
-        </button>
-      </div>
-      <div className="qa-cal-grid">
-        {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => (
-          <span key={d} className="qa-cal-dow">{d}</span>
-        ))}
-        {cells.map((day, i) =>
-          day === null ? (
-            <span key={`e-${i}`} />
-          ) : (
-            <button
-              key={day}
-              type="button"
-              className={`qa-cal-day${cellYmd(day) === value ? ' sel' : ''}${cellYmd(day) === todayStr ? ' today' : ''}`}
-              onClick={() => onPick(cellYmd(day))}
-            >
-              {day}
-            </button>
-          ),
-        )}
-      </div>
-    </div>
-  );
+function groupTaskTypes(types: TaskType[]): { group: string; items: TaskType[] }[] {
+  const names = [...new Set([...TYPE_GROUP_ORDER, ...types.map(taskTypeGroup)])];
+  return names
+    .map((group) => ({ group, items: types.filter((t) => taskTypeGroup(t) === group) }))
+    .filter((g) => g.items.length > 0);
 }
 
 // ── pickable-list tree (cached briefly so new lists show up) ──────────────────
-type PickableList = { id: string; name: string; spaceName: string; folderName: string | null; spaceId: string; defaultTaskTypeId?: string | null };
 let pickCache: PickableList[] | null = null;
 let pickCacheAt = 0;
 const PICK_CACHE_TTL_MS = 30_000;
@@ -522,6 +332,7 @@ async function fetchPickableLists(): Promise<PickableList[]> {
           id: l.id,
           name: l.name,
           spaceName: full.name,
+          spaceColor: full.color || null,
           folderName,
           spaceId: full.id,
           defaultTaskTypeId: effectiveType,
@@ -566,10 +377,6 @@ export default function QuickAdd() {
   // Per-attachment upload state for the inline upload row (keyed by attachment id).
   const [uploadState, setUploadState] = useState<Record<string, AttachmentUpload>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // Full "Space › Folder › List" path per list id, for the Where row.
-  const [listPaths, setListPaths] = useState<Record<string, string>>({});
-  // Bumped on each press so the Add button replays its press ripple.
-  const [pressKey, setPressKey] = useState(0);
   const [dragOver, setDragOver] = useState(false);
   // Auth is shared with the menu-bar window via auth.json — when empty we show
   // an inline sign-in form instead of just an error string.
@@ -581,33 +388,26 @@ export default function QuickAdd() {
   const [loginError, setLoginError] = useState('');
   // Labels for the selected list's workspace (draft mode: attached after create).
   const [labelGroups, setLabelGroups] = useState<LabelPickerGroup[]>([]);
-  const [labelQuery, setLabelQuery] = useState('');
   const [selectedLabels, setSelectedLabels] = useState<TaskTag[]>([]);
   // Goals — picked before the task exists, linked after create (web parity).
   const [goalProjects, setGoalProjects] = useState<GoalProjectLite[]>([]);
   const [goals, setGoals] = useState<GoalLite[] | null>(null);
-  const [goalQuery, setGoalQuery] = useState('');
   const [selectedGoalIds, setSelectedGoalIds] = useState<string[]>([]);
-  // Task type + status (status value is a catalog key for `task` types,
-  // a space-status name for every other type — mirrors the web panel).
   const [pickableLists, setPickableLists] = useState<PickableList[]>(pickCache || []);
+  const [listsError, setListsError] = useState('');
   const [taskTypes, setTaskTypes] = useState<TaskType[] | null>(null);
   const [taskTypeId, setTaskTypeId] = useState<string | null>(null);
-  const [typeSearch, setTypeSearch] = useState('');
-  const [typeHi, setTypeHi] = useState(0);
-  const [statusSearch, setStatusSearch] = useState('');
-  const [statusHi, setStatusHi] = useState(0);
   const [catalogStatuses, setCatalogStatuses] = useState<CatalogStatus[]>(TASK_STATUS_CATALOG);
-  const [statusGroupName, setStatusGroupName] = useState<string | null>(null);
-  const [spaceStatuses, setSpaceStatuses] = useState<SpaceStatus[]>([]);
   const [status, setStatus] = useState('open');
   // Mark the task being created as completed on add.
   const [completeOnCreate, setCompleteOnCreate] = useState(false);
   const [startTimerOnCreate, setStartTimerOnCreate] = useState(false);
   const [loggedInput, setLoggedInput] = useState('');
   const [estimateInput, setEstimateInput] = useState('');
-  // Header tabs: the task form ('add') vs the attachment/upload tray ('tray').
+  // Header tabs drawn by this window; Timer belongs to the notch window.
   const [tab, setTab] = useState<'add' | 'tray'>('add');
+  // The running work/break session, published by the notch window.
+  const [nowInfo, setNowInfo] = useState<NowInfo | null>(null);
 
   // Once the task is created we keep its id so a retry (e.g. after an attachment
   // upload fails) re-uses it instead of creating a duplicate task.
@@ -625,6 +425,17 @@ export default function QuickAdd() {
   // blur behaviour, since dragging a file in from another app blurs us first.
   const draggingRef = useRef(false);
   const hideTimerRef = useRef<number | null>(null);
+  const exitTimerRef = useRef<number | null>(null);
+  // Whether the panel is on screen, so work that finishes after it was
+  // dismissed doesn't pop anything open.
+  const visibleRef = useRef(false);
+  // Set by the notch window just before it summons us through a tab.
+  const swapTabRef = useRef<'add' | 'tray' | null>(null);
+  // Left through the Timer tab: coming back by tab keeps the draft.
+  const keepDraftRef = useRef(false);
+  const lastSummonRef = useRef(0);
+  // The system file dialog takes focus without the user leaving the panel.
+  const pickingFileRef = useRef(false);
   // Attachment uploads continue behind the scenes after the panel closes;
   // these keep their status visible/retryable whenever the panel resurfaces.
   const bgJobsRef = useRef<BgUploadJob[]>([]);
@@ -636,6 +447,11 @@ export default function QuickAdd() {
       clearTimeout(hideTimerRef.current);
       hideTimerRef.current = null;
     }
+    if (exitTimerRef.current != null) {
+      clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+    cardRef.current?.classList.remove('sh-out');
   };
 
   // The quick-add card — the entrance/exit animation plays on this element.
@@ -654,6 +470,7 @@ export default function QuickAdd() {
   /** Play the exit animation, then hide the window once it finishes. */
   const hideAnimated = () => {
     cancelPendingHide();
+    visibleRef.current = false;
     const el = cardRef.current;
     if (!el) {
       void win.hide();
@@ -662,7 +479,26 @@ export default function QuickAdd() {
     el.classList.remove('sh-in');
     void el.offsetWidth;
     el.classList.add('sh-out');
-    window.setTimeout(() => void win.hide(), QA_ANIM_OUT_MS);
+    exitTimerRef.current = window.setTimeout(() => {
+      exitTimerRef.current = null;
+      void win.hide();
+    }, QA_ANIM_OUT_MS);
+  };
+  /** Hand over to the timer panel, which draws itself in this same spot. */
+  const openTimer = () => {
+    if (!visibleRef.current) return;
+    cancelPendingHide();
+    visibleRef.current = false;
+    keepDraftRef.current = true;
+    // Stay up until the timer panel has been ordered in front.
+    void swapToTimer()
+      .catch(() => {})
+      .finally(() => {
+        exitTimerRef.current = window.setTimeout(() => {
+          exitTimerRef.current = null;
+          void win.hide();
+        }, 140);
+      });
   };
 
   const clearAttachments = () => {
@@ -725,9 +561,7 @@ export default function QuickAdd() {
     draggingRef.current = false;
     setDragOver(false);
     setSelectedLabels([]);
-    setLabelQuery('');
     setSelectedGoalIds([]);
-    setGoalQuery('');
     setCompleteOnCreate(false);
     setStartTimerOnCreate(false);
     setLoggedInput('');
@@ -737,11 +571,7 @@ export default function QuickAdd() {
     setLoginError('');
     // Assignee starts empty — the circle next to the pill self-assigns.
     setAssigneeIds([]);
-    setTypeSearch('');
-    setTypeHi(0);
     setStatus(catalogStatuses.find((c) => c.is_default)?.key || 'open');
-    setStatusSearch('');
-    setStatusHi(0);
     const target = defaultListRef.current || selectedList;
     if (defaultListRef.current) setSelectedList(defaultListRef.current);
     if (taskTypes && taskTypes.length > 0) {
@@ -753,6 +583,36 @@ export default function QuickAdd() {
     }
     void getRecentLists().then(setRecents);
     setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
+  const refreshLists = () =>
+    loadPickableLists()
+      .then((lists) => { setPickableLists(lists); setListsError(''); })
+      .catch((e) => setListsError(e instanceof Error ? e.message : 'Failed to load lists'));
+
+  /** The panel was put on screen: by the hotkey, the menu bar, or a tab swap. */
+  const summon = () => {
+    cancelPendingHide();
+    visibleRef.current = true;
+    // One summon arrives as both `quickadd:show` and a focus change; a second
+    // pass would wipe a kept draft.
+    if (Date.now() - lastSummonRef.current < 400) return;
+    lastSummonRef.current = Date.now();
+    const swapTab = swapTabRef.current;
+    swapTabRef.current = null;
+    useAuthStore.getState().hydrate();
+    void resolvePersonal();
+    void refreshLists();
+    void emitTo('notch', NOW_REQUEST).catch(() => {});
+    if (!swapTab || !keepDraftRef.current || createdTaskRef.current) reset();
+    keepDraftRef.current = false;
+    if (swapTab) {
+      cardRef.current?.classList.remove('sh-in');
+      setTab(swapTab);
+      setTimeout(() => inputRef.current?.focus(), 0);
+    } else {
+      playEnter();
+    }
   };
 
   const resolvePersonal = async () => {
@@ -773,36 +633,41 @@ export default function QuickAdd() {
     }
   };
 
+  const summonRef = useRef(summon);
+  summonRef.current = summon;
   useEffect(() => {
     // The quickadd webview is its own JS context — hydrate auth from the shared
     // store file (auth.json) so we have the latest tokens / userId.
     useAuthStore.getState().hydrate();
     void resolvePersonal();
-    void loadPickableLists().then(setPickableLists);
+    void refreshLists();
     reset();
 
     // Rust emits this on EVERY summon (hotkey or tray). It's the authoritative
     // "start a fresh task" signal — tauri://focus alone is unreliable for a
     // non-activating NSPanel, which would leave the previously-added task in the
     // fields when the panel is reopened.
+    // The latest closures: this effect only runs once.
     const unlistenShow = win.listen('quickadd:show', () => {
-      cancelPendingHide();
-      useAuthStore.getState().hydrate();
-      void resolvePersonal();
-      void loadPickableLists().then(setPickableLists);
-      reset();
-      playEnter();
+      pickingFileRef.current = false;
+      summonRef.current();
     });
+    const unlistenSwap = win.listen<{ tab: 'add' | 'tray' }>(SWAP_TO_ADD, ({ payload }) => {
+      swapTabRef.current = payload.tab;
+      lastSummonRef.current = 0;
+    });
+    const unlistenNow = win.listen<NowInfo | null>(NOW_CHANGED, ({ payload }) => setNowInfo(payload));
+    void emitTo('notch', NOW_REQUEST).catch(() => {});
 
     const unlisten = win.onFocusChanged(({ payload: isFocused }) => {
+      if (pickingFileRef.current) {
+        if (isFocused) pickingFileRef.current = false;
+        return;
+      }
       if (isFocused) {
-        cancelPendingHide();
-        useAuthStore.getState().hydrate();
-        void resolvePersonal();
-        void loadPickableLists().then(setPickableLists);
-        reset();
-        playEnter();
-      } else {
+        if (visibleRef.current) cancelPendingHide();
+        else summonRef.current();
+      } else if (visibleRef.current) {
         // Spotlight behaviour: dismiss when focus is lost — but defer briefly.
         // Starting a file-drag from another app (Finder, a browser) blurs this
         // panel a moment before the drag actually enters it; the grace window
@@ -820,6 +685,8 @@ export default function QuickAdd() {
       cancelPendingHide();
       void unlisten.then((fn) => fn());
       void unlistenShow.then((fn) => fn());
+      void unlistenSwap.then((fn) => fn());
+      void unlistenNow.then((fn) => fn());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -849,7 +716,6 @@ export default function QuickAdd() {
     // Labels are workspace-scoped; reset selection when the list changes
     // (mirrors the web TaskCreatePanel draftLabels reset).
     setSelectedLabels([]);
-    setLabelQuery('');
     fetchLabelsForList(lid)
       .then((d) => {
         if (alive) setLabelGroups(d.groups || []);
@@ -894,13 +760,11 @@ export default function QuickAdd() {
     };
   }, [selectedList?.id, taskTypes, pickableLists]);
 
-  // Resolve the selected list's effective status group + space statuses.
+  // Resolve the selected list's effective status group.
   useEffect(() => {
     const list = selectedList;
     if (!list) {
-      setSpaceStatuses([]);
       setCatalogStatuses(TASK_STATUS_CATALOG);
-      setStatusGroupName(null);
       return;
     }
     let alive = true;
@@ -916,25 +780,10 @@ export default function QuickAdd() {
           }
         }
         if (!alive) return;
-        const [effective, space] = await Promise.all([
-          fetchEffectiveStatusGroup({ spaceId: spaceId || null, listId: list.id }).catch(() => null),
-          spaceId ? fetchSpace(spaceId).catch(() => null) : Promise.resolve(null),
-        ]);
-        if (!alive) return;
-        if (effective?.statuses?.length) {
-          setCatalogStatuses(rowsToCatalogStatuses(effective.statuses));
-          setStatusGroupName(effective.group?.name || null);
-        } else {
-          setCatalogStatuses(TASK_STATUS_CATALOG);
-          setStatusGroupName(null);
-        }
-        setSpaceStatuses(space?.space_statuses || []);
+        const effective = await fetchEffectiveStatusGroup({ spaceId: spaceId || null, listId: list.id });
+        if (alive) setCatalogStatuses(effective?.statuses?.length ? rowsToCatalogStatuses(effective.statuses) : TASK_STATUS_CATALOG);
       } catch {
-        if (alive) {
-          setCatalogStatuses(TASK_STATUS_CATALOG);
-          setStatusGroupName(null);
-          setSpaceStatuses([]);
-        }
+        if (alive) setCatalogStatuses(TASK_STATUS_CATALOG);
       }
     })();
     return () => {
@@ -953,7 +802,14 @@ export default function QuickAdd() {
     }
   }, [catalogStatuses, status]);
 
-
+  // The description reads as one line and grows with what's typed.
+  const descRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = descRef.current;
+    if (!el) return;
+    el.style.height = '';
+    if (el.scrollHeight > el.offsetHeight) el.style.height = `${el.scrollHeight}px`;
+  }, [description, tab]);
 
   const handleQuickSignIn = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -1004,7 +860,7 @@ export default function QuickAdd() {
     const trimmed = title.trim();
     if (!trimmed || phase === 'saving' || submittingRef.current) return;
     if ((hasReminderIntent(title) || taskTypes?.find(t => t.id === taskTypeId)?.key === 'reminders') && (!dueDate || !dueDate.includes('T') || Date.parse(dueDate) <= Date.now())) {
-      setPhase('error'); setError('Choose a future reminder date and time below the title.');
+      setPhase('error'); setError('Choose a future reminder date and time.'); setOpenMenu(null);
       document.getElementById('qa-reminder-time')?.focus();
       return;
     }
@@ -1045,6 +901,14 @@ export default function QuickAdd() {
 
     setPhase('saving');
     setError('');
+    setOpenMenu(null);
+    const gen = formGenRef.current;
+    // A task added with its timer on lands on the Timer; otherwise just close.
+    const finish = (delay: number) => window.setTimeout(() => {
+      if (gen !== formGenRef.current || !visibleRef.current) return;
+      if (startTimerOnCreate) openTimer();
+      else hideAnimated();
+    }, delay);
     try {
       // Re-use the already-created task on a retry (e.g. an attachment upload
       // failed last time) so we never create a duplicate.
@@ -1123,7 +987,6 @@ export default function QuickAdd() {
           active: false,
         };
         bgJobsRef.current.push(job);
-        const gen = formGenRef.current;
         const failedCount = await runBgUploads(job);
         if (gen !== formGenRef.current) return;
         if (failedCount) {
@@ -1136,17 +999,20 @@ export default function QuickAdd() {
           return;
         }
         setPhase('done');
-        setTimeout(() => {
-          if (gen === formGenRef.current) hideAnimated();
-        }, 1100);
+        finish(1100);
         return;
       }
 
+      if (gen !== formGenRef.current) return;
       setPhase('done');
-      setTimeout(() => {
-        hideAnimated();
-      }, 550);
+      finish(550);
     } catch (e) {
+      if (gen !== formGenRef.current) {
+        // The panel has moved on to a new task; say which one failed.
+        setPhase('error');
+        setError(`“${trimmed}” wasn't added: ${e instanceof Error ? e.message : 'something went wrong'}`);
+        return;
+      }
       submittingRef.current = false;
       if (!createdTaskRef.current) taskPromiseRef.current = null;
       // A stale cached id (e.g. list deleted) — clear so the next try re-resolves.
@@ -1177,7 +1043,7 @@ export default function QuickAdd() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
-      if (openMenuRef.current) setOpenMenu(null);
+      if (openMenuRef.current) closeMenu();
       else hideAnimated();
     };
     window.addEventListener('keydown', onKey);
@@ -1193,34 +1059,31 @@ export default function QuickAdd() {
     }
   };
 
-  const toggleMenu = (key: Exclude<MenuKey, null>) =>
-    setOpenMenu((cur) => {
-      if (cur === key) return null;
-      if (key === 'type') {
-        setTypeSearch('');
-        setTypeHi(0);
-      }
-      if (key === 'goal') {
-        setGoalQuery('');
-        // Lazy-load: goals aren't needed until the picker is first opened.
-        if (goals === null) {
-          fetchGoals()
-            .then((d) => {
-              setGoals(d.goals || []);
-              setGoalProjects(d.projects || []);
-            })
-            .catch(() => setGoals([]));
-        }
-      }
-      if (key === 'status') {
-        setStatusSearch('');
-        setStatusHi(0);
-      }
-      return key;
-    });
+  /** Close the open menu and go back to the title, so Enter adds the task. */
+  const closeMenu = () => {
+    setOpenMenu(null);
+    setTimeout(() => inputRef.current?.focus(), 0);
+  };
+  const toggleMenu = (key: Exclude<MenuKey, null>) => {
+    if (openMenu === key) {
+      closeMenu();
+      return;
+    }
+    // Lazy-load: goals aren't needed until the picker is first opened.
+    if (key === 'goal' && goals === null) {
+      fetchGoals()
+        .then((d) => {
+          setGoals(d.goals || []);
+          setGoalProjects(d.projects || []);
+        })
+        .catch(() => setGoals([]));
+    }
+    if (key === 'list') void refreshLists();
+    setOpenMenu(key);
+  };
   const pickList = (l: SelectedList) => {
     setSelectedList(l);
-    setOpenMenu(null);
+    closeMenu();
     if (taskTypes && taskTypes.length > 0) {
       void resolveEffectiveTaskType(l, taskTypes, pickableLists).then((tid) => {
         if (tid) setTaskTypeId(tid);
@@ -1335,30 +1198,11 @@ export default function QuickAdd() {
     setTimeout(() => inputRef.current?.focus(), 0);
   };
 
-  // Resolve full location paths (cached tree) so the Where row can show them.
-  useEffect(() => {
-    if (!selectedList || listPaths[selectedList.id]) return;
-    let alive = true;
-    void loadPickableLists()
-      .then((ls) => {
-        if (!alive) return;
-        const next: Record<string, string> = {};
-        for (const l of ls) next[l.id] = [l.spaceName, l.folderName, l.name].filter(Boolean).join(' › ');
-        setListPaths(next);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedList?.id]);
-
-  // ── chips: My Tasks + all recents (+ current selection if off-list) ─────────
-  // The row scrolls horizontally, so every recent location is reachable.
+  // ── location tiles: My Tasks + recents (+ current selection if off-list) ────
   const personalId = cachedPersonal?.id;
-  const chips: SelectedList[] = [];
+  const locations: SelectedList[] = [];
   if (defaultListRef.current) {
-    chips.push({
+    locations.push({
       id: defaultListRef.current.id,
       name: 'My Tasks',
       spaceId: defaultListRef.current.spaceId,
@@ -1369,1114 +1213,418 @@ export default function QuickAdd() {
   for (const r of recents) {
     if (r.id === personalId) continue;
     const match = listsLookup?.find((p) => p.id === r.id);
-    chips.push({
+    locations.push({
       id: r.id,
       name: r.name,
       spaceId: match?.spaceId,
       defaultTaskTypeId: match?.defaultTaskTypeId,
     });
   }
-  if (selectedList && !chips.some((c) => c.id === selectedList.id)) {
-    chips.splice(1, 0, selectedList);
+  if (selectedList && !locations.some((c) => c.id === selectedList.id)) {
+    locations.splice(1, 0, selectedList);
   }
 
-  const pathFor = (l: SelectedList) => listPaths[l.id] || (l.id === personalId ? 'My Tasks' : l.name);
-  const selectedPath = selectedList ? pathFor(selectedList) : 'My Tasks';
   const uploading = attachments.some((a) => uploadState[a.id]?.state === 'uploading');
 
+  // ── field pills (derived) ──────────────────────────────────────────────────
   const selectedPriority = PRIORITIES.find((p) => p.value === priority)!;
-  const loggedMinutes = loggedInput.trim() ? parseDuration(loggedInput) : null;
-  const estimateMinutes = estimateInput.trim() ? parseDuration(estimateInput) : null;
-  const assigneeLabel =
-    assigneeIds.length === 0
-      ? 'Assignee'
-      : assigneeIds.length === 1
-        ? assignable.find((u) => u.id === assigneeIds[0])?.display_name ||
-          assignable.find((u) => u.id === assigneeIds[0])?.email ||
-          '1 assignee'
-        : `${assigneeIds.length} assignees`;
+  const loggedMinutes = parseDuration(loggedInput) || 0;
+  const estimateMinutes = parseDuration(estimateInput) || 0;
+  const nameOf = (id: string) => {
+    const u = assignable.find((x) => x.id === id);
+    return u?.display_name || u?.email;
+  };
+  /** Nothing picked → the field's name; one → its name; more → a count. */
+  const summary = (names: string[], empty: string, plural: string) =>
+    names.length === 0 ? empty : names.length === 1 ? names[0] : `${names.length} ${plural}`;
 
-  const labelCount = selectedLabels.length;
-  const labelButtonText =
-    labelCount === 0 ? 'Labels' : labelCount === 1 ? selectedLabels[0].name : `${labelCount} labels`;
+  const selfId = useAuthStore.getState().userId;
+  const self = assignable.find((u) => u.id === selfId);
+  const isSelfAssigned = !!selfId && assigneeIds.includes(selfId);
 
-  // ── goal picker (derived) ──────────────────────────────────────────────────
-  const selectedGoalsList = (goals || []).filter((g) => selectedGoalIds.includes(g.id));
-  const goalCount = selectedGoalsList.length;
-  const goalButtonText =
-    goalCount === 0 ? 'Goal' : goalCount === 1 ? selectedGoalsList[0].name : `${goalCount} goals`;
-  const gq = goalQuery.trim().toLowerCase();
-  const goalProjectById = new Map(goalProjects.map((p) => [p.id, p]));
-  const filteredGoals = (goals || []).filter(
-    (g) => !gq || g.name.toLowerCase().includes(gq) || (goalProjectById.get(g.project_id)?.name || '').toLowerCase().includes(gq),
-  );
-  const goalGroupsByProject = filteredGoals.reduce<Map<string, GoalLite[]>>((map, g) => {
-    const key = goalProjectById.get(g.project_id)?.name || 'Goals';
-    const hit = map.get(key);
-    if (hit) hit.push(g);
-    else map.set(key, [g]);
-    return map;
-  }, new Map());
+  const goalColor = (g?: GoalLite) => goalProjects.find((p) => p.id === g?.project_id)?.color || '#7c5cff';
+  const selectedGoals = (goals || []).filter((g) => selectedGoalIds.includes(g.id));
+
+  const currentType = taskTypes?.find((t) => t.id === taskTypeId) ?? null;
+  const statusDef = catalogStatuses.find((c) => c.key === status) || TASK_STATUS_BY_KEY[LEGACY_STATUS_TO_KEY[status] || status];
+  const wantsReminder = hasReminderIntent(title) || currentType?.key === 'reminders';
 
   // Tray badge: queued-but-not-yet-uploaded attachments + in-flight/failed jobs.
   const activeBgJobs = bgJobs.filter((j) => j.active || j.files.length > 0);
   const trayCount = attachments.length + activeBgJobs.length;
 
-  // ── task type + status (derived) ──────────────────────────────────────────
-  const currentType = taskTypes?.find((t) => t.id === taskTypeId) ?? null;
-  const isTaskCatalogType = true;
-  const typeGroups = groupTaskTypes(taskTypes || [], typeSearch);
-  const typeFlat = typeGroups.flatMap((g) => g.items);
-  const pickType = (id: string) => {
-    setTaskTypeId(id);
-    const defaultKey = catalogStatuses.find((c) => c.is_default)?.key || 'open';
-    setStatus((cur) => (catalogStatuses.some((c) => c.key === cur) ? cur : defaultKey));
-    setOpenMenu(null);
-  };
-  const onTypeKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setTypeHi((i) => (typeFlat.length ? (i + 1) % typeFlat.length : 0));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setTypeHi((i) => (typeFlat.length ? (i - 1 + typeFlat.length) % typeFlat.length : 0));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (typeFlat[typeHi]) pickType(typeFlat[typeHi].id);
-    } else if (e.key === 'Escape') {
-      setOpenMenu(null);
+  const setRange = (start: string | null, due: string | null) => {
+    setStartDate(start);
+    // Moving a reminder to another day keeps its time of day.
+    if (due && !due.includes('T') && dueDate?.includes('T')) {
+      const at = new Date(dueDate);
+      const [y, m, d] = due.split('-').map(Number);
+      at.setFullYear(y, m - 1, d);
+      setDueDate(at.toISOString());
+    } else {
+      setDueDate(due);
     }
   };
-  const statusDef = isTaskCatalogType
-    ? (catalogStatuses.find((c) => c.key === status)
-      || TASK_STATUS_BY_KEY[status]
-      || (LEGACY_STATUS_TO_KEY[status]
-        ? (catalogStatuses.find((c) => c.key === LEGACY_STATUS_TO_KEY[status]) || TASK_STATUS_BY_KEY[LEGACY_STATUS_TO_KEY[status]])
-        : undefined))
-    : spaceStatuses.find((s) => s.name === status);
-  const spaceStatusDef = !isTaskCatalogType && typeof status === 'string' ? catalogDefForSpaceStatus(status, catalogStatuses) : null;
-  const statusLabel = isTaskCatalogType ? (statusDef as { label: string } | undefined)?.label ?? status : status;
-  const statusColor = ((statusDef as { color: string } | undefined)?.color ?? spaceStatusDef?.color ?? '#6b7280');
-
-  // ── status menu (web parity: searchable, grouped, described) ──────────────
-  const catalogGroups = groupCatalogStatuses(catalogStatuses, statusSearch);
-  const catalogFlat = catalogGroups.flatMap((g) => g.items);
-  const spaceGroups = groupSpaceStatuses(spaceStatuses, catalogStatuses, statusSearch);
-  const spaceFlat = spaceGroups.flatMap((g) => g.items);
-  const statusFlatCount = isTaskCatalogType ? catalogFlat.length : spaceFlat.length;
-  const pickStatus = (value: string) => {
-    setStatus(value);
-    setOpenMenu(null);
+  const clearError = () => {
+    if (phase === 'error') { setPhase('idle'); setError(''); }
   };
-  const onStatusKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setStatusHi((i) => (statusFlatCount ? (i + 1) % statusFlatCount : 0));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setStatusHi((i) => (statusFlatCount ? (i - 1 + statusFlatCount) % statusFlatCount : 0));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (isTaskCatalogType) {
-        const hit = catalogFlat[statusHi];
-        if (hit) pickStatus(hit.key);
-      } else {
-        const hit = spaceFlat[statusHi];
-        if (hit) pickStatus(hit.status.name);
+
+  // ── option menus ───────────────────────────────────────────────────────────
+  const ungrouped = (options: MenuGroup['options']): MenuGroup[] => [{ label: '', options }];
+  const optionMenu = (): { groups: MenuGroup[]; placeholder: string; empty: string; onPick: (id: string) => void } | null => {
+    switch (openMenu) {
+      case 'status':
+        return {
+          placeholder: 'Search statuses…',
+          empty: 'No statuses here.',
+          groups: groupCatalogStatuses(catalogStatuses).map((g) => ({
+            label: g.label,
+            options: g.items.map((s) => ({ id: s.key, label: s.label, color: s.color, description: s.description, selected: status === s.key })),
+          })),
+          onPick: (id) => { setStatus(id); closeMenu(); },
+        };
+      case 'type':
+        return {
+          placeholder: 'Search task types…',
+          empty: taskTypes ? 'No task types yet.' : 'Loading task types…',
+          groups: groupTaskTypes(taskTypes || []).map((g) => ({
+            label: g.group,
+            options: g.items.map((t) => ({ id: t.id, label: t.name, color: t.color, description: t.description, selected: t.id === taskTypeId })),
+          })),
+          onPick: (id) => { setTaskTypeId(id); closeMenu(); },
+        };
+      case 'priority':
+        return {
+          placeholder: 'Search priorities…',
+          empty: '',
+          groups: ungrouped(PRIORITIES.map((p) => ({ id: p.value, label: p.label, color: p.color, selected: p.value === priority }))),
+          onPick: (id) => { setPriority(id as TaskPriority); closeMenu(); },
+        };
+      case 'assignee':
+        return {
+          placeholder: 'Search people…',
+          empty: 'No one can be assigned in this list.',
+          groups: ungrouped(assignable.map((u) => ({
+            id: u.id,
+            label: `${u.display_name || u.email}${u.id === selfId ? ' (you)' : ''}`,
+            color: PEOPLE_COLORS[[...u.id].reduce((n, c) => n + c.charCodeAt(0), 0) % PEOPLE_COLORS.length],
+            selected: assigneeIds.includes(u.id),
+          }))),
+          onPick: toggleAssignee,
+        };
+      case 'labels':
+        return {
+          placeholder: selectedList ? `Search labels in ${selectedList.name}…` : 'Search labels…',
+          empty: selectedList ? 'No labels in this workspace yet.' : 'Pick a list to see its labels.',
+          groups: labelGroups.filter((g) => g.labels.length > 0).map((g) => ({
+            label: g.group.name,
+            options: g.labels.map((t) => ({ id: t.id, label: t.name, color: t.color || '#6e6e6e', selected: selectedLabels.some((x) => x.id === t.id) })),
+          })),
+          onPick: (id) => {
+            const tag = labelGroups.flatMap((g) => g.labels).find((t) => t.id === id);
+            if (tag) toggleLabel(tag);
+          },
+        };
+      case 'goal': {
+        const projects = [...new Set((goals || []).map((g) => g.project_id))];
+        return {
+          placeholder: 'Search goals…',
+          empty: goals ? 'No goals yet. Create one in Goals first.' : 'Loading goals…',
+          groups: projects.map((id) => ({
+            label: goalProjects.find((p) => p.id === id)?.name || 'Goals',
+            options: (goals || []).filter((g) => g.project_id === id).map((g) => ({
+              id: g.id,
+              label: g.name,
+              color: goalColor(g),
+              note: `${g.completed_count}/${g.task_count}`,
+              description: `${g.name} · ${g.completed_count}/${g.task_count} done · ${Math.round(g.progress || 0)}%`,
+              selected: selectedGoalIds.includes(g.id),
+            })),
+          })),
+          onPick: toggleGoal,
+        };
       }
-    } else if (e.key === 'Escape') {
-      setOpenMenu(null);
+      default:
+        return null;
     }
   };
+  const options = optionMenu();
 
-  // ── self-assign circle ────────────────────────────────────────────────────
-  const selfId = useAuthStore.getState().userId;
-  const isSelfAssigned = !!selfId && assigneeIds.includes(selfId);
-  const toggleSelfAssign = () => {
-    if (!selfId) return;
-    setAssigneeIds((cur) => (cur.includes(selfId) ? cur.filter((x) => x !== selfId) : [...cur, selfId]));
+  const field = (key: Exclude<MenuKey, null>, label: string, on: boolean, mark: { icon: PanelIconName } | { color: string }) => (
+    <button type="button" className="cw-field" data-on={on} data-open={openMenu === key} aria-expanded={openMenu === key} title={label} onClick={() => toggleMenu(key)}>
+      {'icon' in mark ? <PanelIcon name={mark.icon} size={14} /> : <i className="cw-dot" style={{ background: mark.color }} />}
+      <b>{label}</b>
+    </button>
+  );
+
+  const fileChip = (a: PendingAttachment) => {
+    const up = uploadState[a.id];
+    const note = !up ? fileSizeLabel(a.file.size)
+      : up.state === 'uploading' ? `Uploading… ${up.pct}%`
+        : up.state === 'done' ? 'Uploaded' : 'Failed';
+    return (
+      <span key={a.id} className="cw-file" data-state={up?.state} title={a.file.name}>
+        <i className="cw-thumb">{a.previewUrl ? <img src={a.previewUrl} alt="" /> : <PanelIcon name="file" size={15} />}</i>
+        <span><b>{a.file.name}</b><em>{note}</em></span>
+        {!up && (
+          <button type="button" className="cw-round" onClick={() => removeAttachment(a.id)} title="Remove" aria-label={`Remove ${a.file.name}`}>
+            <PanelIcon name="close" size={13} />
+          </button>
+        )}
+        {up?.state === 'uploading' && <u style={{ width: `${up.pct}%`, transitionDuration: `${up.ms}ms` }} />}
+      </span>
+    );
   };
-  const selfName =
-    (selfId && assignable.find((u) => u.id === selfId)?.display_name) ||
-    (selfId && assignable.find((u) => u.id === selfId)?.email) ||
-    'you';
-  const lq = labelQuery.trim().toLowerCase();
-  const filteredLabelGroups = (labelGroups || [])
-    .map((g) => ({
-      ...g,
-      labels: g.labels.filter((l) => !lq || l.name.toLowerCase().includes(lq)),
-    }))
-    .filter((g) => g.labels.length > 0);
+
+  const onTab = (next: PanelTab) => {
+    if (next === 'timer') {
+      openTimer();
+      return;
+    }
+    setTab(next);
+    setOpenMenu(null);
+    if (next === 'add') setTimeout(() => inputRef.current?.focus(), 0);
+  };
 
   if (authHydrated && !isAuthenticated) {
     return (
-      <div className="qa-scroll" onKeyDown={onContainerKeyDown}>
-        <div className="qa" ref={cardRef}>
-          <button
-            type="button"
-            className="qa-close"
-            onClick={() => hideAnimated()}
-            title="Close (Esc)"
-            aria-label="Close"
-          >
-            ×
-          </button>
-          <div className="qa-row">
-            <span className="qa-icon">⚡</span>
-            <div className="qa-signin-title">Sign in to SquadHub</div>
+      <div className="cw cw-root cw-scroll" onKeyDown={onContainerKeyDown}>
+        <div className="cw-panel" ref={cardRef}>
+          <header className="cw-head">
+            <div className="cw-wing" />
+            <div className="cw-notch-gap" />
+            <div className="cw-wing cw-wing-right">
+              <button type="button" className="cw-round" onClick={hideAnimated} title="Close (Esc)" aria-label="Close">
+                <PanelIcon name="close" />
+              </button>
+            </div>
+          </header>
+          <div className="cw-signin">
+            <h2>Sign in to SquadHub</h2>
+            <p>{unified ? 'Sign in in the workspace to add tasks here.' : 'Use your SquadHub account to add tasks from here.'}</p>
+            {unified ? (
+              <button type="button" className="cw-pillbtn solid" onClick={() => { hideAnimated(); void openWorkspaceSignIn(); }}>
+                Open SquadHub <PanelIcon name="external" size={15} />
+              </button>
+            ) : (
+              <form onSubmit={(e) => void handleQuickSignIn(e)}>
+                <input type="email" aria-label="Email" placeholder="you@company.com" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} autoFocus required />
+                <input type="password" aria-label="Password" placeholder="Enter your password" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} required />
+                {loginError && <div className="cw-error" role="alert">{loginError}</div>}
+                <button type="submit" className="cw-pillbtn solid" disabled={loginLoading || !loginEmail.trim() || !loginPassword}>
+                  {loginLoading ? 'Signing in…' : 'Sign in'}
+                </button>
+              </form>
+            )}
           </div>
-          <p className="qa-signin-sub">
-            {unified ? 'Sign in in the workspace to add tasks here.' : 'Use your SquadHub account to add tasks from here.'}
-          </p>
-          {loginError && <div className="qa-err">{loginError}</div>}
-          {unified ? (
-            <button type="button" className="qa-add-btn" onClick={() => {
-              hideAnimated();
-              void openWorkspaceSignIn();
-            }}>Open SquadHub</button>
-          ) : <form className="qa-signin-form" onSubmit={(e) => void handleQuickSignIn(e)}>
-            <input
-              className="qa-signin-input"
-              type="email"
-              placeholder="you@company.com"
-              value={loginEmail}
-              onChange={(e) => setLoginEmail(e.target.value)}
-              autoFocus
-              required
-            />
-            <input
-              className="qa-signin-input"
-              type="password"
-              placeholder="Enter your password"
-              value={loginPassword}
-              onChange={(e) => setLoginPassword(e.target.value)}
-              required
-            />
-            <button type="submit" className="qa-add-btn" disabled={loginLoading || !loginEmail.trim() || !loginPassword}>
-              {loginLoading ? 'Signing in…' : 'Sign In'}
-            </button>
-          </form>}
-          <div className="qa-hint">Task title, labels and completion unlock after sign-in.</div>
         </div>
       </div>
     );
   }
 
+  const busy = phase === 'saving' || phase === 'done';
+  const stopSession = () => void emitTo('notch', STOP_SESSION).catch(() => {});
+
+  let hint: ReactNode = <><b>Enter</b> to add · <b>Esc</b> to close · drop files anywhere to attach</>;
+  if (phase === 'saving') hint = uploading ? 'Uploading attachments…' : 'Adding…';
+  if (phase === 'done') hint = attachments.length ? 'Added with its attachments' : 'Added';
+  if (phase === 'error') hint = <span className="cw-error" role="alert">{error}</span>;
+
   return (
     <div
-      className="qa-scroll"
+      className="cw cw-root cw-scroll"
       onKeyDown={onContainerKeyDown}
       onDragEnter={onDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <div className={`qa${dragOver ? ' qa-drop-active' : ''}`} ref={cardRef}>
-        {dragOver && <div className="qa-drop-overlay">Drop files to attach</div>}
+      <div className="cw-panel" ref={cardRef}>
+        {dragOver && <div className="cw-drop">Drop files to attach</div>}
 
-        {/* Header: Add task / Tray tabs + hotkey keycaps + close */}
-        <div className="qa-head">
-          <div className="qa-tabs" role="tablist" aria-label="Quick add views">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'add'}
-              className={`qa-tab${tab === 'add' ? ' active' : ''}`}
-              onClick={() => setTab('add')}
-            >
-              <PanelIcon name="add" />
-              Add task
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'tray'}
-              className={`qa-tab${tab === 'tray' ? ' active' : ''}`}
-              onClick={() => setTab('tray')}
-            >
-              <PanelIcon name="tray" /> Tray
-              {trayCount > 0 && <span className="qa-tab-badge">{trayCount}</span>}
-            </button>
-          </div>
-          <div className="qa-head-right">
-            <span className="qa-keys" aria-hidden>
-              <kbd className="qa-keycap">⌘</kbd>
-              <kbd className="qa-keycap">⇧</kbd>
-              <kbd className="qa-keycap">T</kbd>
-            </span>
-            <button
-              type="button"
-              className="qa-close"
-              onClick={() => hideAnimated()}
-              title="Close (Esc)"
-              aria-label="Close"
-            >
-              <PanelIcon name="close" />
-            </button>
-          </div>
-        </div>
+        <PanelHeader tab={tab} onTab={onTab} trayCount={trayCount} onCollapse={hideAnimated} collapseLabel="Close (Esc)">
+          {tab === 'add' ? (
+            <span className="cw-keys" aria-hidden="true"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>T</kbd></span>
+          ) : nowInfo && (
+            <>
+              <span className="cw-sync">Since {new Date(nowInfo.startedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>
+              <StopButton onClick={stopSession} />
+            </>
+          )}
+        </PanelHeader>
 
         {tab === 'add' ? (
-          <>
-            <div className="qa-cols">
-              {/* LEFT: title, description, where */}
-              <div className="qa-col qa-col-left">
+          <div className="cw-add">
+            <div className="cw-title-row">
+              <input
+                ref={inputRef}
+                className="cw-title"
+                placeholder="Add a task…"
+                aria-label="Task name"
+                value={title}
+                onChange={(e) => { setTitle(e.target.value); clearError(); }}
+                onKeyDown={onTitleKeyDown}
+                autoFocus
+                disabled={busy}
+              />
+              <div className="cw-toggles">
+                <button type="button" className="cw-toggle star" aria-pressed={focused} onClick={() => setFocused((v) => !v)}
+                  title="Focus this task" aria-label="Focus this task">
+                  <PanelIcon name="star" />
+                </button>
+                <button type="button" className="cw-toggle" aria-pressed={completeOnCreate}
+                  onClick={() => { setCompleteOnCreate((v) => !v); setStartTimerOnCreate(false); }}
+                  title="Create as already completed" aria-label="Create as already completed">
+                  <PanelIcon name="check" />
+                </button>
+                <button type="button" className="cw-toggle timer" aria-pressed={startTimerOnCreate}
+                  onClick={() => { setStartTimerOnCreate((v) => !v); setCompleteOnCreate(false); }}
+                  title="Start the timer when added" aria-label="Start the timer when added">
+                  <PanelIcon name="play" />
+                </button>
+              </div>
+              <button type="button" className="cw-submit" data-phase={phase} disabled={!title.trim() || busy} onClick={() => void submit()} title="Add task (Enter)">
+                {phase === 'done' ? <PanelIcon name="check" weight={2.8} /> : phase !== 'saving' && <PanelIcon name="add" weight={2.6} />}
+                {phase === 'saving' ? (uploading ? 'Uploading' : 'Adding') : phase === 'done' ? 'Added' : 'Add'}
+              </button>
+            </div>
+
+            <textarea ref={descRef} className="cw-desc" rows={1} placeholder="Add a description…" aria-label="Description"
+              value={description} onChange={(e) => setDescription(e.target.value)} disabled={busy} />
+
+            {wantsReminder && (
+              <div className="cw-remind">
+                <PanelIcon name="bell" size={15} />
+                <b>Remind me at</b>
                 <input
-                  ref={inputRef}
-                  className="qa-input"
-                  placeholder="Add a task…"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  onKeyDown={onTitleKeyDown}
-                  autoFocus
-                  disabled={phase === 'saving'}
+                  id="qa-reminder-time"
+                  type="datetime-local"
+                  aria-label="Reminder date and time"
+                  value={dueDate?.includes('T') ? new Date(Date.parse(dueDate) - new Date(dueDate).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''}
+                  onChange={(e) => { setDueDate(e.target.value ? new Date(e.target.value).toISOString() : null); clearError(); }}
                 />
-                {(hasReminderIntent(title) || currentType?.key === 'reminders') && <label style={{ display: 'block', margin: '10px 0', fontSize: 13 }}>
-                  Remind me at <input id="qa-reminder-time" aria-label="Reminder date and time" type="datetime-local" value={dueDate && dueDate.includes('T') ? new Date(Date.parse(dueDate) - new Date(dueDate).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''}
-                    onChange={e => setDueDate(e.target.value ? new Date(e.target.value).toISOString() : null)} />
-                  <small style={{ display: 'block', opacity: .7 }}>{hasReminderIntent(title) ? `Saved title: ${parseReminderTitle(title).title}` : 'Saved as the due date'}</small>
-                </label>}
-                <textarea
-                  className="qa-textarea"
-                  placeholder="Add a description…"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  rows={2}
-                  disabled={phase === 'saving'}
-                />
-                <div className="qa-sec-label">Where</div>
-                <div className="qa-chips qa-where">
-                  {chips.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      className={`qa-chip${selectedList?.id === c.id ? ' active' : ''}`}
-                      onClick={() => pickList(c)}
-                      title={pathFor(c)}
-                    >
-                      {c.id === personalId ? '★ ' : ''}
-                      {c.name}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className={`qa-chip qa-locsearch${openMenu === 'list' ? ' active' : ''}`}
-                    onClick={() => toggleMenu('list')}
-                    title="Search all locations"
-                    aria-label="Search locations"
-                  >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="11" cy="11" r="8" />
-                      <path d="m21 21-4.3-4.3" />
-                    </svg>
+                <em>{hasReminderIntent(title) ? `Saves as “${parseReminderTitle(title).title}”` : 'Saves as the due date'}</em>
+              </div>
+            )}
+
+            <div className="cw-fields">
+              <div className="cw-field assignee" data-on={assigneeIds.length > 0} data-open={openMenu === 'assignee'}>
+                <button type="button" className="cw-me" aria-pressed={isSelfAssigned} title={isSelfAssigned ? 'Unassign me' : 'Assign to me'} aria-label="Assign to me"
+                  onClick={() => { if (selfId) toggleAssignee(selfId); }}>
+                  {initials(self?.display_name, self?.email)}
+                </button>
+                <button type="button" className="cw-assignee-btn" aria-expanded={openMenu === 'assignee'} onClick={() => toggleMenu('assignee')}>
+                  {summary(assigneeIds.map((id) => nameOf(id) || '1 assignee'), 'Assignee', 'assignees')}
+                </button>
+              </div>
+              {field('type', currentType?.name || 'Type', !!currentType, { color: currentType?.color || '#6e6e6e' })}
+              {field('status', statusDef?.label ?? status, true, { color: statusDef?.color ?? '#6e6e6e' })}
+              {field('priority', priority === 'none' ? 'Priority' : selectedPriority.label, priority !== 'none', { color: selectedPriority.color })}
+              {field('date', workDate ? dateLabel(workDate) : 'Work date', !!workDate, { icon: 'calendar' })}
+              {field('rangedate', `${startDate ? dateLabel(startDate) : 'Start'} → ${dueDate ? dateLabel(dueDate) : 'Due'}`, !!(startDate || dueDate), { icon: 'arrow' })}
+              {field('estimate', estimateMinutes > 0 ? `Est. ${formatDuration(estimateMinutes)}` : 'Estimate', estimateMinutes > 0, { icon: 'clock' })}
+              {field('labels', summary(selectedLabels.map((t) => t.name), 'Labels', 'labels'), selectedLabels.length > 0, { icon: 'label' })}
+              {field('goal', summary(selectedGoals.map((g) => g.name), 'Goal', 'goals'), selectedGoals.length > 0, { icon: 'goal' })}
+              {field('logged', loggedMinutes > 0 ? `${formatDuration(loggedMinutes)} logged` : 'Log time', loggedMinutes > 0, { icon: 'logged' })}
+            </div>
+
+            {options && <OptionMenu key={openMenu} {...options} onClose={closeMenu} />}
+            {openMenu === 'date' && <DateMenu value={workDate} onPick={(day) => { setWorkDate(day); closeMenu(); }} />}
+            {openMenu === 'rangedate' && <RangeMenu start={startDate} due={toYmd(dueDate)} onChange={setRange} onClose={closeMenu} />}
+            {openMenu === 'estimate' && (
+              <DurationMenu key="estimate" label="Time estimate" value={estimateInput} onClose={closeMenu}
+                onChange={(v) => { setEstimateInput(v); clearError(); }} />
+            )}
+            {openMenu === 'logged' && (
+              <DurationMenu key="logged" label="Time already logged" value={loggedInput} onClose={closeMenu}
+                onChange={(v) => { setLoggedInput(v); clearError(); }} />
+            )}
+
+            <div className="cw-where">
+              <div className="cw-where-head">
+                <small>{openMenu === 'list' ? 'Choose a list' : 'Recent locations'}</small>
+                {openMenu !== 'list' && (
+                  <button type="button" className="cw-soft" onClick={() => toggleMenu('list')}>
+                    <PanelIcon name="search" size={14} /> Search all lists
                   </button>
-                </div>
-                <div className="qa-where-path" title={selectedPath}>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                  </svg>
-                  <span>{selectedPath}</span>
-                </div>
-                {labelCount > 0 && (
-                  <div className="qa-labelsel">
-                    {selectedLabels.map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        className="qa-labelchip"
-                        onClick={() => toggleLabel(t)}
-                        title="Remove label"
-                      >
-                        <span className="qa-dot" style={{ background: t.color || '#6b7280' }} />
-                        <span className="qa-labelchip-name">{t.name}</span>
-                        <span aria-hidden>×</span>
-                      </button>
-                    ))}
-                  </div>
                 )}
-                <div className="qa-upload-row">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    hidden
-                    onChange={(e) => {
-                      if (e.target.files?.length) queueFiles(e.target.files);
-                      e.target.value = '';
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="qa-upload-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={phase === 'saving'}
-                  >
-                    <span aria-hidden>+</span> Upload images
-                  </button>
-                  {attachments.map((a) => {
-                    const up = uploadState[a.id];
-                    const state = up?.state;
-                    return (
-                      <div key={a.id} className={`qa-upitem${state ? ` ${state}` : ''}`} title={a.file.name}>
-                        <span className="qa-upitem-thumb">
-                          {a.previewUrl ? <img src={a.previewUrl} alt="" /> : <span aria-hidden>📎</span>}
-                          {state === 'done' && (
-                            <span className="qa-upitem-check" aria-hidden>
-                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
-                            </span>
-                          )}
-                        </span>
-                        <span className="qa-upitem-body">
-                          <span className="qa-upitem-name">{a.file.name}</span>
-                          <span className="qa-upitem-sub">
-                            {state === 'uploading' ? `Uploading… ${up!.pct}%` : state === 'done' ? 'Uploaded' : state === 'failed' ? 'Failed' : fileSizeLabel(a.file.size)}
-                          </span>
-                          <span className="qa-upitem-bar" aria-hidden>
-                            <span style={{ width: `${up ? up.pct : 0}%`, transitionDuration: `${up ? up.ms : 0}ms` }} />
-                          </span>
-                        </span>
-                        {!state && (
-                          <button type="button" className="qa-att-remove" onClick={() => removeAttachment(a.id)} aria-label={`Remove ${a.file.name}`}>
+              </div>
+              {openMenu === 'list' ? (
+                <LocationTree
+                  key={pickableLists.length ? 'ready' : 'loading'}
+                  lists={pickableLists.length || pickCache ? pickableLists : null}
+                  error={pickableLists.length ? '' : listsError}
+                  personal={defaultListRef.current}
+                  selectedId={selectedList?.id}
+                  onPick={pickList}
+                  onClose={closeMenu}
+                />
+              ) : (
+                <LocationTiles locations={locations.slice(0, openMenu ? 4 : 8)} lists={pickableLists} personalId={personalId} selectedId={selectedList?.id} onPick={pickList} />
+              )}
+            </div>
+
+            <div className="cw-foot">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(e) => {
+                  if (e.target.files?.length) queueFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <button type="button" className="cw-soft" disabled={busy}
+                onClick={() => { pickingFileRef.current = true; fileInputRef.current?.click(); }}>
+                <PanelIcon name="image" size={14} /> Upload images
+              </button>
+              {attachments.map(fileChip)}
+              <span className="cw-hint" aria-live="polite">{hint}</span>
+            </div>
+          </div>
+        ) : (
+          <div className="cw-tray">
+            <div>
+              <small>Now</small>
+              <div className="cw-now">
+                <i className="cw-dot" style={{ background: nowInfo?.color || '#6e6e6e' }} />
+                <b>{nowInfo?.status || 'No timer running'}</b>
+                {nowInfo && <><SessionClock startedAt={nowInfo.startedAt} /><StopButton onClick={stopSession} /></>}
+              </div>
+            </div>
+            <div>
+              <small>Recent locations</small>
+              <LocationTiles columns={2} locations={locations.filter((l) => l.id !== personalId).slice(0, 6)} lists={pickableLists} personalId={personalId}
+                onPick={(l) => { setTab('add'); pickList(l); }} />
+            </div>
+            {attachments.length > 0 && (
+              <div className="wide">
+                <small>Ready to attach</small>
+                <div className="cw-files">{attachments.map(fileChip)}</div>
+              </div>
+            )}
+            {activeBgJobs.length > 0 && (
+              <div className="wide">
+                <small>Uploads</small>
+                {activeBgJobs.map((j) => {
+                  const count = `${j.files.length} ${j.files.length === 1 ? 'file' : 'files'}`;
+                  return (
+                    <div key={j.key} className="cw-job">
+                      {j.active ? <span>Uploading {count} to “{j.taskTitle}”</span> : (
+                        <>
+                          <span className="cw-error">{count} failed to upload to “{j.taskTitle}”</span>
+                          <button type="button" className="cw-soft" onClick={() => retryBgJob(j.key)}>Retry</button>
+                          <button type="button" className="cw-round" onClick={() => dismissBgJob(j.key)} title="Dismiss" aria-label="Dismiss failed uploads">
                             <PanelIcon name="close" />
                           </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* MIDDLE: 2-column grid of attribute pills */}
-              <div className="qa-col qa-col-mid">
-                <div className="qa-grid">
-                  <span className="qa-assign-wrap">
-                    <button
-                      type="button"
-                      className={`qa-mecircle${isSelfAssigned ? ' on' : ''}`}
-                      title={isSelfAssigned ? `Assigned to ${selfName} — click to remove` : 'Assign to me'}
-                      aria-label={isSelfAssigned ? 'Remove self assignment' : 'Assign to me'}
-                      onClick={toggleSelfAssign}
-                    >
-                      {isSelfAssigned ? (
-                        <span className="qa-mecircle-initials">
-                          {initials(assignable.find((u) => u.id === selfId)?.display_name, assignable.find((u) => u.id === selfId)?.email)}
-                        </span>
-                      ) : (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                          <circle cx="12" cy="7" r="4" />
-                        </svg>
+                        </>
                       )}
-                    </button>
-                    <button
-                      type="button"
-                      className={`qa-pill${assigneeIds.length ? ' active' : ' muted'}`}
-                      onClick={() => toggleMenu('assignee')}
-                    >
-                      <span className="qa-pill-label">{assigneeLabel}</span>
-                    </button>
-                  </span>
-
-                  <button
-                    type="button"
-                    className={`qa-pill${taskTypeId ? ' active' : ' muted'}`}
-                    onClick={() => toggleMenu('type')}
-                  >
-                    <span className="qa-dot" style={{ background: currentType?.color || '#6b7280' }} />
-                    <span className="qa-pill-label">{currentType?.name || 'Type'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="qa-pill active"
-                    onClick={() => toggleMenu('status')}
-                  >
-                    <span className="qa-dot" style={{ background: statusColor }} />
-                    <span className="qa-pill-label">{statusLabel}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`qa-pill${priority !== 'none' ? ' active' : ' muted'}`}
-                    onClick={() => toggleMenu('priority')}
-                  >
-                    <span className="qa-dot" style={{ background: selectedPriority.color }} />
-                    <span className="qa-pill-label">{priority === 'none' ? 'Priority' : selectedPriority.label}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`qa-pill${workDate ? ' active' : ' muted'}`}
-                    onClick={() => toggleMenu('date')}
-                  >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="3" y="4" width="18" height="18" rx="2" />
-                      <path d="M16 2v4M8 2v4M3 10h18" />
-                    </svg>
-                    <span className="qa-pill-label">{workDate ? dateLabel(workDate) : 'Work date'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`qa-pill${startDate || dueDate ? ' active' : ' muted'}`}
-                    onClick={() => toggleMenu('rangedate')}
-                  >
-                    <span aria-hidden>▶</span>
-                    <span className="qa-pill-label">
-                      {(startDate ? dateLabel(startDate) : 'Start')} → {(dueDate ? dateLabel(dueDate) : 'Due')}
-                    </span>
-                  </button>
-
-                  <button type="button" className={`qa-pill${estimateInput.trim() ? ' active' : ' muted'}`} onClick={() => toggleMenu('estimate')}>
-                    <span aria-hidden>◷</span>
-                    <span className="qa-pill-label">{estimateMinutes && estimateMinutes > 0 ? `Estimate ${formatDuration(estimateMinutes)}` : 'Estimate'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`qa-pill${labelCount ? ' active' : ' muted'}`}
-                    onClick={() => toggleMenu('labels')}
-                    title={selectedList ? `Labels in ${selectedList.name}` : 'Labels'}
-                  >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M20.59 13.41 11 3.83A2 2 0 0 0 9.59 3.24H4a1 1 0 0 0-1 1v5.59a2 2 0 0 0 .59 1.41l9.58 9.59a2 2 0 0 0 2.83 0l4.59-4.59a2 2 0 0 0 0-2.83z" />
-                      <circle cx="7.5" cy="7.5" r="1" fill="currentColor" />
-                    </svg>
-                    <span className="qa-pill-label">{labelButtonText}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`qa-pill${goalCount ? ' active' : ' muted'}`}
-                    onClick={() => toggleMenu('goal')}
-                    title={goals && goals.length ? 'Add this task to a goal' : 'No goals yet — create one in Goals first'}
-                  >
-                    <span className="qa-dot" style={{ background: goalCount ? (goalProjectById.get(selectedGoalsList[0]?.project_id)?.color || '#7c5cff') : '#6b7280' }} />
-                    <span className="qa-pill-label">{goalButtonText}</span>
-                  </button>
-
-
-                </div>
-              </div>
-
-              {/* RIGHT: big circular Add + focus / complete / timer toggles */}
-              <div className="qa-col qa-col-right">
-                <button
-                  type="button"
-                  className={`qa-add-circle${phase === 'done' ? ' done' : ''}${phase === 'saving' ? ' saving' : ''}`}
-                  onPointerDown={() => setPressKey((k) => k + 1)}
-                  onClick={() => void submit()}
-                  disabled={!title.trim() || phase === 'saving' || submittingRef.current}
-                  title="Add task (Enter)"
-                >
-                  {pressKey > 0 && <span key={pressKey} className="qa-add-ripple" aria-hidden />}
-                  <span className="qa-add-plus" aria-hidden>{phase === 'done' ? '✓' : '+'}</span>
-                  <span className="qa-add-text">{phase === 'saving' ? (uploading ? 'Uploading' : 'Adding') : phase === 'done' ? 'Added' : 'Add'}</span>
-                </button>
-                <div className="qa-toggles">
-                  <button
-                    type="button"
-                    className={`qa-toggle${focused ? ' on qa-toggle-star' : ''}`}
-                    onClick={() => setFocused((v) => !v)}
-                    aria-pressed={focused}
-                    title={focused ? 'Focused — in your focus list' : 'Focus this task'}
-                  >
-                    {focused ? '★' : '☆'}
-                  </button>
-                  <button
-                    type="button"
-                    className={`qa-toggle${completeOnCreate ? ' on qa-toggle-done' : ''}`}
-                    onClick={() => {
-                      setCompleteOnCreate((v) => !v);
-                      setStartTimerOnCreate(false);
-                    }}
-                    aria-pressed={completeOnCreate}
-                    title="Create this task already completed"
-                  >
-                    ✓
-                  </button>
-                  <button
-                    type="button"
-                    className={`qa-toggle${startTimerOnCreate ? ' on qa-toggle-timer' : ''}`}
-                    onClick={() => {
-                      setStartTimerOnCreate((v) => !v);
-                      setCompleteOnCreate(false);
-                    }}
-                    aria-pressed={startTimerOnCreate}
-                    title="Start tracking as soon as this task is added"
-                  >
-                    ▶
-                  </button>
-                </div>
-                <label
-                  className={`qa-logchip${loggedInput.trim() ? ' on' : ''}${loggedInput.trim() && !(loggedMinutes && loggedMinutes > 0) ? ' invalid' : ''}`}
-                  title="Time already spent — e.g. 1h 20m, 90m or 1.5"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <circle cx="12" cy="12" r="9" />
-                    <path d="M12 7v5l3 2" />
-                  </svg>
-                  <input
-                    value={loggedInput}
-                    placeholder="Log time"
-                    aria-label="Time logged"
-                    onChange={(e) => {
-                      setLoggedInput(e.target.value);
-                      if (phase === 'error') { setPhase('idle'); setError(''); }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        void submit();
-                      }
-                    }}
-                    disabled={phase === 'saving'}
-                  />
-                </label>
-                {loggedMinutes && loggedMinutes > 0 && loggedInput.trim() !== formatDuration(loggedMinutes) ? (
-                  <span className="qa-logchip-readback">= {formatDuration(loggedMinutes)}</span>
-                ) : null}
-              </div>
-            </div>
-
-      {/* Inline menus (one at a time; they push content down so nothing clips) */}
-      {openMenu === 'list' && <ListPicker onPick={pickList} cachedLists={pickableLists} />}
-
-      {(openMenu === 'logged' || openMenu === 'estimate') && (
-        <div className="qa-menu qa-duration-menu">
-          <label className="qa-duration-label" htmlFor="qa-duration-input">
-            {openMenu === 'logged' ? 'Time already logged' : 'Time estimate'}
-          </label>
-          <input
-            id="qa-duration-input"
-            className="qa-search qa-duration-input"
-            value={openMenu === 'logged' ? loggedInput : estimateInput}
-            onChange={(e) => {
-              if (openMenu === 'logged') setLoggedInput(e.target.value);
-              else setEstimateInput(e.target.value);
-              if (phase === 'error') { setPhase('idle'); setError(''); }
-            }}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setOpenMenu(null); } }}
-            placeholder="1 hour 20 minutes"
-            aria-invalid={!!(openMenu === 'logged' ? loggedInput.trim() && !loggedMinutes : estimateInput.trim() && !estimateMinutes)}
-            autoFocus
-          />
-          <div className="qa-duration-hint">
-            {openMenu === 'logged'
-              ? 'Adds a time entry when you create the task.'
-              : '1d = 8h · 1w = 5d'}
-            {' · '}Try 1h 20m or 1:20.
-          </div>
-          <div className="qa-duration-readback">
-            {openMenu === 'logged'
-              ? loggedInput.trim() && (loggedMinutes && loggedMinutes > 0 ? formatDuration(loggedMinutes) : 'Enter a positive duration')
-              : estimateInput.trim() && (estimateMinutes && estimateMinutes > 0 ? formatDuration(estimateMinutes) : 'Enter a positive duration')}
-          </div>
-        </div>
-      )}
-
-      {openMenu === 'priority' && (
-        <div className="qa-menu">
-          <div className="qa-menu-scroll">
-            {PRIORITIES.map((p) => (
-              <button
-                key={p.value}
-                type="button"
-                className="qa-opt-row"
-                onClick={() => {
-                  setPriority(p.value);
-                  setOpenMenu(null);
-                }}
-              >
-                <span className="qa-dot" style={{ background: p.color }} />
-                <span className="qa-opt-main">{p.label}</span>
-                {priority === p.value && <span className="qa-check">✓</span>}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {openMenu === 'assignee' && (
-        <div className="qa-menu">
-          <div className="qa-menu-scroll">
-            {assignable.length === 0 ? (
-              <div className="qa-menu-empty">No assignable members</div>
-            ) : (
-              assignable.map((u) => {
-                const on = assigneeIds.includes(u.id);
-                return (
-                  <button key={u.id} type="button" className="qa-opt-row" onClick={() => toggleAssignee(u.id)}>
-                    <span className="qa-avatar">{initials(u.display_name, u.email)}</span>
-                    <span className="qa-opt-main">{u.display_name || u.email}</span>
-                    {on && <span className="qa-check">✓</span>}
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
-
-      {openMenu === 'date' && (
-        <div className="qa-menu">
-          <div className="qa-quickchips">
-            {[
-              { label: 'Today', value: todayYmd() },
-              { label: 'Tomorrow', value: tomorrowYmd() },
-              { label: 'This weekend', value: weekendYmd() },
-              { label: 'Next week', value: nextWeekYmd() },
-            ].map((c) => (
-              <button
-                key={c.label}
-                type="button"
-                className={`qa-chip qa-qchip${workDate === c.value ? ' active' : ''}`}
-                onClick={() => {
-                  setWorkDate(c.value);
-                  setOpenMenu(null);
-                }}
-              >
-                <span className="qa-qchip-label">{c.label}</span>
-                <span className="qa-qchip-sub">{shortDay(c.value)}</span>
-              </button>
-            ))}
-          </div>
-          <MiniCalendar
-            value={workDate}
-            onPick={(s) => {
-              setWorkDate(s);
-              setOpenMenu(null);
-            }}
-          />
-          <div className="qa-menu-foot">
-            <span>{workDate ? dateLabel(workDate) : 'No date set'}</span>
-            <button
-              type="button"
-              className="qa-linkbtn"
-              onClick={() => {
-                setWorkDate(null);
-                setOpenMenu(null);
-              }}
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-      )}
-
-      {openMenu === 'rangedate' && (
-        <div className="qa-menu">
-          <div className="qa-quickchips">
-            <button
-              type="button"
-              className="qa-chip"
-              onClick={() => {
-                setStartDate(todayYmd());
-                setDueDate(tomorrowYmd());
-                setOpenMenu(null);
-              }}
-            >
-              <span className="qa-qchip-label">Today → Tomorrow</span>
-            </button>
-            <button
-              type="button"
-              className="qa-chip"
-              onClick={() => {
-                setStartDate(null);
-                setDueDate(null);
-                setOpenMenu(null);
-              }}
-            >
-              <span className="qa-qchip-label">Clear dates</span>
-            </button>
-          </div>
-          <div className="qa-range">
-            <label>
-              Start
-              <input
-                type="date"
-                className="qa-date-input"
-                value={startDate || ''}
-                onChange={(e) => setStartDate(e.target.value || null)}
-              />
-            </label>
-            <label>
-              Due
-              <input
-                type="date"
-                className="qa-date-input"
-                value={dueDate || ''}
-                onChange={(e) => setDueDate(e.target.value || null)}
-              />
-            </label>
-          </div>
-        </div>
-      )}
-
-      {openMenu === 'type' && (
-        <div className="qa-menu">
-          <input
-            className="qa-search"
-            autoFocus
-            placeholder="Search task types (e.g. Focus, Plan, Call)…"
-            value={typeSearch}
-            onChange={(e) => {
-              setTypeSearch(e.target.value);
-              setTypeHi(0);
-            }}
-            onKeyDown={onTypeKeyDown}
-          />
-          <div className="qa-menu-scroll qa-type-scroll">
-            {!taskTypes && <div className="qa-menu-empty">Loading task types…</div>}
-            {taskTypes && typeGroups.length === 0 && (
-              <div className="qa-menu-empty">No task types found — try a different term</div>
-            )}
-            {typeGroups.map((g) => (
-              <div key={g.group}>
-                <div className="qa-grouphead qa-type-group">
-                  {g.group}
-                  <span className="qa-type-count">{g.items.length}</span>
-                </div>
-                {g.items.map((t) => {
-                  const flatIdx = typeFlat.indexOf(t);
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className={`qa-opt-row qa-type-row${flatIdx === typeHi ? ' hi' : ''}`}
-                      onClick={() => pickType(t.id)}
-                      onMouseEnter={() => setTypeHi(flatIdx)}
-                    >
-                      <span className="qa-type-badge" style={{ backgroundColor: `${t.color}22`, color: t.color }}>
-                        <span className="qa-dot" style={{ background: t.color }} />
-                      </span>
-                      <span className="qa-type-main">
-                        <span className="qa-type-name">
-                          {t.name}
-                          {t.is_default && <span className="qa-type-default">Default</span>}
-                        </span>
-                        {!!t.description && <span className="qa-type-desc">{t.description}</span>}
-                      </span>
-                      {t.id === taskTypeId && <span className="qa-check">✓</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-          <div className="qa-menu-foot">
-            <span>{typeFlat.length} task type{typeFlat.length !== 1 ? 's' : ''}</span>
-            <span>↑↓ navigate · ↵ pick</span>
-          </div>
-        </div>
-      )}
-
-      {openMenu === 'status' && (
-        <div className="qa-menu">
-          <div className="qa-status-search">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <circle cx="11" cy="11" r="8" />
-              <path d="m21 21-4.3-4.3" />
-            </svg>
-            <input
-              className="qa-status-search-input"
-              autoFocus
-              placeholder="Search statuses (e.g. Front burner, Starting today)…"
-              value={statusSearch}
-              onChange={(e) => {
-                setStatusSearch(e.target.value);
-                setStatusHi(0);
-              }}
-              onKeyDown={onStatusKeyDown}
-            />
-            {statusSearch && (
-              <button
-                type="button"
-                className="qa-status-search-clear"
-                onClick={() => setStatusSearch('')}
-                aria-label="Clear search"
-              >
-                <PanelIcon name="close" />
-              </button>
-            )}
-          </div>
-          <div className="qa-menu-hint">
-            {isTaskCatalogType
-              ? (statusGroupName ? `Stage workflow · ${statusGroupName}` : 'Task workflow statuses')
-              : `Space statuses · ${currentType?.name || ''}`}
-          </div>
-          <div className="qa-menu-scroll qa-status-scroll">
-            {isTaskCatalogType ? (
-              catalogGroups.length === 0 ? (
-                <div className="qa-menu-empty">
-                  <div className="qa-empty-title">No statuses match “{statusSearch}”</div>
-                  <div className="qa-empty-sub">Try searching with a different term</div>
-                </div>
-              ) : (
-                catalogGroups.map((g) => (
-                  <div key={g.group}>
-                    <div className="qa-grouphead qa-status-group">
-                      <span className="qa-status-group-label">
-                        <span>{g.label}</span>
-                      </span>
-                      <span className="qa-type-count">{g.items.length}</span>
                     </div>
-                    {g.items.map((s) => {
-                      const flatIdx = catalogFlat.indexOf(s);
-                      const selected = status === s.key;
-                      return (
-                        <button
-                          key={s.key}
-                          type="button"
-                          title={s.description}
-                          className={`qa-opt-row qa-status-row${selected ? ' selected' : ''}${flatIdx === statusHi ? ' hi' : ''}`}
-                          onClick={() => pickStatus(s.key)}
-                          onMouseEnter={() => setStatusHi(flatIdx)}
-                        >
-                          <span className="qa-status-badge" style={{ backgroundColor: `${s.color}29`, color: s.color }}>
-                            <span className="qa-dot" style={{ background: s.color }} />
-                          </span>
-                          <span className="qa-status-main">
-                            <span className="qa-status-name">{s.label}</span>
-                            {!!s.description && <span className="qa-status-desc">{s.description}</span>}
-                          </span>
-                          {selected && (
-                            <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
-                              <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                            </svg>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))
-              )
-            ) : spaceStatuses.length === 0 ? (
-              <div className="qa-menu-empty">Loading statuses…</div>
-            ) : spaceGroups.length === 0 ? (
-              <div className="qa-menu-empty">
-                <div className="qa-empty-title">No statuses found</div>
-                <div className="qa-empty-sub">Try searching with a different term</div>
-              </div>
-            ) : (
-              spaceGroups.map((g) => (
-                <div key={g.groupName}>
-                  <div className="qa-grouphead qa-status-group">
-                    <span className="qa-status-group-label">
-                      <span>{g.groupName}</span>
-                    </span>
-                    <span className="qa-type-count">{g.items.length}</span>
-                  </div>
-                  {g.items.map(({ status: s, description }) => {
-                    const flatIdx = spaceFlat.findIndex((f) => f.status.id === s.id);
-                    const selected = status === s.name;
-                    return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        className={`qa-opt-row qa-status-row${selected ? ' selected' : ''}${flatIdx === statusHi ? ' hi' : ''}`}
-                        onClick={() => pickStatus(s.name)}
-                        onMouseEnter={() => setStatusHi(flatIdx)}
-                      >
-                        <span className="qa-status-badge" style={{ backgroundColor: `${s.color}29`, color: s.color }}>
-                          <span className="qa-dot" style={{ background: s.color }} />
-                        </span>
-                        <span className="qa-status-main">
-                          <span className="qa-status-name">
-                            {s.name}
-                            {s.is_default && <span className="qa-type-default">Default</span>}
-                          </span>
-                          {!!description && <span className="qa-status-desc">{description}</span>}
-                        </span>
-                        {selected && (
-                          <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
-                            <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                          </svg>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))
-            )}
-          </div>
-          <div className="qa-menu-foot">
-            <span>{statusFlatCount} status{statusFlatCount !== 1 ? 'es' : ''} available</span>
-            <span>↑↓ navigate · ↵ pick</span>
-          </div>
-        </div>
-      )}
-
-      {openMenu === 'labels' && (
-        <div className="qa-menu">
-          <input
-            className="qa-search"
-            autoFocus
-            placeholder={selectedList ? `Search labels in ${selectedList.name}…` : 'Search labels…'}
-            value={labelQuery}
-            onChange={(e) => setLabelQuery(e.target.value)}
-          />
-          <div className="qa-menu-scroll">
-            {!selectedList && <div className="qa-menu-empty">Pick a list to see its labels</div>}
-            {selectedList && filteredLabelGroups.length === 0 && (
-              <div className="qa-menu-empty">{lq ? 'No labels match' : 'No labels in this workspace yet'}</div>
-            )}
-            {filteredLabelGroups.map((g) => (
-              <div key={g.group.id}>
-                <div className="qa-grouphead">{g.group.name}</div>
-                {g.labels.map((tag) => {
-                  const on = selectedLabels.some((t) => t.id === tag.id);
-                  return (
-                    <button key={tag.id} type="button" className="qa-opt-row" onClick={() => toggleLabel(tag)}>
-                      <span className="qa-dot" style={{ background: tag.color || '#6b7280' }} />
-                      <span className="qa-opt-main">{tag.name}</span>
-                      {on && <span className="qa-check">✓</span>}
-                    </button>
                   );
                 })}
               </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {openMenu === 'goal' && (
-        <div className="qa-menu">
-          <input
-            className="qa-search"
-            autoFocus
-            placeholder="Search goals…"
-            value={goalQuery}
-            onChange={(e) => setGoalQuery(e.target.value)}
-          />
-          <div className="qa-menu-scroll">
-            {goals === null && <div className="qa-menu-empty">Loading goals…</div>}
-            {goals !== null && goals.length === 0 && (
-              <div className="qa-menu-empty">No goals yet — create one in Goals first</div>
-            )}
-            {goals !== null && goals.length > 0 && filteredGoals.length === 0 && (
-              <div className="qa-menu-empty">No goals match</div>
-            )}
-            {[...goalGroupsByProject.entries()].map(([projectName, projectGoals]) => (
-              <div key={projectName}>
-                <div className="qa-grouphead">{projectName}</div>
-                {projectGoals.map((g) => {
-                  const on = selectedGoalIds.includes(g.id);
-                  const color = goalProjectById.get(g.project_id)?.color || '#7c5cff';
-                  return (
-                    <button key={g.id} type="button" className="qa-opt-row" onClick={() => toggleGoal(g.id)}>
-                      <span className="qa-dot" style={{ background: color }} />
-                      <span className="qa-opt-main">{g.name}</span>
-                      <span className="qa-opt-sub">
-                        {g.completed_count}/{g.task_count} done · {Math.round(g.progress || 0)}%
-                      </span>
-                      {on && <span className="qa-check">✓</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-          {goalCount > 0 && (
-            <div className="qa-menu-foot">
-              <span>{goalCount} goal{goalCount !== 1 ? 's' : ''} selected</span>
-              <button
-                type="button"
-                className="qa-linkbtn"
-                onClick={() => {
-                  setSelectedGoalIds([]);
-                  setOpenMenu(null);
-                }}
-              >
-                Clear
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-            {/* Footer: keyboard hint + current list */}
-            <div className="qa-footer">
-              <div className="qa-hint">
-                {phase === 'saving' && <span>{uploading ? 'Uploading attachments…' : 'Adding…'}</span>}
-                {phase === 'done' && <span className="qa-ok">{attachments.length ? 'Added · attachments uploaded ✓' : 'Added ✓'}</span>}
-                {phase === 'error' && <span className="qa-err">{error}</span>}
-                {phase === 'idle' && (
-                  <span>
-                    <b>Enter</b> to add · <b>Esc</b> to dismiss · drop files anywhere to attach
-                  </span>
-                )}
-              </div>
-              <div className="qa-footer-list" title={selectedPath}>
-                {selectedPath}
-              </div>
-            </div>
-          </>
-        ) : (
-          <div className="qa-tray">
-            {attachments.length === 0 && activeBgJobs.length === 0 ? (
-              <div className="qa-tray-empty">
-                Nothing in the tray yet. Drop files anywhere to attach them to your next task.
-              </div>
-            ) : (
-              <>
-                {attachments.length > 0 && (
-                  <div className="qa-attachments">
-                    {attachments.map((a) => (
-                      <div key={a.id} className="qa-att" title={a.file.name}>
-                        {a.previewUrl ? (
-                          <img className="qa-att-thumb" src={a.previewUrl} alt={a.file.name} />
-                        ) : (
-                          <div className="qa-att-thumb qa-att-file">📎</div>
-                        )}
-                        <span className="qa-att-name">{a.file.name}</span>
-                        <button
-                          type="button"
-                          className="qa-att-remove"
-                          onClick={() => removeAttachment(a.id)}
-                          title="Remove"
-                          aria-label={`Remove ${a.file.name}`}
-                        >
-                          <PanelIcon name="close" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {activeBgJobs.length > 0 && (
-                  <div className="qa-bgjobs">
-                    {activeBgJobs.map((j) => (
-                      <div key={j.key} className="qa-bgjob">
-                        {j.active ? (
-                          <span className="qa-bg-note">
-                            Uploading {j.files.length} {j.files.length === 1 ? 'attachment' : 'attachments'} · “{j.taskTitle}”
-                          </span>
-                        ) : (
-                          <>
-                            <span className="qa-err">
-                              “{j.taskTitle}” — {j.files.length} {j.files.length === 1 ? 'file' : 'files'} failed to upload
-                            </span>
-                            <button type="button" className="qa-chip" onClick={() => retryBgJob(j.key)}>
-                              Retry
-                            </button>
-                            <button
-                              type="button"
-                              className="qa-att-remove"
-                              onClick={() => dismissBgJob(j.key)}
-                              title="Dismiss"
-                              aria-label="Dismiss failed uploads"
-                            >
-                              <PanelIcon name="close" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </>
             )}
           </div>
         )}
@@ -2485,56 +1633,13 @@ export default function QuickAdd() {
   );
 }
 
-// ── list picker (search across all spaces/folders the user can post to) ───────
-function ListPicker({ onPick, cachedLists }: { onPick: (l: SelectedList) => void; cachedLists?: PickableList[] }) {
-  const [query, setQuery] = useState('');
-  const [lists, setLists] = useState<PickableList[] | null>((cachedLists && cachedLists.length > 0) ? cachedLists : pickCache);
-  const [err, setErr] = useState('');
-
+function SessionClock({ startedAt }: { startedAt: string }) {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    // Show cached lists instantly but always re-validate in the background —
-    // otherwise lists created since this window last opened never appear.
-    let alive = true;
-    loadPickableLists()
-      .then((r) => alive && setLists(r))
-      .catch((e) => {
-        if (alive && !pickCache) setErr(e instanceof Error ? e.message : 'Failed to load lists');
-      });
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
   }, []);
-
-  const q = query.trim().toLowerCase();
-  const matches = (lists || []).filter(
-    (l) =>
-      !q ||
-      l.name.toLowerCase().includes(q) ||
-      l.spaceName.toLowerCase().includes(q) ||
-      (l.folderName || '').toLowerCase().includes(q),
-  );
-
-  return (
-    <div className="qa-menu">
-      <input
-        className="qa-search"
-        autoFocus
-        placeholder="Search lists…"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
-      <div className="qa-menu-scroll">
-        {err && <div className="qa-menu-empty">{err}</div>}
-        {!err && !lists && <div className="qa-menu-empty">Loading lists…</div>}
-        {!err && lists && matches.length === 0 && <div className="qa-menu-empty">No lists found</div>}
-        {matches.map((l) => (
-          <button key={l.id} type="button" className="qa-opt" onClick={() => onPick({ id: l.id, name: l.name, spaceId: l.spaceId, defaultTaskTypeId: l.defaultTaskTypeId })}>
-            <span className="qa-opt-main">{l.name}</span>
-            <span className="qa-opt-sub">{l.folderName ? `${l.spaceName} / ${l.folderName}` : l.spaceName}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
+  const total = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000));
+  const two = (n: number) => String(Math.floor(n)).padStart(2, '0');
+  return <strong>{Math.floor(total / 3600)}:{two((total % 3600) / 60)}:{two(total % 60)}</strong>;
 }
