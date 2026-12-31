@@ -77,4 +77,18 @@ describe('companion pause/resume accounting',()=>{
     await Promise.all([run('pause','a',id),run('pause','a',id)]);
     expect(mock.stop).toHaveBeenCalledOnce();
   });
+  it('starts an untimed task on the work clock, and repeats are harmless',async()=>{
+    mock.get.mockResolvedValue({data:{data:{session:{timer_type:'work'},title:'Task C',list_id:'list',time_tracked:300}}});
+    expect((await run('start','c')).success).toBe(true);
+    expect(mock.start).toHaveBeenCalledWith({taskId:'c',taskTitle:'Task C',listId:'list',baseTracked:300});
+    expect(usePMStore.getState().timers.map(t=>t.taskId)).toEqual(['c']);
+    expect((await run('start','c')).success).toBe(true);
+    expect(mock.start).toHaveBeenCalledOnce();
+  });
+  it('refuses to start past the parallel limit without touching the clocks',async()=>{
+    for(const id of ['a','b','c','d','e','f','g','h']) usePMStore.getState().startParallelTimer(id,id,'list',0);
+    const running=usePMStore.getState().timers.length;
+    expect((await run('start','z')).success).toBe(false);
+    expect(usePMStore.getState().timers).toHaveLength(running);
+  });
 });

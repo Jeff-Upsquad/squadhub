@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { config } from './config';
@@ -195,15 +196,20 @@ export async function generateR2DownloadUrl(
 // audio, images, PDFs, docs all flow through the same path.
 export const TASK_ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024;
 
-// Path: tasks/<task_id>/<timestamp>_<filename>
+/** Files picked for a task that hasn't been added yet, kept apart per user. */
+export const taskDraftPrefix = (userId: string) => `tasks/drafts/${userId}/`;
+
+// Path: tasks/<task_id>/<timestamp>_<filename>, or for a task still being
+// written tasks/drafts/<user_id>/<uuid>_<filename>
 export async function generateTaskUploadUrl(
-  taskId: string,
+  target: { taskId: string } | { draftOf: string },
   filename: string,
   contentType: string,
 ): Promise<{ uploadUrl: string; objectKey: string; publicUrl: string }> {
-  const timestamp = Date.now();
   const safeFilename = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const objectKey = `tasks/${taskId}/${timestamp}_${safeFilename}`;
+  const objectKey = 'draftOf' in target
+    ? `${taskDraftPrefix(target.draftOf)}${randomUUID()}_${safeFilename}`
+    : `tasks/${target.taskId}/${Date.now()}_${safeFilename}`;
 
   const command = new PutObjectCommand({
     Bucket: config.r2BucketName,

@@ -56,6 +56,18 @@ afterEach(async () => {
 });
 
 describe('authenticated companion task timer relay', () => {
+  it('passes a start for an untimed task to the browser, but not other actions', async () => {
+    const browser = await client('alice');
+    const companion = await client('alice');
+    await publish(browser);
+    const untimed = randomUUID();
+    browser.on('companion_timer_command', (command, reply) => reply({ success: command.action === 'start' && command.taskId === untimed }));
+    const send = (action: string) => new Promise<CompanionTimerReply>(resolve =>
+      companion.emit('companion_timer_control', { requestId: randomUUID(), action, taskId: untimed }, resolve));
+    expect(await send('start')).toEqual({ success: true });
+    expect((await send('resume')).success).toBe(false);
+  });
+
   it('keeps timer titles and control isolated to the authenticated user', async () => {
     const owner = await client('alice');
     await publish(owner);

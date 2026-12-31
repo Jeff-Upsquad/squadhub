@@ -13,7 +13,6 @@ import {
   fetchEffectiveStatusGroup,
   createTask,
   setTaskFocus,
-  uploadTaskAttachment,
   fetchLabelsForList,
   attachTaskLabel,
   updateTaskStatus,
@@ -39,6 +38,7 @@ import { PanelHeader, StopButton } from './PanelHeader';
 import { DateMenu, DurationMenu, OptionMenu, RangeMenu, type MenuGroup } from './PanelMenus';
 import { LocationTiles, LocationTree, type PickableList, type SelectedList } from './Locations';
 import { dateLabel, toYmd } from './dates';
+import { attachUpload, discardUpload, startDraftUpload, sweepDraftUploads, type DraftUpload } from './services/draftUploads';
 import { NOW_CHANGED, NOW_REQUEST, STOP_SESSION, SWAP_TO_ADD, swapToTimer, type NowInfo, type PanelTab } from './services/panels';
 
 // Cached across summons of the (persistent) quickadd window so we only resolve
@@ -48,12 +48,12 @@ let cachedPersonal: { id: string; name: string; spaceId: string; defaultTaskType
 type Phase = 'idle' | 'saving' | 'done' | 'error';
 type MenuKey = 'list' | 'assignee' | 'priority' | 'date' | 'rangedate' | 'labels' | 'goal' | 'logged' | 'estimate' | 'type' | 'status' | null;
 
-// A file the user has dropped onto the panel, queued to upload once the task
-// itself is created. `previewUrl` is an object URL for images (revoked on
+// A file the user has dropped onto the panel. It uploads right away and is
+// attached once the task itself is created. `previewUrl` is an object URL for images (revoked on
 // removal/reset) and null for everything else.
-type PendingAttachment = { id: string; file: File; previewUrl: string | null };
+type PendingAttachment = { id: string; file: File; previewUrl: string | null; upload: DraftUpload };
 type AttachmentUpload = { pct: number; ms: number; state: 'uploading' | 'done' | 'failed' };
-const STAGE_PCT = { presign: 12, read: 22, put: 88, confirm: 92, done: 100 } as const;
+const STAGE_PCT = { presign: 12, read: 22, put: 92, done: 100 } as const;
 
 function fileSizeLabel(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -440,6 +440,9 @@ export default function QuickAdd() {
   // these keep their status visible/retryable whenever the panel resurfaces.
   const bgJobsRef = useRef<BgUploadJob[]>([]);
   const bgSeqRef = useRef(0);
+  // Files of the task still being written. Submitting takes them; closing the
+  // panel any other way deletes them.
+  const draftFilesRef = useRef<PendingAttachment[]>([]);
   const [bgJobs, setBgJobs] = useState<BgUploadJob[]>([]);
 
   const cancelPendingHide = () => {
@@ -467,9 +470,15 @@ export default function QuickAdd() {
       el.classList.add('sh-in');
     });
   };
+  const discardDraftFiles = () => {
+    for (const a of draftFilesRef.current) discardUpload(a.upload);
+    draftFilesRef.current = [];
+  };
   /** Play the exit animation, then hide the window once it finishes. */
   const hideAnimated = () => {
     cancelPendingHide();
+    // Reopening starts a fresh task, so closing is what discards this one.
+    discardDraftFiles();
     visibleRef.current = false;
     const el = cardRef.current;
     if (!el) {
@@ -551,6 +560,7 @@ export default function QuickAdd() {
     setOpenMenu(null);
     setPhase('idle');
     setError('');
+    discardDraftFiles();
     clearAttachments();
     setUploadState({});
     formGenRef.current += 1;
@@ -747,6 +757,13 @@ export default function QuickAdd() {
     };
   }, [authHydrated, isAuthenticated]);
 
+  // Files whose draft was cut short, e.g. by quitting the app.
+  const userId = useAuthStore((s) => s.userId);
+  useEffect(() => {
+    if (authHydrated && isAuthenticated) sweepDraftUploads();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authHydrated, isAuthenticated, userId]);
+
   // Auto-fill task type when a location is selected (or when task types / pickable lists load).
   // Priority: list default -> folder default -> space default -> global default task type.
   useEffect(() => {
@@ -902,6 +919,10 @@ export default function QuickAdd() {
     setPhase('saving');
     setError('');
     setOpenMenu(null);
+    // From here the files belong to this submission, even if the panel closes.
+    const files = draftFilesRef.current;
+    draftFilesRef.current = [];
+    let handedOver = false;
     const gen = formGenRef.current;
     // A task added with its timer on lands on the Timer; otherwise just close.
     const finish = (delay: number) => window.setTimeout(() => {
@@ -931,7 +952,7 @@ export default function QuickAdd() {
           });
         }
         task = await taskPromiseRef.current;
-        createdTaskRef.current = task;
+        if (gen === formGenRef.current) createdTaskRef.current = task;
         if (focused) {
           try {
             await setTaskFocus(task.id, true);
@@ -967,6 +988,17 @@ export default function QuickAdd() {
         }
       }
 
+      // Attach the files, most of them already uploaded. The job lives on the
+      // persistent webview, so dismissing keeps it going; failures stay in the
+      // Tray with a Retry.
+      let attaching: Promise<number> | null = null;
+      if (files.length) {
+        const job: BgUploadJob = { key: ++bgSeqRef.current, taskId: task.id, taskTitle: trimmed, files, active: false };
+        bgJobsRef.current.push(job);
+        attaching = runBgUploads(job);
+        handedOver = true;
+      }
+
       // A successful time entry is never sent twice if a later step fails and
       // the user retries the same already-created task.
       if (loggedMinutes && !loggedTimeAppliedRef.current) {
@@ -975,19 +1007,8 @@ export default function QuickAdd() {
         loggedTimeAppliedRef.current = true;
       }
 
-      // Upload attached files with live progress in the upload row, then close
-      // once they land. The job lives on the persistent webview, so dismissing
-      // mid-upload keeps it going; failures stay in the Tray with a Retry.
-      if (attachments.length) {
-        const job: BgUploadJob = {
-          key: ++bgSeqRef.current,
-          taskId: task.id,
-          taskTitle: trimmed,
-          files: [...attachments],
-          active: false,
-        };
-        bgJobsRef.current.push(job);
-        const failedCount = await runBgUploads(job);
+      if (attaching) {
+        const failedCount = await attaching;
         if (gen !== formGenRef.current) return;
         if (failedCount) {
           // The failed files now belong to the Tray job (Retry there); drop them
@@ -1007,6 +1028,12 @@ export default function QuickAdd() {
       setPhase('done');
       finish(550);
     } catch (e) {
+      if (!handedOver) {
+        // Not added: keep the files with the form for another try, unless it
+        // has closed or moved on.
+        if (gen === formGenRef.current && visibleRef.current) draftFilesRef.current = [...files, ...draftFilesRef.current];
+        else for (const a of files) discardUpload(a.upload);
+      }
       if (gen !== formGenRef.current) {
         // The panel has moved on to a new task; say which one failed.
         setPhase('error');
@@ -1094,27 +1121,40 @@ export default function QuickAdd() {
     setAssigneeIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
 
   // ── dropped-file attachments ───────────────────────────────────────────────
+  const uploadFile = (id: string, file: File) => {
+    setUpload(id, { pct: 4, ms: 200, state: 'uploading' });
+    const upload = startDraftUpload(file, ({ stage, estimateMs }) =>
+      setUpload(id, { pct: STAGE_PCT[stage], ms: estimateMs ?? 250, state: stage === 'done' ? 'done' : 'uploading' }));
+    upload.done.catch(() => setUpload(id, { pct: 100, ms: 200, state: 'failed' }));
+    return upload;
+  };
+
   const queueFiles = (files: FileList | File[]) => {
+    if (submittingRef.current) return;
     const next: PendingAttachment[] = [];
     for (const file of Array.from(files)) {
       if (!file) continue;
+      const id = `att-${attachmentSeq++}`;
       next.push({
-        id: `att-${attachmentSeq++}`,
+        id,
         file,
+        upload: uploadFile(id, file),
         previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
       });
     }
+    draftFilesRef.current = [...draftFilesRef.current, ...next];
     if (next.length) setAttachments((cur) => [...cur, ...next]);
   };
 
-  const removeAttachment = (id: string) =>
-    setAttachments((cur) => {
-      const hit = cur.find((a) => a.id === id);
-      if (hit?.previewUrl) URL.revokeObjectURL(hit.previewUrl);
-      return cur.filter((a) => a.id !== id);
-    });
+  const removeAttachment = (a: PendingAttachment) => {
+    if (!draftFilesRef.current.some((x) => x.id === a.id)) return; // already the task's
+    discardUpload(a.upload);
+    draftFilesRef.current = draftFilesRef.current.filter((x) => x.id !== a.id);
+    if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+    setAttachments((cur) => cur.filter((x) => x.id !== a.id));
+  };
 
-  // ── background attachment uploads (started on submit, survive dismissal) ───
+  // ── attaching uploads to the created task (survives dismissal) ─────────────
   const syncBgJobs = () => setBgJobs([...bgJobsRef.current]);
 
   const setUpload = (id: string, next: AttachmentUpload) =>
@@ -1127,11 +1167,9 @@ export default function QuickAdd() {
       const failed: PendingAttachment[] = [];
       const uploaded: PendingAttachment[] = [];
       for (const a of job.files) {
-        setUpload(a.id, { pct: 4, ms: 200, state: 'uploading' });
         try {
-          await uploadTaskAttachment(job.taskId, a.file, ({ stage, estimateMs }) =>
-            setUpload(a.id, { pct: STAGE_PCT[stage], ms: estimateMs ?? 250, state: stage === 'done' ? 'done' : 'uploading' }),
-          );
+          if (a.upload.failed) a.upload = uploadFile(a.id, a.file);
+          await attachUpload(job.taskId, a.upload);
           uploaded.push(a);
         } catch {
           setUpload(a.id, { pct: 100, ms: 200, state: 'failed' });
@@ -1162,7 +1200,10 @@ export default function QuickAdd() {
 
   const dismissBgJob = (key: number) => {
     const job = bgJobsRef.current.find((j) => j.key === key);
-    if (job) for (const a of job.files) if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+    for (const a of job?.files ?? []) {
+      discardUpload(a.upload);
+      if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+    }
     bgJobsRef.current = bgJobsRef.current.filter((j) => j.key !== key);
     syncBgJobs();
   };
@@ -1366,8 +1407,8 @@ export default function QuickAdd() {
       <span key={a.id} className="cw-file" data-state={up?.state} title={a.file.name}>
         <i className="cw-thumb">{a.previewUrl ? <img src={a.previewUrl} alt="" /> : <PanelIcon name="file" size={15} />}</i>
         <span><b>{a.file.name}</b><em>{note}</em></span>
-        {!up && (
-          <button type="button" className="cw-round" onClick={() => removeAttachment(a.id)} title="Remove" aria-label={`Remove ${a.file.name}`}>
+        {phase !== 'saving' && phase !== 'done' && (
+          <button type="button" className="cw-round" onClick={() => removeAttachment(a)} title="Remove" aria-label={`Remove ${a.file.name}`}>
             <PanelIcon name="close" size={13} />
           </button>
         )}
