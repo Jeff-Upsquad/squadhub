@@ -25,6 +25,7 @@ export default function ListView({
   filters,
   onClearFilters,
   groupBy = 'status',
+  secondaryGroupBy = 'none',
   groupDirection = 'asc',
   myTasksOnly = false,
   searchQuery = '',
@@ -43,6 +44,7 @@ export default function ListView({
   filters?: TaskFilterState;
   onClearFilters?: () => void;
   groupBy?: ListGroupBy;
+  secondaryGroupBy?: ListGroupBy;
   groupDirection?: 'asc' | 'desc';
   myTasksOnly?: boolean;
   searchQuery?: string;
@@ -213,6 +215,10 @@ export default function ListView({
       />
     ) : null;
 
+  const subgroupTasks = groupBy === 'none' || secondaryGroupBy === 'none' || groupBy === secondaryGroupBy ? undefined : (tasks: Task[]) => {
+    const groups = groupTasksGeneric(tasks, secondaryGroupBy, tz, fadingTaskIds, taskTypes, statuses);
+    return groupDirection === 'desc' ? [...groups].reverse() : groups;
+  };
   const sectionScope = `lvsec:${listId}:${groupBy}`;
   // Stage group: every stage of the list's workflow, so empty stages still
   // show (slim) and empty statuses sit as chips under their stage.
@@ -252,6 +258,7 @@ export default function ListView({
             dotColor="#f59e0b"
             variant="focus"
             tasks={focusGroup.tasks}
+            subgroupTasks={subgroupTasks}
             allStatuses={statuses}
             columns={columns}
             columnControls={columnControls}
@@ -297,6 +304,7 @@ export default function ListView({
                 dotColor={status.color}
                 variant={stageList ? 'stage-status' : 'default'}
                 tasks={groupTasks}
+                subgroupTasks={subgroupTasks}
                 allStatuses={statuses}
                 columns={columns}
                 columnControls={columnControls}
@@ -356,6 +364,7 @@ export default function ListView({
                 label={g.label}
                 dotColor={g.color}
                 tasks={g.tasks}
+                subgroupTasks={subgroupTasks}
                 allStatuses={statuses}
                 columns={columns}
                 columnControls={columnControls}

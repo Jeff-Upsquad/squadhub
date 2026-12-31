@@ -94,6 +94,10 @@ export default function ListPage({
 
   const filters = (workingConfig.filters ?? EMPTY_FILTER) as TaskFilterState;
   const listGroupBy = (workingConfig.groupBy ?? 'status') as ListGroupBy;
+  const storedSecondaryGroup = workingConfig.secondaryGroupBy;
+  const listSecondaryGroup = listGroupBy === 'none' || storedSecondaryGroup === listGroupBy
+    ? 'none'
+    : (storedSecondaryGroup ?? 'none') as ListGroupBy;
   const listGroupDir = workingConfig.groupDir === 'desc' ? 'desc' : 'asc';
   const sortBy = (workingConfig.sortBy ?? 'manual') as SortBy;
   const configDirty = useMemo(
@@ -344,7 +348,13 @@ contentType === 'list' && (
         <MinimalGroupFilterBar
           groupOptions={(stageMode ? [...LIST_GROUP_BY_OPTIONS, ...STAGE_GROUP_BY_OPTIONS] : LIST_GROUP_BY_OPTIONS) as { value: string; label: string }[]}
           groupBy={listGroupBy}
-          onGroupChange={(v) => setWorkingConfig((c) => ({ ...c, groupBy: v }))}
+          secondaryGroupBy={listSecondaryGroup}
+          onSecondaryGroupChange={(v) => setWorkingConfig((c) => ({ ...c, secondaryGroupBy: v }))}
+          onGroupChange={(v) => setWorkingConfig((c) => ({
+            ...c,
+            groupBy: v,
+            secondaryGroupBy: c.secondaryGroupBy === v ? 'none' : c.secondaryGroupBy,
+          }))}
           groupDirection={listGroupDir}
           onGroupDirectionChange={(d) => setWorkingConfig((c) => ({ ...c, groupDir: d }))}
           filters={filters}
@@ -597,6 +607,7 @@ contentType === 'list' && (
             filters={filters}
             onClearFilters={() => setWorkingConfig((c) => ({ ...c, filters: {} }))}
             groupBy={listGroupBy}
+            secondaryGroupBy={listSecondaryGroup}
             groupDirection={listGroupDir}
             myTasksOnly={myTasksOnly}
             searchQuery={searchQuery}

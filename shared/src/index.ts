@@ -1072,6 +1072,7 @@ export interface ListViewColumnState {
 export interface ListViewConfig {
   filters?: ListViewFilters;
   groupBy?: string;
+  secondaryGroupBy?: string;
   /** Order of the groups: 'asc' (natural, default) or 'desc' (reversed). */
   groupDir?: 'asc' | 'desc';
   sortBy?: string;
