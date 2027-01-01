@@ -12,6 +12,7 @@ import NotesNote, { SheetItem } from './NotesNote';
 import NotesThemePicker from './NotesThemePicker';
 import NotesTrash from './NotesTrash';
 import { groupNotes, SORT_LABEL, shortTime, titleOf, type FolderEntry, type NotesIndex, type NotesSort } from './notesList';
+import { stepOut } from './notesHistory';
 import type { NoteActions } from './useNoteActions';
 
 type Screen = 'notes' | 'folders' | 'folder' | 'shared' | 'more' | 'trash';
@@ -61,7 +62,6 @@ export default function NotesPhone({ account, pages, index, loading, failed, act
 }) {
   const user = useAuthStore((state) => state.user);
   const activeNote = useNotesStore((state) => state.activeNoteId);
-  const setActiveNote = useNotesStore((state) => state.setActiveNote);
   const [screen, setScreen] = useState<Screen>('notes');
   const [folderId, setFolderId] = useState<string | null>(null);
   const [recent, setRecent] = useState(false);
@@ -78,8 +78,8 @@ export default function NotesPhone({ account, pages, index, loading, failed, act
       <div className="sn-phone">
         <NotesNote
           key={activeNote} noteId={activeNote} index={index} pages={pages} actions={actions}
-          onPlace={(id) => { setActiveNote(null); if (id) openFolder(id); else go('notes'); }}
-          onBack={() => setActiveNote(parent?.id ?? null)}
+          onPlace={(id) => { stepOut(null); if (id) openFolder(id); else go('notes'); }}
+          onBack={() => stepOut(parent?.id ?? null)}
         />
       </div>
     );

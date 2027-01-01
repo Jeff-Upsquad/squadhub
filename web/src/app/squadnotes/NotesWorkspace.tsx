@@ -12,8 +12,8 @@ import { useAuthStore } from '@/stores/authStore';
 import { useNotesStore } from '@/stores/notesStore';
 import { useWorkspaceStore } from '@/stores/workspaceStore';
 import NotesDesk from './NotesDesk';
+import { followNotes } from './notesHistory';
 import './desk.css';
-import { readNoteLink } from '@/views/app/notes/noteLink';
 
 export default function NotesWorkspace() {
   const router = useRouter();
@@ -51,22 +51,7 @@ function SignedInNotes() {
     if (selected && workspace !== selected) selectWorkspace(selected);
   }, [selectWorkspace, selected, workspace]);
 
-  useEffect(() => {
-    const openLinkedNote = () => useNotesStore.getState().setActiveNote(readNoteLink(window.location.search, 'note'));
-    openLinkedNote();
-    window.addEventListener('popstate', openLinkedNote);
-    const unsubscribe = useNotesStore.subscribe((state, previous) => {
-      if (state.activeNoteId === previous.activeNoteId) return;
-      const url = new URL(window.location.href);
-      if (state.activeNoteId) url.searchParams.set('note', state.activeNoteId);
-      else url.searchParams.delete('note');
-      window.history.replaceState(window.history.state, '', url);
-    });
-    return () => {
-      unsubscribe();
-      window.removeEventListener('popstate', openLinkedNote);
-    };
-  }, []);
+  useEffect(followNotes, []);
 
   const hubHref = activeNote ? `/app?open_note=${encodeURIComponent(activeNote)}` : '/app';
   const hasAccess = apps.data?.some((app) => app.slug === 'squad-notes');
