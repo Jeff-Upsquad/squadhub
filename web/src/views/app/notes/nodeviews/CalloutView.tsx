@@ -9,6 +9,8 @@ export default function CalloutView({ node, updateAttributes, editor }: NodeView
         type="button"
         contentEditable={false}
         className="sh-note-callout__emoji"
+        aria-label="Callout icon"
+        data-default={emoji === '💡' || undefined}
         disabled={!editor.isEditable}
         onClick={async () => {
           const next = await askValue({ title: 'Callout icon', value: emoji, placeholder: 'An emoji', allowEmpty: true });

@@ -20,6 +20,8 @@ export interface NoteTreeItem {
   updated_at: string;
   // Derived from the page body by GET /notes for list previews.
   snippet?: string;
+  /** To-do items on the page. Absent when it has none. */
+  tasks?: { done: number; total: number };
 }
 
 // A full page.

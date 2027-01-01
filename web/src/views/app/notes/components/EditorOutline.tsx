@@ -4,19 +4,36 @@ import { useEffect, useState } from 'react';
 import { useEditorState } from '@tiptap/react';
 import type { Editor } from '@tiptap/core';
 
+export interface NoteHeading { position: number; level: number; text: string }
+
+export function readHeadings(editor: Editor): NoteHeading[] {
+  const items: NoteHeading[] = [];
+  editor.state.doc.descendants((node, position) => {
+    if (node.type.name === 'heading' && node.textContent.trim()) {
+      items.push({ position, level: node.attrs.level, text: node.textContent });
+    }
+  });
+  return items;
+}
+
+/** Scrolls to a heading, opening any closed toggle section around it. */
+export function jumpToHeading(editor: Editor, position: number) {
+  const target = editor.view.nodeDOM(position);
+  if (!(target instanceof HTMLElement)) return;
+  for (let ancestor = target.parentElement; ancestor; ancestor = ancestor.parentElement) {
+    if (ancestor.hidden && ancestor.parentElement?.classList.contains('sh-note-toggle')) {
+      ancestor.parentElement.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click();
+    }
+    if (ancestor === editor.view.dom) break;
+  }
+  requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }));
+}
+
 /** The page's headings. `aside` is the plain list beside the page; the default folds away above it. */
 export default function EditorOutline({ editor, aside = false }: { editor: Editor; aside?: boolean }) {
   const headings = useEditorState({
     editor,
-    selector: ({ editor: current }) => {
-      const items: { position: number; level: number; text: string }[] = [];
-      current.state.doc.descendants((node, position) => {
-        if (node.type.name === 'heading' && node.textContent.trim()) {
-          items.push({ position, level: node.attrs.level, text: node.textContent });
-        }
-      });
-      return items;
-    },
+    selector: ({ editor: current }) => readHeadings(current),
   });
 
   // In the side list, mark the section being read.
@@ -41,17 +58,7 @@ export default function EditorOutline({ editor, aside = false }: { editor: Edito
 
   if (!headings.length) return null;
 
-  const jumpTo = (position: number) => {
-    const target = editor.view.nodeDOM(position);
-    if (!(target instanceof HTMLElement)) return;
-    for (let ancestor = target.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      if (ancestor.hidden && ancestor.parentElement?.classList.contains('sh-note-toggle')) {
-        ancestor.parentElement.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click();
-      }
-      if (ancestor === editor.view.dom) break;
-    }
-    requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }));
-  };
+  const jumpTo = (position: number) => jumpToHeading(editor, position);
 
   if (aside) {
     return (
