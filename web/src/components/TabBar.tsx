@@ -20,6 +20,7 @@ const VIEW_LABELS: Record<string, string> = {
   'goals': 'Goals',
   'day-planner': 'Day Planner',
   routines: 'Routines',
+  'time-overview': 'Time overview',
   opportunities: 'Opportunities',
   'subscription-cards': 'Subscription Cards',
   'job-cards': 'Job Cards',
@@ -111,6 +112,7 @@ function TabIcon({ s }: { s: TabSnapshot }) {
   if (s.homeView === 'inbox') return svg(<><path d="M3 13V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8" /><path d="M3 13h5l2 3h4l2-3h5v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></>);
   if (s.homeView === 'goals') return svg(<path d="M5 21V3m0 1c5-4 9 4 15 0v10c-6 4-10-4-15 0" />);
   if (s.homeView === 'my-tasks') return svg(<><circle cx="12" cy="12" r="9" /><path d="m8.5 12.5 2.5 2.5 4.5-5" /></>);
+  if (s.homeView === 'time-overview') return svg(<><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>);
   if (s.section === 'cal') return svg(<><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></>);
   if (s.section === 'docs') return svg(<><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><path d="M14 3v6h6" /></>);
   if (s.section === 'learning') return svg(<path d="M12 6.253v13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253" />);

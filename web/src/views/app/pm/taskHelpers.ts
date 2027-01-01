@@ -142,6 +142,9 @@ export interface TaskDateDisplay {
  * - both → "Work today · Due Fri" (both dates shown)
  * - neither (falls back to start_date) → "Starts today" or "No dates"
  */
+/** Only the date of a `formatWhen` text: "Overdue · Dec 30" becomes "Dec 30". */
+export const shortWhen = (text: string) => (text.startsWith('Overdue') ? text.split(' · ')[1] : text.split(' · ')[0]);
+
 export function formatTaskDates(task: {
   work_date?: string | null;
   due_date?: string | null;

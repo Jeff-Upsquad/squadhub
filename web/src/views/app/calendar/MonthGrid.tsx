@@ -21,8 +21,6 @@ interface Props {
   onOpenDay: (day: Date) => void;
 }
 
-const MAX_CHIPS = 3;
-
 function isDone(status?: string | null): boolean {
   if (!status) return false;
   const s = status.toLowerCase().trim();
@@ -36,6 +34,8 @@ export default function MonthGrid({ monthAnchor, todayKey, tasks, weekStartsOn, 
   const labels = useMemo(() => weekdayLabels(weekStartsOn), [weekStartsOn]);
   const byDay = useMemo(() => groupTasksByDay(tasks), [tasks]);
   const [dragOver, setDragOver] = useState<string | null>(null);
+  // A six-week month has shorter days, so one less task fits.
+  const maxChips = cells.length > 35 ? 2 : 3;
   const currentMonth = monthAnchor.getMonth();
 
   return (
@@ -51,7 +51,7 @@ export default function MonthGrid({ monthAnchor, todayKey, tasks, weekStartsOn, 
           const items = byDay.get(key) ?? [];
           const inMonth = day.getMonth() === currentMonth;
           const isToday = key === todayKey;
-          const overflow = items.length - MAX_CHIPS;
+          const overflow = items.length - maxChips;
           return (
             <div
               key={key}
@@ -74,7 +74,7 @@ export default function MonthGrid({ monthAnchor, todayKey, tasks, weekStartsOn, 
                 <span>{day.getDate()}</span>
               </div>
               <div className="cal-day-chips">
-                {items.slice(0, MAX_CHIPS).map(({ task, source }) => (
+                {items.slice(0, maxChips).map(({ task, source }) => (
                   <div
                     key={task.id}
                     className="cal-chip"
@@ -100,7 +100,7 @@ export default function MonthGrid({ monthAnchor, todayKey, tasks, weekStartsOn, 
                     className="cal-day-more"
                     onClick={(e) => { e.stopPropagation(); onOpenDay(day); }}
                   >
-                    +{overflow} more
+                    {overflow} more
                   </button>
                 )}
               </div>

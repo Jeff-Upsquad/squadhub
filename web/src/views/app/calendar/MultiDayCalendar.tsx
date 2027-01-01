@@ -694,6 +694,8 @@ export default function MultiDayCalendar({ days, todayKey, onOpenTask, onOpenDay
                     data-type={isGroup ? 'group_block' : isWb ? 'work_block' : undefined}
                     data-virtual={p.virtual || undefined}
                     data-hidden={isMoving || undefined}
+                    data-size={renderDur < 30 ? 'xs' : renderDur < 45 ? 'sm' : renderDur < 75 ? 'md' : undefined}
+                    data-now={(day === todayKey && nowMinute >= renderStart && nowMinute < renderStart + renderDur) || undefined}
                     style={{
                       top: renderStart * PX_PER_MIN + 1,
                       height: Math.max(18, renderDur * PX_PER_MIN - 3),
@@ -821,7 +823,7 @@ export default function MultiDayCalendar({ days, todayKey, onOpenTask, onOpenDay
           {showsToday && (() => {
             const idx = days.indexOf(todayKey);
             return (
-              <div className="cal-tt-now" style={{ top: nowMinute * PX_PER_MIN, left: colLeft(idx), width: colWidth }}>
+              <div className="cal-tt-now" style={{ top: nowMinute * PX_PER_MIN, left: colLeft(idx), width: colWidth, '--now-col': idx } as React.CSSProperties}>
                 <span className="cal-tt-now-chip">{fmtMinAsClock(nowMinute)}</span>
               </div>
             );

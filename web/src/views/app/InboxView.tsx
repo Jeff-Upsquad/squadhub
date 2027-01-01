@@ -5,11 +5,9 @@ import api from '../../services/api';
 import { usePMStore } from '../../stores/pmStore';
 import { useWorkspaceStore, type ChatKind } from '../../stores/workspaceStore';
 import type { HomeView } from '../../layouts/MainLayout';
-import InboxTaskDetail, { InboxTaskReminder } from './inbox/InboxTaskDetail';
-import TaskPanelHost from './home/TaskPanelHost';
+import InboxTaskDetail from './inbox/InboxTaskDetail';
+import InboxDesktop from './inbox/InboxDesktop';
 import InboxMessageDetail from './inbox/InboxMessageDetail';
-import DesktopNotificationsBanner from '../../components/DesktopNotificationsBanner';
-import InstallPwaPrompt from '../../components/InstallPwaPrompt';
 import { useClearTaskNotifications } from '../../hooks/useClearTaskNotifications';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { openSopFromNotification, openSopSource, sopSourceFromNotification, sopTargetFromNotification } from '../../lib/openSopResource';
@@ -84,6 +82,13 @@ function isTask(n: Notification): boolean {
 // updates, meetings, support tickets, backend admin broadcasts, etc.
 function isUpdate(n: Notification): boolean {
   return !isMessage(n) && !isTask(n);
+}
+
+function matchesFilter(n: Notification, filter: Filter): boolean {
+  if (filter === 'messages') return isMessage(n);
+  if (filter === 'tasks') return isTask(n);
+  if (filter === 'updates') return isUpdate(n);
+  return true;
 }
 
 export function avatarFor(n: Notification): { initials: string; color: string } {
@@ -262,6 +267,8 @@ export default function InboxView({
   const [tab, setTab] = useState<'unread' | 'read'>('unread');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  // A row tapped in Unread stays there until another one is opened.
+  const [keepId, setKeepId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const isMobile = useIsMobile();
@@ -317,6 +324,7 @@ export default function InboxView({
     }
     // Land on the tab the deep-linked notification lives in.
     if (target) setTab(target.is_read ? 'read' : 'unread');
+    setKeepId(pending);
     setPendingDeepLink(null);
   }, [pendingDeepLink, items]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -341,23 +349,19 @@ export default function InboxView({
 
   const unreadCount = items.filter((n) => !n.is_read).length;
 
-  const filtered = useMemo(() => {
+  const inSearch = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((it) => {
-      if (filter === 'messages' && !isMessage(it)) return false;
-      if (filter === 'tasks' && !isTask(it)) return false;
-      if (filter === 'updates' && !isUpdate(it)) return false;
-      if (q) {
-        const haystack = `${it.title || ''} ${it.body || ''} ${it.actor?.display_name || ''}`.toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [items, filter, searchQuery]);
-
-  const unreadList = useMemo(() => filtered.filter((n) => !n.is_read), [filtered]);
-  const readList = useMemo(() => filtered.filter((n) => n.is_read), [filtered]);
-  const shown = tab === 'unread' ? unreadList : readList;
+    if (!q) return items;
+    return items.filter((it) =>
+      `${it.title || ''} ${it.body || ''} ${it.actor?.display_name || ''}`.toLowerCase().includes(q));
+  }, [items, searchQuery]);
+  const keptId = isMobile ? null : keepId;
+  const inTab = useMemo(
+    () => inSearch.filter((n) => (tab === 'unread' ? !n.is_read || n.id === keptId : n.is_read)),
+    [inSearch, tab, keptId],
+  );
+  const filtered = useMemo(() => inSearch.filter((n) => matchesFilter(n, filter)), [inSearch, filter]);
+  const shown = useMemo(() => inTab.filter((n) => matchesFilter(n, filter)), [inTab, filter]);
 
   const current = items.find((n) => n.id === activeId) || shown[0] || null;
 
@@ -393,6 +397,7 @@ export default function InboxView({
 
   const onRowClick = (n: Notification) => {
     setActiveId(n.id);
+    setKeepId(n.id);
     if (!isMobile && n.reference_type === 'task' && n.metadata?.task_id) {
       clearTaskNotifications(n.metadata.task_id as string);
       return;
@@ -402,6 +407,38 @@ export default function InboxView({
     if (chatTargetFor(n)) return;
     openSource(n);
   };
+
+  if (!isMobile) {
+    return (
+      <InboxDesktop
+        items={items}
+        loading={isLoading}
+        shown={shown}
+        counts={{
+          all: inTab.length,
+          messages: inTab.filter(isMessage).length,
+          tasks: inTab.filter(isTask).length,
+          updates: inTab.filter(isUpdate).length,
+        }}
+        unreadCount={unreadCount}
+        current={current}
+        tab={tab}
+        filter={filter}
+        search={searchQuery}
+        onTab={(t) => { setTab(t); setActiveId(null); setKeepId(null); }}
+        onFilter={(f) => { setFilter(f); setActiveId(null); }}
+        onSearch={setSearchQuery}
+        onRow={onRowClick}
+        onRead={(id) => markRead.mutate(id)}
+        onReadAll={() => { setKeepId(null); markAllRead.mutate(); }}
+        // Pin the selection so replying (which marks the conversation read)
+        // keeps this thread on screen instead of falling to the next row.
+        onStay={() => { if (current) { setActiveId(current.id); setKeepId(current.id); } }}
+        onOpen={openSource}
+        setHomeView={setHomeView}
+      />
+    );
+  }
 
   const TABS: { key: 'unread' | 'read'; label: string; icon: ReactNode }[] = [
     {
@@ -489,19 +526,10 @@ export default function InboxView({
   return (
     <div className="sh-view inbox-view" data-detail={activeId ? 'true' : undefined}>
       <div className="inbox-list">
-        {!isMobile && <DesktopNotificationsBanner />}
-        {!isMobile && <InstallPwaPrompt />}
-        {isMobile ? (
-          <div className="inbox-phone-head">
-            <h1>Activity</h1>
-            {typeFilter}
-          </div>
-        ) : (
-          <div className="inbox-head">
-            <h1>Activity</h1>
-            {typeFilter}
-          </div>
-        )}
+        <div className="inbox-phone-head">
+          <h1>Activity</h1>
+          {typeFilter}
+        </div>
         <div className="inbox-filter-col">
           <div className="ib-status-row">
             {TABS.map((t) => (
@@ -517,7 +545,6 @@ export default function InboxView({
               </button>
             ))}
           </div>
-          {isMobile && (
             <div className="inbox-phone-tools">
               {/* Collapsed search icon — expands into an input on click
                   (or via the global "/" shortcut, which focuses it). */}
@@ -585,77 +612,6 @@ export default function InboxView({
                 Mark all read
               </button>
             </div>
-          )}
-          {!isMobile && (
-            <div className="ib-tools-row">
-              <div style={{ flex: 1 }} />
-              {/* Collapsed search icon — expands into an input on click
-                  (or via the global "/" shortcut, which focuses it). */}
-              <div className="ib-search" data-open={searchOpen}>
-                <button
-                  type="button"
-                  className="ib-search-btn"
-                  aria-label={searchOpen ? 'Close search' : 'Search activity'}
-                  title="Search"
-                  onClick={() => {
-                    if (searchOpen && !searchQuery) {
-                      setSearchOpen(false);
-                    } else {
-                      setSearchOpen(true);
-                      requestAnimationFrame(() => searchInputRef.current?.focus());
-                    }
-                  }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" aria-hidden>
-                    <circle cx="11" cy="11" r="7" />
-                    <path d="m20 20-3.8-3.8" />
-                  </svg>
-                </button>
-                <input
-                  ref={searchInputRef}
-                  data-view-search="true"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onFocus={() => setSearchOpen(true)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      setSearchQuery('');
-                      setSearchOpen(false);
-                      e.currentTarget.blur();
-                    }
-                  }}
-                  placeholder="Search activity…"
-                  className="ib-search-input"
-                  aria-hidden={!searchOpen}
-                  tabIndex={searchOpen ? 0 : -1}
-                />
-                {searchOpen && searchQuery && (
-                  <button
-                    type="button"
-                    className="ib-search-clear"
-                    aria-label="Clear search"
-                    onClick={() => { setSearchQuery(''); searchInputRef.current?.focus(); }}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
-                      <path d="M6 18 18 6M6 6l12 12" />
-                    </svg>
-                  </button>
-                )}
-              </div>
-              <button
-                type="button"
-                className="pill"
-                disabled={unreadCount === 0 || markAllRead.isPending}
-                onClick={() => markAllRead.mutate()}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, opacity: unreadCount === 0 ? 0.5 : 1, cursor: unreadCount === 0 ? 'default' : 'pointer' }}
-              >
-                <svg width="11" height="11" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
-                  <path d="m5 12 5 5L20 7" />
-                </svg>
-                Mark all read
-              </button>
-            </div>
-          )}
         </div>
 
         {isLoading && filtered.length === 0 ? (
@@ -690,7 +646,6 @@ export default function InboxView({
             // read) keeps this thread on screen instead of falling through
             // to shown[0] — the next notification.
             () => setActiveId(current.id),
-            isMobile,
           )
         ) : (
           <div className="ib-empty" style={{ padding: 32 }}>
@@ -702,7 +657,7 @@ export default function InboxView({
   );
 }
 
-function renderDetail(n: Notification, onOpen: (jump?: ChatJump) => void, onStay: () => void, isMobile: boolean) {
+function renderDetail(n: Notification, onOpen: (jump?: ChatJump) => void, onStay: () => void) {
   if (n.type === 'sop_flag' || n.type === 'sop_strike') {
     return (
       <div className="th-pane" style={{ justifyContent: 'center', padding: 28, color: 'var(--sh-ink-3)', fontSize: 13, textAlign: 'center' }}>
@@ -712,23 +667,7 @@ function renderDetail(n: Notification, onOpen: (jump?: ChatJump) => void, onStay
   }
   if (n.reference_type === 'task' && n.metadata?.task_id) {
     const taskId = n.metadata.task_id as string;
-    if (isMobile) {
-      return <InboxTaskDetail key={taskId} taskId={taskId} onOpen={onOpen} onStay={onStay} reminderNotification={n.type === 'task_reminder' ? n : undefined} />;
-    }
-    return (
-      <TaskPanelHost
-        key={taskId}
-        taskId={taskId}
-        closing={false}
-        embedded={{
-          onExpand: () => onOpen(),
-          onComment: onStay,
-          reminder: n.type === 'task_reminder'
-            ? <InboxTaskReminder key={n.id} taskId={taskId} notificationId={n.id} />
-            : undefined,
-        }}
-      />
-    );
+    return <InboxTaskDetail key={taskId} taskId={taskId} onOpen={onOpen} onStay={onStay} reminderNotification={n.type === 'task_reminder' ? n : undefined} />;
   }
   if (n.reference_type === 'message' && (n.metadata?.message_id || n.reference_id)) {
     return (

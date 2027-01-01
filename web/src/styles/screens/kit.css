@@ -1,0 +1,69 @@
+/* Shared pieces of the redesigned screens (Inbox, My Day, Routines, My Tasks,
+   Goals, rail previews, Time overview). Everything is scoped under .qx, so the
+   short class names never reach the rest of the app. Screen-specific rules are
+   in the sibling files. */
+.qx { --pan:#fff; --card:#F5F4F2; --tile:#EAE8E5; --hov:#FAF9F8; --ln:#E8E6E3; --ink:#0A0A0A; --ink2:#2B2B2B; --dim:#6B6966; --sol:#0A0A0A; --on:#fff; --ond:#A9A7A4; --ont:#262626; --pop:#fff; --red:#C2312A; --grn:#187A42; --yl:#FFFF99; --hd:var(--font-heading), 'Plus Jakarta Sans', sans-serif; font-size:14.5px; line-height:21px; }
+.dark .qx { --pan:#121212; --card:#1B1B1B; --tile:#272727; --hov:#171717; --ln:#262626; --ink:#F6F6F6; --ink2:#DEDEDE; --dim:#9B9B9B; --sol:#F5F5F5; --on:#0A0A0A; --ond:#5E5E5E; --ont:#E2E2E2; --pop:#202020; --red:#FF7A6B; --grn:#4CD97D; }
+.qx { container:qx/inline-size; min-width:0; }
+.qx.qx-pane { display:flex; width:100%; height:100%; min-height:0; }
+/* In the base layer so any class can still centre its own button. */
+@layer base { :where(.qx) button { text-align:left; } }
+.qx button:not(:disabled) { cursor:pointer; }
+.qx button:disabled { opacity:.45; cursor:default; }
+.qx .pn { position:relative; flex:1; width:100%; min-width:0; display:flex; flex-direction:column; height:100%; min-height:0; border-radius:22px; overflow:hidden; background:var(--pan); color:var(--ink); }
+.qx .pn :is(button,input):focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+.qx .pn input:focus { outline:none; }
+.qx .pn input::placeholder { color:var(--dim); }
+.qx .ic { flex:none; display:grid; place-items:center; width:36px; height:36px; border-radius:50%; color:var(--dim); transition:background .13s,color .13s; }
+.qx .ic:hover, .qx .ic[aria-pressed="true"], .qx .ic[aria-expanded="true"] { background:var(--tile); color:var(--ink); }
+.qx .ic.xs { width:26px; height:26px; }
+.qx .ic.sm { width:30px; height:30px; }
+.qx .av { flex:none; display:grid; place-items:center; width:38px; height:38px; border-radius:50%; color:#fff; font-size:14px; line-height:1; font-weight:600; }
+.qx .av.s { width:26px; height:26px; font-size:11px; }
+.qx .avs { display:inline-flex; }
+.qx .avs .av+.av { margin-left:-7px; }
+.qx .pi { flex:none; display:inline-flex; align-items:center; gap:8px; height:38px; padding:0 16px; border-radius:99px; background:var(--card); font-size:13.5px; font-weight:600; white-space:nowrap; transition:background .13s; }
+.qx .pi:hover { background:var(--tile); }
+.qx .pi.k { background:var(--sol); color:var(--on); }
+.qx .pi.k:hover { opacity:.88; }
+.qx .pi.i { padding:0 16px 0 12px; }
+.qx .sg { flex:none; display:inline-flex; padding:4px; border-radius:99px; background:var(--card); }
+.qx .sg button { display:inline-flex; align-items:center; gap:7px; height:32px; padding:0 14px; border-radius:99px; font-size:13px; font-weight:600; color:var(--dim); white-space:nowrap; }
+.qx .sg button:hover { color:var(--ink); }
+.qx .sg [data-on] { background:var(--sol); color:var(--on); }
+.qx .sg [data-on]:hover { color:var(--on); }
+.qx .sg i { font-style:normal; font-weight:500; opacity:.65; }
+.qx .tb { display:flex; gap:18px; }
+.qx .tb button { height:34px; font-size:13.5px; font-weight:600; color:var(--dim); white-space:nowrap; }
+.qx .tb button:hover { color:var(--ink); }
+.qx .tb [data-on] { color:var(--ink); box-shadow:inset 0 -2px 0 var(--ink); }
+.qx .tb i { margin-left:5px; font-style:normal; font-weight:500; color:var(--dim); }
+.qx .mw { position:relative; flex:none; display:inline-flex; }
+.qx .mn { position:absolute; right:0; top:calc(100% + 6px); z-index:30; min-width:216px; padding:7px; border-radius:18px; background:var(--pop); box-shadow:0 0 0 1px var(--ln),0 18px 44px rgba(0,0,0,.28); color:var(--ink); }
+.qx .mn.l { right:auto; left:0; }
+.qx .mt { padding:9px 12px 5px; font-size:12px; line-height:16px; font-weight:600; color:var(--dim); }
+.qx .mi { display:flex; align-items:center; gap:11px; width:100%; min-height:36px; padding:6px 12px; border-radius:12px; font-size:13.5px; font-weight:500; }
+.qx .mi:hover { background:var(--tile); }
+.qx .mi>span:first-child { flex:1; }
+.qx .mi>svg:first-child { color:var(--dim); }
+.qx .mi.r { color:var(--red); }
+.qx .mi.r svg { color:inherit!important; }
+.qx .mn hr { margin:6px 10px; border:0; border-top:1px solid var(--ln); }
+.qx .offm { position:absolute; inset:0; z-index:20; cursor:default; }
+.qx .sr { display:flex; align-items:center; border-radius:99px; }
+.qx .sr[data-o] { background:var(--card); }
+.qx .sr[data-o] .ic:hover { background:none; }
+.qx .sr input { width:150px; height:36px; font-size:13.5px; }
+.qx .ts { position:absolute; left:50%; bottom:22px; z-index:60; transform:translateX(-50%); padding:10px 20px; border-radius:99px; background:var(--sol); color:var(--on); font-size:13.5px; font-weight:600; white-space:nowrap; }
+.qx .pn :is(h2,h3,h4) { color:inherit; }
+.qx .sc { scrollbar-width:none; overflow-y:auto; }
+.qx .el { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.qx h1.qh { font:700 28px/36px var(--hd); letter-spacing:-.045em; }
+.qx h1.qh b { margin-left:9px; font-weight:500; color:var(--dim); }
+@media (prefers-reduced-motion:reduce) {
+  .qx * { animation:none!important; transition:none!important; }
+}
+
+/* Closed search keeps its input in the page so "/" can focus it. */
+.qx .sr input { min-width:0; padding:0; border:0; background:none; outline:none; }
+.qx.qx .sr input.shut { width:0; opacity:0; pointer-events:none; }

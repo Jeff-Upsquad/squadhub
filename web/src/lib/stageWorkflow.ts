@@ -1,4 +1,4 @@
-import type { SpaceStatus, Task, TaskBucket, TaskPlan } from '@squadhub/shared';
+import type { SpaceStatus, Task, TaskBucket, TaskPlan, TaskStatusDef } from '@squadhub/shared';
 import { LEGACY_PLACEHOLDER_KEYS, STAGE_DEFAULT_KEY, TASK_BUCKETS, TASK_PLANS, TASK_PRIORITY_RANK, getTaskStatusDef, taskBucketOf } from '@squadhub/shared';
 import { isTaskCompleted } from './taskGrouping';
 
@@ -10,6 +10,37 @@ import { isTaskCompleted } from './taskGrouping';
 
 export type BoardColumnsMode = 'stage' | 'bucket';
 export type BoardLanesMode = 'none' | 'priority';
+
+/** A list's status rows from the workflow catalog that applies to it. */
+export function statusesFromCatalog(defs: TaskStatusDef[], spaceId: string): SpaceStatus[] {
+  const seen = new Set<string>();
+  return defs
+    .filter((d) => {
+      if (d.is_legacy) return false;
+      const idKey = (d.key || '').toLowerCase().trim();
+      const nameKey = (d.label || '').toLowerCase().trim();
+      if ((idKey && seen.has(idKey)) || (nameKey && seen.has(nameKey))) return false;
+      if (idKey) seen.add(idKey);
+      if (nameKey) seen.add(nameKey);
+      return true;
+    })
+    .map((d, idx) => ({
+      id: d.key,
+      space_id: spaceId,
+      name: d.label,
+      color: d.color,
+      position: idx,
+      is_default: !!d.is_default,
+      category: d.category,
+      group: d.group,
+      groupLabel: d.groupLabel,
+      groupEmoji: d.groupEmoji,
+      description: d.description,
+      is_placeholder: d.is_placeholder,
+      groupColor: d.groupColor,
+      groupPosition: d.groupPosition,
+    }));
+}
 
 /** The raw stage key on a task (tasks.status is stored as text). */
 export function stageKeyOf(t: Task, fadingMap?: ReadonlyMap<string, string>): string {

@@ -16,7 +16,7 @@ export const PLANNER_MODES: { key: PlannerMode; label: string; hint: string }[] 
   { key: 'month', label: 'Month', hint: 'Whole month' },
 ];
 
-function fromKey(key: string): Date {
+export function fromKey(key: string): Date {
   const [y, m, d] = key.split('-').map(Number);
   return new Date(y, m - 1, d);
 }
@@ -45,7 +45,7 @@ export function stepAnchor(mode: PlannerMode, anchorKey: string, dir: -1 | 1): s
   return cellKey(addDays(anchor, dir * 7));
 }
 
-function isoWeek(d: Date): number {
+export function isoWeek(d: Date): number {
   const t = new Date(d.getFullYear(), d.getMonth(), d.getDate());
   t.setDate(t.getDate() - ((t.getDay() + 6) % 7) + 3);
   const firstThursday = new Date(t.getFullYear(), 0, 4);
@@ -74,20 +74,36 @@ export function PlannerModeSwitch({ mode, onChange }: { mode: PlannerMode; onCha
   );
 }
 
+/** Header title and sub-line for the multi-day and month views. */
+export function rangeTitle(mode: Exclude<PlannerMode, 'day'>, date: string, days: string[]): { title: string; sub: string } {
+  const anchor = fromKey(date);
+  if (mode === 'month') {
+    return { title: new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(anchor), sub: 'Month' };
+  }
+  const a = fromKey(days[0]);
+  const b = fromKey(days[days.length - 1]);
+  const day = (d: Date) => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(d);
+  const t = `${day(a)} – ${a.getMonth() === b.getMonth() ? b.getDate() : day(b)}`;
+  const label = PLANNER_MODES.find((m) => m.key === mode)!.label;
+  return { title: t, sub: `${label} · Week ${isoWeek(a)} · ${b.getFullYear()}` };
+}
+
 interface Props {
   mode: Exclude<PlannerMode, 'day'>;
   date: string;   // anchor day key
   today: string;
   onDateChange: (next: string) => void;
   onOpenDay: (dayKey: string) => void;
-  toolbar: ReactNode;
+  toolbar?: ReactNode;
+  /** The desktop planner draws its own header above the grid. */
+  hideHead?: boolean;
 }
 
 // Multi-day (3 Day / Weekdays / Week) and Month views for the Day Planner.
 // Reuses the Calendar app's grids, so drag-to-schedule, move/resize and the
 // drop preview behave exactly as they do there; the header matches the
 // planner's single-day calendar.
-export default function PlannerRangeCalendar({ mode, date, today, onDateChange, onOpenDay, toolbar }: Props) {
+export default function PlannerRangeCalendar({ mode, date, today, onDateChange, onOpenDay, toolbar, hideHead = false }: Props) {
   const weekStartsOn = usePMStore((s) => s.calendarWeekStart);
   const setActiveTask = usePMStore((s) => s.setActiveTask);
   const updateTask = useUpdateTask(null);
@@ -105,22 +121,7 @@ export default function PlannerRangeCalendar({ mode, date, today, onDateChange, 
     ? date.slice(0, 7) === today.slice(0, 7)
     : days.includes(today);
 
-  const { title, sub } = useMemo(() => {
-    const anchor = fromKey(date);
-    if (mode === 'month') {
-      return { title: new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(anchor), sub: 'Month' };
-    }
-    const a = fromKey(days[0]);
-    const b = fromKey(days[days.length - 1]);
-    const mo = (d: Date) => new Intl.DateTimeFormat(undefined, { month: 'short' }).format(d);
-    const t = a.getMonth() === b.getMonth()
-      ? `${mo(a)} ${a.getDate()} – ${b.getDate()}, ${b.getFullYear()}`
-      : a.getFullYear() === b.getFullYear()
-        ? `${mo(a)} ${a.getDate()} – ${mo(b)} ${b.getDate()}, ${b.getFullYear()}`
-        : `${mo(a)} ${a.getDate()}, ${a.getFullYear()} – ${mo(b)} ${b.getDate()}, ${b.getFullYear()}`;
-    const label = PLANNER_MODES.find((m) => m.key === mode)!.label;
-    return { title: t, sub: `${label} · Week ${isoWeek(a)}` };
-  }, [mode, date, days]);
+  const { title, sub } = useMemo(() => rangeTitle(mode, date, days), [mode, date, days]);
 
   // ←/→ page by the view's span, T jumps back to today.
   useEffect(() => {
@@ -142,6 +143,7 @@ export default function PlannerRangeCalendar({ mode, date, today, onDateChange, 
 
   return (
     <div className="dp-calendar dp-range" data-mode={mode}>
+      {!hideHead && (
       <div className="dp-cal-head">
         <div className="dp-cal-title">
           <h2>
@@ -189,6 +191,7 @@ export default function PlannerRangeCalendar({ mode, date, today, onDateChange, 
           </div>
         </div>
       </div>
+      )}
       <div className="dp-range-body">
         {mode === 'month' ? (
           <MonthGrid

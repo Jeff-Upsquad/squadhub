@@ -1,0 +1,159 @@
+/* The day, multi-day and month grids inside the redesigned My Day and Calendar
+   screens. The grids keep their own markup (drag, resize and drop live there);
+   this file only gives them the new look. Three classes deep to outrank the
+   older `.sh-view …` rules in globals.css. */
+
+/* ---- One day ---- */
+.qx.qx .dp-calendar { --dp-gutter:58px; --dp-lane:62px; --dp-inset:62px; --dp-head-h:0px; flex:1; min-height:0; margin-right:14px; border-top:1px solid var(--ln); background:none; scrollbar-width:none; font-family:inherit; }
+.qx.qx .dp-calendar.dp-range { border-top:0; }
+.qx.qx .dp-col-head { padding-right:0; border-color:var(--ln); background:var(--pan); }
+.qx.qx .dp-allday-label { display:block; padding:13px 10px 0 0; font-size:11.5px; line-height:16px; font-weight:400; color:var(--dim); }
+.qx.qx .dp-gmt { display:none; }
+.qx.qx .dp-allday-items { gap:5px; min-height:46px; padding:8px 4px 8px 0; border:0; }
+.qx.qx .dp-allday-items[data-dragover] { border-radius:12px; background:var(--card); box-shadow:inset 0 0 0 2px var(--ink); }
+.qx.qx .dp-allday-empty { padding-left:4px; font-size:13px; color:var(--dim); }
+.qx.qx .dp-allday-chip { gap:8px; max-width:100%; height:30px; padding:0 13px; border:0; border-radius:10px; background:var(--tile); color:var(--ink); font-size:13px; font-weight:600; box-shadow:none; }
+.qx.qx .dp-allday-chip:hover { box-shadow:inset 0 0 0 1.5px var(--dim); }
+.qx.qx .dp-allday-chip .f { font-size:13px; font-weight:500; opacity:1; color:var(--dim); }
+.qx.qx .dp-allday-chip .task-location { display:none; }
+.qx.qx :is(.dp-allday-more,.dp-allday-grouphead,.cal-tt-allday-more) { height:30px; padding:0 10px; border:0; border-radius:10px; background:none; color:var(--dim); font-size:12.5px; font-weight:600; }
+.qx.qx :is(.dp-allday-more,.dp-allday-grouphead,.cal-tt-allday-more):hover { background:var(--card); color:var(--ink); }
+.qx.qx .dp-cal-grid { padding:0; height:1440px; }
+.qx.qx .dp-hour .label { padding-right:10px; font-size:11.5px; line-height:14px; font-weight:400; color:var(--dim); }
+.qx.qx .dp-hour .slot { border-left:0; border-color:var(--ln); background-image:none; }
+.qx.qx .dp-hour[data-off] .slot { background-color:color-mix(in srgb,var(--hov) 75%,transparent); }
+.qx.qx .dp-past { display:none; }
+.qx.qx .dp-ghost, .qx.qx .dp-new-block, .qx.qx .cal-tt-drop, .qx.qx .cal-tt-new { padding:6px 13px; border:0; border-radius:12px; background:var(--pan); color:var(--ink); box-shadow:inset 0 0 0 2px var(--ink); }
+.qx.qx .dp-ghost, .qx.qx .dp-new-block { left:calc(var(--dp-gutter) + 4px); right:4px; }
+.qx.qx .dp-ghost { z-index:5; }
+.qx.qx .dp-ghost span { font-size:12.5px; color:var(--ink); }
+.qx.qx :is(.dp-new-block,.cal-tt-new) .t { font-size:13.5px; font-weight:600; }
+.qx.qx :is(.dp-new-block,.cal-tt-new) .m { font-size:12px; font-weight:400; opacity:1; color:var(--dim); }
+
+/* ---- Blocks, both grids ---- */
+.qx.qx :is(.dp-block,.cal-tt-block) { --dot:var(--dim); margin-top:0; border:0; border-radius:14px; background:var(--tile); color:var(--ink); box-shadow:0 0 0 2px var(--pan); }
+.qx.qx :is(.dp-block,.cal-tt-block):hover { z-index:4; background:var(--tile); }
+.qx.qx :is(.dp-block[data-priority="emergency"],.cal-tt-block[data-level="emg"],.cal-chip[data-level="emg"]) { --dot:#D6336C; }
+.qx.qx :is(.dp-block[data-priority="urgent"],.cal-tt-block[data-level="p0"],.cal-chip[data-level="p0"]) { --dot:#E5484D; }
+.qx.qx :is(.dp-block[data-priority="high"],.cal-tt-block[data-level="p1"],.cal-chip[data-level="p1"]) { --dot:#F0A030; }
+.qx.qx :is(.dp-block[data-priority="normal"],.cal-tt-block[data-level="p2"],.cal-chip[data-level="p2"]) { --dot:#4C82F7; }
+.qx.qx .dp-block:is([data-priority="emergency"],[data-priority="urgent"],[data-priority="high"],[data-priority="normal"]):not([data-done]) .b-title::before,
+.qx.qx .cal-tt-block:is([data-level="emg"],[data-level="p0"],[data-level="p1"],[data-level="p2"]):not([data-type]):not([data-done]) .cal-tt-block-title::before { content:""; display:inline-block; width:8px; height:8px; margin-right:8px; border-radius:3px; background:var(--dot); vertical-align:1px; }
+.qx.qx .dp-block .dp-block-body { padding:5px 38px 2px 14px; }
+.qx.qx .dp-block .b-title { font-size:14.5px; line-height:20px; font-weight:600; letter-spacing:0; }
+.qx.qx .dp-block .b-meta { margin-top:0; font-size:12.5px; line-height:18px; font-weight:400; opacity:1; color:var(--dim); }
+.qx.qx .dp-block .b-dur { font-weight:600; color:var(--ink2); }
+.qx.qx .dp-block .b-dur::before { font-weight:400; color:var(--dim); }
+.qx.qx .dp-block .b-src { font-weight:400; }
+.qx.qx :is(.dp-block,.cal-tt-block) .task-location { opacity:1; color:var(--dim); font-size:12px; }
+.qx.qx :is(.dp-block,.cal-tt-block):is([data-size="xs"],[data-size="sm"],[data-size="md"]) .task-location { display:none; }
+.qx.qx .dp-block[data-size="md"] .dp-block-body { padding-top:0; }
+.qx.qx .dp-block:is([data-size="xs"],[data-size="sm"]) .dp-block-body { padding:0 38px 0 14px; gap:10px; }
+.qx.qx .dp-block:is([data-size="xs"],[data-size="sm"]) .dp-block-handle { height:4px; }
+.qx.qx :is(.dp-block,.cal-tt-block)[data-now] { background:var(--sol); color:var(--on); }
+.qx.qx :is(.dp-block,.cal-tt-block)[data-now] :is(.b-meta,.b-dur,.b-dur::before,.task-location,.cal-tt-block-time) { color:var(--ond); }
+.qx.qx :is(.dp-block,.cal-tt-block)[data-done] { background:var(--card); color:var(--dim); }
+.qx.qx :is(.dp-block,.cal-tt-block)[data-done] :is(.b-title,.cal-tt-block-title) { font-weight:500; }
+.qx.qx .dp-block .b-check { display:inline-block; margin-right:7px; color:var(--grn); }
+.qx.qx :is(.dp-block,.cal-tt-block)[data-virtual] { opacity:1; background-image:none; }
+.qx.qx :is(.dp-block[data-moving],.dp-block[data-resizing],.cal-tt-preview) { z-index:7; opacity:1; background:var(--tile); color:var(--ink); box-shadow:0 0 0 2px var(--ink),0 14px 34px rgba(0,0,0,.35); }
+.qx.qx :is(.dp-block,.cal-tt-block)[data-wbdrop] { outline:0; background:var(--tile)!important; box-shadow:inset 0 0 0 2px var(--ink); }
+.qx.qx :is(.dp-block .remove,.cal-tt-block-x) { top:0; right:7px; width:26px; height:26px; border-radius:50%; background:var(--card); color:var(--ink); opacity:0; }
+.qx.qx :is(.dp-block:hover .remove,.dp-block .remove:focus-visible,.cal-tt-block:hover .cal-tt-block-x,.cal-tt-block-x:focus-visible) { opacity:1; }
+.qx.qx :is(.dp-block .remove,.cal-tt-block-x):hover { background:var(--card); color:var(--red); }
+.qx.qx :is(.dp-block,.cal-tt-block)[data-now] :is(.remove,.cal-tt-block-x) { background:var(--on); color:var(--sol); }
+.qx.qx .dp-block:is([data-size="xs"],[data-size="sm"]) .remove { top:50%; width:22px; height:22px; transform:translateY(-50%); }
+.qx.qx .dp-block .dp-block-handle::after { background:currentColor; }
+.qx.qx :is(.b-links,.cal-tt-block-links) { flex-flow:row wrap; gap:5px; margin-top:8px; padding-top:0; border:0; scrollbar-width:none; }
+.qx.qx :is(.b-link,.cal-tt-block-link) { width:auto; max-width:100%; height:28px; padding:0 12px; border-radius:99px; background:var(--card); color:var(--ink); font-size:12.5px; font-weight:600; }
+.qx.qx :is(.b-link,.cal-tt-block-link):hover { background:var(--pan); }
+.qx.qx [data-now] :is(.b-link,.cal-tt-block-link) { background:var(--on); color:var(--sol); }
+.qx.qx :is(.b-link-dot,.cal-tt-block-link-dot) { display:none; }
+.qx.qx :is(.b-link-more,.cal-tt-block-link-more) { align-self:center; font-size:12.5px; font-weight:400; }
+.qx.qx .dp-now { right:0; z-index:5; border-color:var(--red); }
+.qx.qx .dp-now::before, .qx.qx .cal-tt-now::before { display:none; }
+.qx.qx :is(.dp-now-chip,.cal-tt-now-chip) { right:calc(100% + 4px); left:auto; top:-11px; padding:0 7px; height:20px; border-radius:99px; background:var(--red); color:#fff; font:700 11px/20px Inter,sans-serif; white-space:nowrap; }
+.dark .qx.qx :is(.dp-now-chip,.cal-tt-now-chip) { color:#0A0A0A; }
+
+/* ---- Several days ---- */
+.qx.qx .dp-range-body { display:flex; }
+.qx.qx .cal-tt { min-width:0; }
+.qx.qx .cal-tt-head { border:0; background:none; }
+.qx.qx .cal-tt-dayhead { align-items:center; height:46px; padding:0; border:0; opacity:1; background:none; }
+.qx.qx .cal-tt-dayhead:hover { background:none; }
+.qx.qx .cal-tt-dayhead .wd { font-size:13px; font-weight:400; letter-spacing:0; text-transform:none; color:var(--dim); }
+.qx.qx .cal-tt-dayhead .dom { display:grid; place-items:center; min-width:30px; height:30px; border-radius:50%; font-size:15.5px; font-weight:600; color:var(--ink); }
+.qx.qx .cal-tt-dayhead:hover .dom { background:var(--card); }
+.qx.qx .cal-tt-dayhead .dom[data-today] { background:var(--sol); color:var(--on); }
+.qx.qx .cal-tt-allday { max-height:132px; border-color:var(--ln); background:none; scrollbar-width:none; }
+.qx.qx .cal-tt-allday-lbl { padding:13px 9px 0 0; font-size:0; }
+.qx.qx .cal-tt-allday-lbl::before { content:"All day"; font-size:11.5px; line-height:16px; letter-spacing:0; text-transform:none; color:var(--dim); }
+.qx.qx .cal-tt-allday-cell { min-height:46px; padding:8px 4px; border:0; }
+.qx.qx :is(.cal-tt-allday-cell,.cal-day)[data-dragover] { border-radius:12px; background:var(--card); box-shadow:inset 0 0 0 2px var(--ink); }
+.qx.qx .cal-tt-allday-grouphead { font-size:12px; font-weight:600; color:var(--dim); }
+.qx.qx .cal-tt-scroll { scrollbar-width:none; }
+.qx.qx .cal-tt-hourlabel { width:47px; font-size:11.5px; line-height:14px; color:var(--dim); font-family:inherit; }
+.qx.qx .cal-tt-col { border-left:1px solid var(--ln); opacity:1; background-image:repeating-linear-gradient(to bottom,var(--ln) 0 1px,transparent 1px 60px); }
+.qx.qx .cal-tt-head+.cal-tt-allday+.cal-tt-scroll .cal-tt-hourlabel~.cal-tt-col:first-of-type { border-left:0; }
+.qx.qx .cal-tt-col[data-today] { background-color:transparent; }
+.qx.qx .cal-tt-drop { left:3px; right:3px; }
+.qx.qx .cal-tt-drop-time { position:static; padding:0; background:none; font-size:12.5px; font-weight:600; color:var(--ink); }
+.qx.qx .cal-tt-block { margin-left:3px; border-radius:12px; font-size:13px; line-height:17px; }
+.qx.qx .cal-tt-col[data-past] .cal-tt-block { background:var(--card)!important; color:var(--dim)!important; }
+.qx.qx .cal-tt-block[data-type="work_block"]:not([data-now]) { background:var(--tile)!important; color:var(--ink)!important; }
+.qx.qx .cal-tt-block[data-type="work_block"][data-now] { background:var(--sol)!important; color:var(--on)!important; }
+.qx.qx .cal-tt-block-body { padding:3px 10px; }
+.qx.qx .cal-tt-block-title { padding-right:0; font-weight:600; white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.qx.qx .cal-tt-block:is([data-size="xs"],[data-size="sm"],[data-size="md"]) .cal-tt-block-title { -webkit-line-clamp:1; }
+.qx.qx .cal-tt-block[data-size="xs"] .cal-tt-block-body { padding-top:0; }
+.qx.qx .cal-tt-block:is([data-size="xs"],[data-size="sm"]) .cal-tt-block-time { display:none; }
+.qx.qx .cal-tt-block-time { margin-top:2px; font-size:12px; line-height:16px; opacity:1; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.qx.qx .cal-tt-now { border-color:var(--red); }
+
+/* ---- Task chips ---- */
+.qx.qx .cal-chip { --dot:transparent; gap:7px; height:28px; padding:0 10px; border:0; border-radius:9px; background:var(--tile); color:var(--ink); font-size:13px; line-height:28px; font-weight:500; }
+.qx.qx .cal-chip:hover { background:var(--tile); box-shadow:inset 0 0 0 1.5px var(--dim); }
+.qx.qx .cal-chip .task-location { display:none; }
+.qx.qx .cal-chip-dot { width:8px; height:8px; border-radius:3px; background:var(--dot); }
+.qx.qx .cal-chip:is([data-level="none"],[data-level="p3"],:not([data-level])) .cal-chip-dot { display:none; }
+.qx.qx .cal-chip-flag { font-size:12px; font-weight:400; letter-spacing:0; text-transform:none; color:var(--dim); }
+.qx.qx .cal-chip[data-due]::after { content:"Due"; font-size:12px; color:var(--dim); }
+.qx.qx .cal-day-more { height:20px; padding:0 8px; font-size:12px; line-height:20px; color:var(--dim); }
+.qx.qx .cal-day-more:hover { color:var(--ink); }
+
+/* ---- Month in My Day: a flat grid ---- */
+.qx.qx-day .cal-month { margin:0 0 14px 4px; }
+.qx.qx-day .cal-month-weekhead { border:0; }
+.qx.qx-day .cal-weekday { height:30px; padding:0 0 0 10px; font-size:12.5px; line-height:30px; font-weight:400; letter-spacing:0; text-transform:none; color:var(--dim); }
+.qx.qx-day .cal-day { padding:7px 6px; border:0; border-top:1px solid var(--ln); opacity:1; background:none; }
+.qx.qx-day .cal-day:hover { background:var(--card); }
+.qx.qx-day .cal-day-num { padding:0; color:var(--ink); }
+.qx.qx-day .cal-day .cal-day-num span { display:grid; place-items:center; min-width:28px; height:28px; padding:0; border-radius:50%; font-size:13.5px; font-weight:600; }
+.qx.qx-day .cal-day[data-outside] .cal-day-num span { font-weight:500; color:var(--dim); }
+.qx.qx-day .cal-day[data-today] .cal-day-num span { background:var(--sol); color:var(--on); }
+.qx.qx-day .cal-day .cal-chip { flex:none; height:22px; padding:0 9px; border-radius:8px; font-size:12px; line-height:22px; }
+.qx.qx-day .cal-day .cal-chip-dot { width:7px; height:7px; }
+
+/* ---- My Day pieces the design has no board for ---- */
+.qx-day .jw { position:relative; margin-right:auto; }
+.qx-day .jw .dpp { left:0; top:calc(100% + 6px); }
+.qx-day .dgr button[data-td]:not([data-on]) { box-shadow:inset 0 0 0 1.5px var(--dim); }
+.qx-day .nd0 { padding:4px 10px 12px; font-size:13px; color:var(--dim); }
+.qx-day .sk i { display:block; height:92px; margin-bottom:6px; border-radius:16px; background:var(--card); animation:qx-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes qx-pulse { to { opacity:.5; } }
+.qx.qx-day .hm-task.hm-grouped { display:flex; align-items:center; gap:10px; min-height:52px; margin-bottom:6px; padding:0 14px 0 12px; border:0; border-radius:16px; background:var(--card); box-shadow:none; cursor:grab; }
+.qx.qx-day .hm-task.hm-grouped:hover { background:var(--tile); }
+.qx-day .hm-grouped-chevron { display:grid; place-items:center; width:20px; height:20px; color:var(--dim); transition:transform .15s; }
+.qx-day .hm-grouped-chevron[data-expanded] { transform:rotate(90deg); }
+.qx-day .hm-grouped-icon { display:grid; place-items:center; color:var(--dim); }
+.qx-day .hm-grouped .t { flex:1; min-width:0; }
+.qx.qx-day .hm-grouped .title { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:15px; font-weight:600; color:var(--ink); }
+.qx-day .hm-count { font-size:13px; color:var(--dim); }
+.qx-day :is(.hm-timer-btn,.hm-bucket-btn) { display:none; place-items:center; width:30px; height:30px; border-radius:50%; color:var(--dim); }
+.qx-day .hm-grouped:is(:hover,:focus-within) :is(.hm-timer-btn,.hm-bucket-btn), .qx-day .hm-timer-btn[data-active] { display:grid; }
+.qx-day :is(.hm-timer-btn,.hm-bucket-btn):hover, .qx-day .hm-timer-btn[data-active] { background:var(--sol); color:var(--on); }
+.qx-day .hm-grouped-children { margin:0 0 6px 14px; }
+.qx-day .nd>button>span { text-align:left; }
+.qx-day .jt { text-align:left; }
+/* The time sits in the hour gutter, however far right today's column is. */
+.qx.qx .cal-tt-now-chip { right:auto; left:calc(var(--now-col,0) * -100% - 54px); }

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import type { TimerType } from '@squadhub/shared';
 import { useSlidePresence } from '../../../hooks/useSlidePresence';
 import { useActiveTimer, useTimeStats, useStartTimer, useStopTimer } from '../../../hooks/useTimer';
+import { useTabsStore } from '../../../stores/tabsStore';
+import { buildHomeSnapshot } from '../../../lib/tabSnapshots';
 import { useWorkspaceStore } from '../../../stores/workspaceStore';
 import { useIsPartner } from '../../../hooks/useUserType';
 import { showToast } from '../../../components/Toast';
@@ -199,7 +201,8 @@ export function WorkClockPanels({ clock }: { clock: WorkClock }) {
   return (
     <>
       <BlocksPanel plan={plan} />
-      {calendar.shown && workspaceId && <TimeActivityPanel closing={calendar.closing} workspaceId={workspaceId} context={context} onClose={() => setCalendarOpen(false)} />}
+      {calendar.shown && workspaceId && <TimeActivityPanel closing={calendar.closing} workspaceId={workspaceId} context={context} onClose={() => setCalendarOpen(false)}
+        onOpenInTab={() => { setCalendarOpen(false); useTabsStore.getState().openInNewTab(buildHomeSnapshot('time-overview')); }} />}
     </>
   );
 }

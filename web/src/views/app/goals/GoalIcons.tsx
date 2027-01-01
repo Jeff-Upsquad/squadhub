@@ -1,3 +1,4 @@
+import { personColor } from '../../../components/qx';
 import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { initials } from './goalUtils';
 
@@ -151,7 +152,7 @@ export interface MemberLike { id: string; display_name: string; avatar_url?: str
 
 export function Avatar({ member, size = 24 }: { member: MemberLike; size?: number }) {
   return (
-    <span className="gl-avatar" style={{ width: size, height: size, fontSize: Math.max(9, size * 0.4) }} title={member.display_name}>
+    <span className="gl-avatar" style={{ width: size, height: size, fontSize: Math.max(9, size * 0.4), '--av': personColor(member.id) } as CSSProperties} title={member.display_name}>
       {member.avatar_url ? <img src={member.avatar_url} alt="" /> : initials(member.display_name)}
     </span>
   );

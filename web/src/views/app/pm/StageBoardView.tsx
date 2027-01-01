@@ -23,7 +23,10 @@ import {
   type BoardColumnsMode,
   type BoardLanesMode,
 } from '../../../lib/stageWorkflow';
-import { formatDated } from './taskHelpers';
+import { formatDated, formatWhen } from './taskHelpers';
+import { useSheetLook } from './listLook';
+import { TaskTimerButton, useTaskTimer } from './useTaskTimer';
+import { QAvatar, QIcon } from '../../../components/qx';
 import PriorityPicker, { PRIORITY_META } from './PriorityPicker';
 import { OverdueBadge, PlanChip, RoutineBadge } from './StageChips';
 
@@ -83,9 +86,13 @@ function StageCard({
   const overdue = isTaskOverdue(task);
   const due = !done && task.due_date ? formatDated(task.due_date, 'Due')?.text : null;
   const subtasks = task.subtasks || [];
+  const sheet = useSheetLook();
+  // "Overdue · 29 Dec" → "29 Dec": the redesigned board marks it in red instead.
+  const lateText = overdue ? formatWhen(task.due_date).text.split('·').pop()!.trim() : '';
+  const lateDate = /[ap]m$/i.test(lateText) ? `Due ${lateText}` : lateText;
 
   return (
-    <div onClick={() => setActiveTask(task.id)} className="bv-card sw-card" data-pri={pri}>
+    <div onClick={() => setActiveTask(task.id)} className="bv-card sw-card" data-pri={pri} data-done={done || undefined}>
       <div className="sw-card-top">
         <button
           type="button"
@@ -130,7 +137,7 @@ function StageCard({
 
       <p className="bv-card-title" style={{ margin: '8px 0 10px' }}>{task.title}</p>
 
-      <TaskLocation task={task} />
+      {!sheet && <TaskLocation task={task} />}
 
       <div className="sw-card-meta">
         {!done && (
@@ -141,18 +148,21 @@ function StageCard({
             onChange={(work_date) => onPatch({ work_date })}
           />
         )}
-        {overdue && <OverdueBadge />}
+        {overdue && (sheet ? <span className="sw-late" title="Due date has passed">{lateDate}</span> : <OverdueBadge />)}
         {!overdue && due && <span className="sw-due">{due}</span>}
         {task.recurring_parent_id && <RoutineBadge />}
         {task.assignees && task.assignees.length > 0 && (
           <div className="sw-avatars">
-            {task.assignees.slice(0, 3).map((u: any) => (
+            {task.assignees.slice(0, 3).map((u: any) => sheet ? (
+              <QAvatar key={u.id} small name={u.display_name || u.email} seed={u.id} url={u.avatar_url} />
+            ) : (
               <span key={u.id} className="sw-avatar" title={u.display_name || u.email}>
                 {(u.display_name || u.email)?.[0]?.toUpperCase()}
               </span>
             ))}
           </div>
         )}
+        {sheet && canEdit && <CardTimer task={task} />}
       </div>
 
       {priRect && (
@@ -169,6 +179,10 @@ function StageCard({
       )}
     </div>
   );
+}
+
+function CardTimer({ task }: { task: Task }) {
+  return <TaskTimerButton timer={useTaskTimer(task, task.list_id)} />;
 }
 
 function StageColumn({
@@ -199,6 +213,8 @@ function StageColumn({
   const [over, setOver] = useState(false);
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState('');
+  const sheet = useSheetLook();
+  const bucketLabel = TASK_BUCKETS.find((b) => b.key === column.bucket)?.label;
 
   const submit = () => {
     if (title.trim()) onQuickAdd(title.trim(), column.key, laneKey);
@@ -223,12 +239,13 @@ function StageColumn({
       {!compact && (
         <div className="bv-column-head">
           <span className="dot" style={{ backgroundColor: column.color, color: column.color }} />
-          <span className="title">{column.label}</span>
-          <span className="count">· {tasks.length}</span>
-          {column.key !== column.bucket && (
-            <span className="sw-bucket-tag" title="Bucket this stage belongs to">
-              {TASK_BUCKETS.find((b) => b.key === column.bucket)?.label}
-            </span>
+          <span className="title" title={sheet ? bucketLabel : undefined}>{column.label}</span>
+          <span className="count">{!sheet && '· '}{tasks.length}</span>
+          {!sheet && column.key !== column.bucket && (
+            <span className="sw-bucket-tag" title="Bucket this stage belongs to">{bucketLabel}</span>
+          )}
+          {sheet && canEdit && (
+            <button type="button" className="col-action" title="Add task" aria-label={`Add task to ${column.label}`} onClick={() => setAdding(true)}><QIcon n="plus" s={16} /></button>
           )}
         </div>
       )}
@@ -267,7 +284,7 @@ function StageColumn({
             className="w-full rounded-lg border border-[color:var(--sh-hair)] bg-[color:var(--surface)] px-3 py-2 text-sm text-[color:var(--sh-ink)] outline-none focus:border-[color:var(--sh-accent)]"
           />
         ) : (
-          <button className="bv-add-btn" onClick={() => setAdding(true)}>+ Add task</button>
+          <button className="bv-add-btn" onClick={() => setAdding(true)}>{sheet ? <><QIcon n="plus" s={16} />Add task</> : '+ Add task'}</button>
         ))}
       </div>
     </div>

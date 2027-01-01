@@ -4,7 +4,9 @@ import api from '../../../services/api';
 import { usePMStore } from '../../../stores/pmStore';
 import { useCreateTask } from '../../../hooks/useTasks';
 import { isTaskCompleted, isTaskFocused } from '../../../lib/taskGrouping';
-import { COLUMN_DEFS, DEFAULT_VISIBLE_IDS, gridTemplateFor, type ColumnControls } from '../../../lib/columns';
+import { COLUMN_DEFS, DEFAULT_VISIBLE_IDS, gridTemplateFor, sheetTemplateFor, sheetTimerIndex, type ColumnControls } from '../../../lib/columns';
+import { QIcon } from '../../../components/qx';
+import { useSheetLook } from './listLook';
 import TaskRow from './TaskRow';
 import GroupTaskSelection from './GroupTaskSelection';
 
@@ -60,7 +62,8 @@ export default function TaskGroupCard({
   columnControls,
 }: TaskGroupCardProps) {
   const visibleColumns: ListViewColumnId[] = columns ?? DEFAULT_VISIBLE_COLUMNS;
-  const headGridStyle = { gridTemplateColumns: gridTemplateFor(visibleColumns) };
+  const sheet = useSheetLook();
+  const headGridStyle = { gridTemplateColumns: sheet ? sheetTemplateFor(visibleColumns) : gridTemplateFor(visibleColumns) };
   const labelFor = (id: ListViewColumnId) => COLUMN_DEFS.find((d) => d.id === id)?.label ?? id;
   // Header "+" slot: opens the same field manager as the toolbar Fields
   // button. Falls back to the visible ids when no full controls are passed.
@@ -135,7 +138,34 @@ export default function TaskGroupCard({
       {/* Group header — focus renders the editorial "agenda" banner plus the
           same column headings as every other group, so Priority / Assignee /
           Work date / Due line up with the rows below. */}
-      {isFocus ? (
+      {sheet && isFocus ? (
+        <header className="fh" onClick={toggleCollapse}>
+          <h2>Focus today<small>{new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' })}</small></h2>
+          {canEdit && <GroupTaskSelection ids={tasks.map((t) => t.id)} />}
+          <strong title={`${completedCount} of ${totalCount} done`}>{completedCount}<i>/{totalCount}</i></strong>
+        </header>
+      ) : sheet ? (
+        <>
+          <header className="gh1">
+            <button type="button" aria-expanded={!isCollapsed} onClick={toggleCollapse}><QIcon n="down" s={16} w={2.3} />{label}<i>{totalCount}</i></button>
+            <em />
+            {canEdit && <GroupTaskSelection ids={tasks.map((t) => t.id)} />}
+          </header>
+          {!isCollapsed && totalCount > 0 && (
+            <div className="hd1" style={headGridStyle}>
+              <span /><span />
+              {visibleColumns.map((id, i) => (
+                <span key={id} style={{ display: 'contents' }}>
+                  {i === sheetTimerIndex(visibleColumns) && <span />}
+                  <span data-c={id}>{id === 'assignee' ? '' : id === 'tracked' ? 'Time' : labelFor(id)}</span>
+                </span>
+              ))}
+              {sheetTimerIndex(visibleColumns) === visibleColumns.length && <span />}
+              {renderHeaderAdd()}
+            </div>
+          )}
+        </>
+      ) : isFocus ? (
         <>
           <div
             className="lv-card-head lv-focus-head"

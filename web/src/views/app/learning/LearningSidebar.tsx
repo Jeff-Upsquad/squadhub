@@ -1,366 +1,217 @@
 'use client';
-import { useMemo, useState } from 'react';
-import { useMyLearning, useOpenSopTasks, type MyLearningEntry } from '../../../hooks/useLms';
+import { useEffect, useMemo, useState } from 'react';
+import { useLmsItem, useMyLearning, useOpenKnowledgeTasks, useOpenSopTasks, type MyLearningEntry } from '../../../hooks/useLms';
 import { useSharedWithMe } from '../../../hooks/useLmsCollab';
+import { useLearningStore } from '../../../stores/learningStore';
+import { flag, QIcon } from '../../../components/qx';
+import { buildTree, parentsOf, searchLessons, type AssignmentFull, type ItemFull, type TreeNode } from './lessonTree';
+import { countTasksBy, groupByCategory, Ring, TaskCount } from './resourceKit';
+import '../../../styles/screens/rail.css';
+import '../../../styles/screens/resources.css';
 
-// Module side menu for the Resources section. Mirrors AppsSidebar conventions:
-// a header, a search field, and a scrollable list of items grouped by category.
-// Clicking a row opens the item in the content panel.
-//
-// The list is split into two clearly-labelled sections (see LmsTrack /
-// migration 118):
-//  - "Courses" — track 'learning' items the user is actively working through.
-//    Only active courses (in progress / assigned) are listed; once a course is
-//    completed it drops out of this section.
-//  - "Systems and Procedures" — track 'sop' reference docs (e.g. "How to use
-//    Inbox"). These never carry progress chrome.
+// The list beside Resources. With nothing open it is the catalogue:
+//  - Courses: track 'learning' items still being worked through. A completed
+//    course drops out.
+//  - Systems and procedures: track 'sop' reference docs, no progress.
+//  - Shared with me: items shared directly or via a role, without assignment.
+// With an item open it becomes that item's own menu: a document's page tree
+// (with a search inside it) or a course's lessons.
 
-interface LearningSidebarProps {
-  activeItemId: string | null;
-  onSelectItem: (id: string) => void;
+const Caret = () => <svg aria-hidden="true" width="11" height="11" viewBox="0 0 18 18" fill="currentColor"><path d="M5 7h8L9 11z" /></svg>;
+
+function SearchField({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+  return (
+    <label className="rsf">
+      <QIcon n="search" s={15} w={2} />
+      <input
+        type="text" placeholder={label} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape' && value) { e.stopPropagation(); onChange(''); } }}
+      />
+      {value && <button type="button" className="ic xs" title="Clear search" aria-label="Clear search" onClick={() => onChange('')}><QIcon n="close" s={12} w={2.2} /></button>}
+    </label>
+  );
 }
 
-const UNCATEGORIZED = '__none__';
-
-interface Group {
-  key: string;
-  name: string;
-  color: string | null;
-  items: MyLearningEntry[];
+export default function LearningSidebar() {
+  const itemId = useLearningStore((s) => s.activeItemId);
+  const { data } = useLmsItem(itemId);
+  const item = data?.item as ItemFull | undefined;
+  const hasPages = item?.track === 'sop' || item?.track === 'knowledge';
+  return (
+    <div className="qx qx-rail qx-res side-list">
+      <nav className="zs" aria-label="Resources">
+        {itemId && item && hasPages ? <DocumentMenu key={itemId} item={item} />
+          : itemId && item?.kind === 'course' ? <CourseMenu item={item} assignment={(data?.assignment as AssignmentFull) ?? null} />
+            : <Catalogue activeItemId={itemId} />}
+      </nav>
+    </div>
+  );
 }
 
-// Group a set of entries by their item's category, preserving a stable
-// (alphabetical, uncategorized-last) order. keyPrefix keeps the Courses and
-// Systems-and-Procedures collapse-state namespaces from colliding when the same
-// category id appears in both tracks.
-function groupByCategory(entries: MyLearningEntry[], keyPrefix = ''): Group[] {
-  const map = new Map<string, Group>();
-  for (const entry of entries) {
-    const cat = entry.item.category;
-    const key = keyPrefix + (cat?.id || UNCATEGORIZED);
-    if (!map.has(key)) {
-      map.set(key, { key, name: cat?.name || 'General', color: cat?.color || null, items: [] });
-    }
-    map.get(key)!.items.push(entry);
-  }
-  return [...map.values()].sort((a, b) => {
-    const au = a.key.endsWith(UNCATEGORIZED);
-    const bu = b.key.endsWith(UNCATEGORIZED);
-    if (au) return 1;
-    if (bu) return -1;
-    return a.name.localeCompare(b.name);
-  });
-}
-
-export default function LearningSidebar({ activeItemId, onSelectItem }: LearningSidebarProps) {
+function Catalogue({ activeItemId }: { activeItemId: string | null }) {
+  const setActiveItem = useLearningStore((s) => s.setActiveItem);
   const { data: assignments, isLoading } = useMyLearning();
   const { data: openSopTasks } = useOpenSopTasks();
   const { data: shared } = useSharedWithMe();
   const [query, setQuery] = useState('');
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-
-  const all = assignments || [];
-
-  // Shared-but-unassigned items become synthetic entries so they render in the
-  // catalog. Dedupe against assignments (assigned wins — it carries progress).
-  const assignedIds = useMemo(() => new Set(all.map((a) => a.item.id)), [all]);
-  const sharedEntries = useMemo<MyLearningEntry[]>(
-    () =>
-      (shared || [])
-        .filter((s) => !assignedIds.has(s.item.id))
-        .map((s) => ({
-          id: `shared-${s.item.id}`,
-          item: s.item,
-          status: 'not_started',
-          progress_percent: 0,
-        }) as MyLearningEntry),
-    [shared, assignedIds],
-  );
-
+  const [shut, setShut] = useState<Record<string, boolean>>({});
   const q = query.trim().toLowerCase();
-  const matchesQuery = (a: MyLearningEntry) =>
-    !q || a.item.title.toLowerCase().includes(q) || (a.item.summary || '').toLowerCase().includes(q);
 
-  // Courses: active items only (anything not yet completed), search-filtered.
-  // Completed courses drop out of the list.
-  const courseVisible = useMemo(
-    () => all.filter((a) => a.item.track !== 'sop' && a.status !== 'completed').filter(matchesQuery),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [all, q]
-  );
+  const sections = useMemo(() => {
+    const all = assignments || [];
+    // A shared item that is also assigned shows once, as the assignment: that
+    // one carries the progress.
+    const assigned = new Set(all.map((a) => a.item.id));
+    const sharedOnly = (shared || []).filter((s) => !assigned.has(s.item.id)).map((s) => ({
+      id: `shared-${s.item.id}`, item: s.item, status: 'not_started', progress_percent: 0,
+    }) as MyLearningEntry);
+    const matches = (a: MyLearningEntry) => !q || `${a.item.title} ${a.item.summary || ''}`.toLowerCase().includes(q);
+    return [
+      { title: 'Courses', entries: all.filter((a) => a.item.track !== 'sop' && a.status !== 'completed') },
+      { title: 'Systems and procedures', entries: all.filter((a) => a.item.track === 'sop') },
+      { title: 'Shared with me', entries: sharedOnly },
+    ].map((s) => ({ title: s.title, groups: groupByCategory(s.entries.filter(matches)) })).filter((s) => s.groups.length > 0);
+  }, [assignments, shared, q]);
+  const taskCount = useMemo(() => countTasksBy(openSopTasks, 'item_id'), [openSopTasks]);
 
-  // Systems and Procedures: every SOP, search-filtered.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const sopVisible = useMemo(() => all.filter((a) => a.item.track === 'sop').filter(matchesQuery), [all, q]);
-
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const sharedVisible = useMemo(() => sharedEntries.filter(matchesQuery), [sharedEntries, q]);
-
-  const courseGroups = useMemo(() => groupByCategory(courseVisible), [courseVisible]);
-  const sopGroups = useMemo(() => groupByCategory(sopVisible, 'sop::'), [sopVisible]);
-  const sharedGroups = useMemo(() => groupByCategory(sharedVisible, 'shared::'), [sharedVisible]);
-  const taskCountByItem = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const task of openSopTasks || []) counts.set(task.item_id, (counts.get(task.item_id) || 0) + 1);
-    return counts;
-  }, [openSopTasks]);
-
-  const nothing = courseVisible.length === 0 && sopVisible.length === 0 && sharedVisible.length === 0;
-
-  return (
-    <div className="flex h-full w-full flex-col text-[var(--sh-ink-2)]">
-      {/* Header */}
-      <div className="flex items-center gap-2 border-b border-[var(--sh-hair)] px-4 py-3">
-        <span
-          className="grid h-[22px] w-[22px] place-items-center rounded-[6px] bg-[var(--sh-ink)] text-[var(--sidebar)]"
-          style={{ fontFamily: 'var(--font-serif, Plus Jakarta Sans, sans-serif)', fontSize: 12, fontWeight: 700 }}
-        >
-          R
-        </span>
-        <span className="text-[13.5px] font-semibold text-[var(--sh-ink)]">Resources</span>
-      </div>
-
-      {/* Search */}
-      <div className="px-3 pt-3">
-        <div className="relative">
-          <svg
-            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--sh-ink-3)]"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.8}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            viewBox="0 0 24 24"
-          >
-            <circle cx="11" cy="11" r="7" />
-            <path d="M21 21l-4.3-4.3" />
-          </svg>
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search resources…"
-            className="w-full rounded-[8px] border border-[var(--sh-hair)] bg-[var(--surface)] py-[6px] pl-8 pr-2.5 text-[12.5px] text-[var(--sh-ink)] placeholder:text-[var(--sh-ink-3)] focus:border-[var(--sh-ink)] focus:outline-none"
-          />
-        </div>
-      </div>
-
-      {/* Item list */}
-      <div className="flex-1 overflow-y-auto px-2 py-2">
-        {isLoading ? (
-          <p className="px-2 py-6 text-center text-[12px] text-[var(--sh-ink-3)]">Loading…</p>
-        ) : nothing ? (
-          <p className="px-3 py-6 text-center text-[12px] leading-relaxed text-[var(--sh-ink-3)]">
-            {q ? 'No matches.' : 'Nothing shared with you yet.'}
-          </p>
-        ) : (
-          <>
-            {/* Courses — active learning items, tab-free */}
-            {courseGroups.length > 0 && (
-              <Section
-                icon={
-                  <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-                  </svg>
-                }
-                title="Courses"
-              >
-                <GroupList
-                  groups={courseGroups}
-                  collapsed={collapsed}
-                  setCollapsed={setCollapsed}
-                  activeItemId={activeItemId}
-                  onSelectItem={onSelectItem}
-                  taskCountByItem={taskCountByItem}
-                />
-              </Section>
-            )}
-
-            {/* Systems and Procedures — reference docs */}
-            {sopGroups.length > 0 && (
-              <Section
-                className={courseGroups.length > 0 ? 'mt-3 border-t border-[var(--sh-hair)] pt-3' : ''}
-                icon={
-                  <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2-2 2.6-2.6z" />
-                  </svg>
-                }
-                title="Systems and Procedures"
-              >
-                <GroupList
-                  groups={sopGroups}
-                  collapsed={collapsed}
-                  setCollapsed={setCollapsed}
-                  activeItemId={activeItemId}
-                  onSelectItem={onSelectItem}
-                  taskCountByItem={taskCountByItem}
-                />
-              </Section>
-            )}
-
-            {/* Shared with me — items shared directly or via a role (no assignment) */}
-            {sharedGroups.length > 0 && (
-              <Section
-                className={courseGroups.length > 0 || sopGroups.length > 0 ? 'mt-3 border-t border-[var(--sh-hair)] pt-3' : ''}
-                icon={
-                  <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" />
-                    <path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4" />
-                  </svg>
-                }
-                title="Shared with me"
-              >
-                <GroupList
-                  groups={sharedGroups}
-                  collapsed={collapsed}
-                  setCollapsed={setCollapsed}
-                  activeItemId={activeItemId}
-                  onSelectItem={onSelectItem}
-                  taskCountByItem={taskCountByItem}
-                />
-              </Section>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// A labelled section block (Courses / Systems and Procedures) with an icon header.
-function Section({
-  icon,
-  title,
-  className,
-  children,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className={className}>
-      <div className="flex items-center gap-1.5 px-2 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--sh-ink-3)]">
-        {icon}
-        <span>{title}</span>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function GroupList({
-  groups,
-  collapsed,
-  setCollapsed,
-  activeItemId,
-  onSelectItem,
-  taskCountByItem,
-}: {
-  groups: Group[];
-  collapsed: Record<string, boolean>;
-  setCollapsed: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  activeItemId: string | null;
-  onSelectItem: (id: string) => void;
-  taskCountByItem: Map<string, number>;
-}) {
-  const showGroupHeaders = groups.length > 1;
   return (
     <>
-      {groups.map((group) => {
-        const isCollapsed = !!collapsed[group.key];
-        return (
-          <div key={group.key} className="pb-1">
-            {showGroupHeaders && (
-              <button
-                onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !c[group.key] }))}
-                className="flex w-full items-center gap-1.5 px-2 pt-2 pb-1 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--sh-ink-3)] transition-colors hover:text-[var(--sh-ink)]"
-              >
-                <svg className={`h-3 w-3 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} viewBox="0 0 18 18" fill="currentColor">
-                  <path d="M5 7h8L9 11z" />
-                </svg>
-                {group.color && <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: group.color }} />}
-                <span className="truncate">{group.name}</span>
-              </button>
-            )}
-            {!isCollapsed &&
-              group.items.map((entry) => (
-                <ItemRow
-                  key={entry.id}
-                  entry={entry}
-                  active={activeItemId === entry.item.id}
-                  onClick={() => onSelectItem(entry.item.id)}
-                  taskCount={taskCountByItem.get(entry.item.id) || 0}
-                />
-              ))}
+      <div className="zsh"><h2>Resources</h2></div>
+      <SearchField value={query} onChange={setQuery} label="Search resources" />
+      <div className="zsb">
+        {sections.length === 0 && (
+          <div className="zn">
+            {isLoading ? 'Loading…' : q ? <><b>No matches</b>Try another word.</> : <><b>Nothing here yet</b>Courses and documents shared with you show up here.</>}
           </div>
-        );
-      })}
+        )}
+        {sections.map(({ title, groups }) => (
+          <div key={title}>
+            <div className="big">{title}</div>
+            {groups.map((g) => {
+              const key = `${title}:${g.key}`;
+              return (
+                <div key={g.key}>
+                  {groups.length > 1 && (
+                    <button type="button" className="zg" aria-expanded={!shut[key]} onClick={() => setShut((s) => ({ ...s, [key]: !s[key] }))}>
+                      <Caret />{g.color && <span className="dot" style={{ background: g.color }} />}{g.name}
+                    </button>
+                  )}
+                  {!shut[key] && g.items.map((entry) => {
+                    const { item } = entry;
+                    const course = title === 'Courses';
+                    return (
+                      <button key={entry.id} type="button" className="it" data-on={flag(item.id === activeItemId)} onClick={() => setActiveItem(item.id)}>
+                        {course && <Ring percent={entry.progress_percent} />}
+                        <div>
+                          <b className="el">{item.title}</b>
+                          {!course && item.summary && <small className="el">{item.summary}</small>}
+                        </div>
+                        {course && <strong>{entry.progress_percent}%</strong>}
+                        {item.track === 'sop' && <TaskCount n={taskCount.get(item.id) || 0} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
     </>
   );
 }
 
-function ItemRow({ entry, active, onClick, taskCount }: { entry: MyLearningEntry; active: boolean; onClick: () => void; taskCount: number }) {
-  const { item, status, progress_percent } = entry;
-  const isSop = item.track === 'sop';
-  const done = status === 'completed';
+function MenuHead({ title }: { title: string }) {
+  const setActiveItem = useLearningStore((s) => s.setActiveItem);
   return (
-    <button
-      onClick={onClick}
-      className={`mb-[1px] flex w-full items-center gap-2.5 rounded-[8px] px-2 py-[7px] text-left transition ${
-        active
-          ? 'border border-[var(--sh-hair)] bg-[var(--surface)] text-[var(--sh-ink)]'
-          : 'border border-transparent text-[var(--sh-ink-2)] hover:bg-[var(--sh-hair-3)] hover:text-[var(--sh-ink)]'
-      }`}
-      style={active ? { boxShadow: 'var(--sh-shadow-sm)' } : undefined}
-    >
-      {/* Thumbnail / icon */}
-      {item.cover_image_url ? (
-        <span className="h-9 w-9 shrink-0 overflow-hidden rounded-[7px] bg-[var(--sh-hair-3)]">
-          <img src={item.cover_image_url} alt="" className="h-full w-full object-cover" />
-        </span>
-      ) : (
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[7px] bg-[var(--sh-hair-3)] text-[15px]">
-          {isSop ? '📄' : item.kind === 'course' ? '📚' : '📝'}
-        </span>
-      )}
-
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="flex items-center gap-1.5">
-          <span className="truncate text-[12.5px] font-medium leading-tight">{item.title}</span>
-          {isSop && taskCount > 0 && <TaskCountBadge count={taskCount} />}
-        </span>
-        {/* SOPs are reference docs — show a short subtitle instead of progress chrome. */}
-        {isSop ? (
-          item.summary ? (
-            <span className="truncate text-[10.5px] leading-tight text-[var(--sh-ink-3)]">{item.summary}</span>
-          ) : null
-        ) : done ? (
-          <span className="flex items-center gap-1 text-[10.5px] font-medium text-emerald-600">
-            <span className="grid h-3 w-3 place-items-center rounded-full bg-emerald-500 text-[7px] text-white">✓</span>
-            Completed
-          </span>
-        ) : (
-          <span className="flex items-center gap-1.5">
-            <span className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--sh-hair)]">
-              <span className="block h-full rounded-full bg-[var(--sh-ink)]" style={{ width: `${progress_percent}%` }} />
-            </span>
-            <span className="shrink-0 text-[10px] tabular-nums text-[var(--sh-ink-3)]">{progress_percent}%</span>
-          </span>
-        )}
-      </span>
-    </button>
+    <div className="zsh bk">
+      <button type="button" className="ic sm" title="Back to Resources" aria-label="Back to Resources" onClick={() => setActiveItem(null)}><QIcon n="left" s={16} w={2} /></button>
+      <h2 className="el" title={title}>{title}</h2>
+    </div>
   );
 }
 
-function TaskCountBadge({ count }: { count: number }) {
+function DocumentMenu({ item }: { item: ItemFull }) {
+  const lessonId = useLearningStore((s) => s.activeLessonId);
+  const setActiveLesson = useLearningStore((s) => s.setActiveLesson);
+  const { data: sopTasks } = useOpenSopTasks();
+  const { data: knowledgeTasks } = useOpenKnowledgeTasks();
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const { lessons } = item;
+  const tree = useMemo(() => buildTree(lessons), [lessons]);
+  const tasks = item.track === 'knowledge' ? knowledgeTasks : sopTasks;
+  const taskCount = useMemo(() => countTasksBy(tasks?.filter((t) => t.item_id === item.id), 'lesson_id'), [tasks, item.id]);
+
+  // The way to the open page, and the page itself, stay unfolded.
+  useEffect(() => {
+    if (lessonId) setOpen((prev) => new Set([...prev, lessonId, ...parentsOf(lessons, lessonId).map((p) => p.id)]));
+  }, [lessons, lessonId]);
+
+  const q = query.trim().toLowerCase();
+  const hits = useMemo(() => (q ? searchLessons(lessons, q) : null), [lessons, q]);
+
+  const rows = (nodes: TreeNode[], depth: number): React.ReactNode => nodes.map(({ lesson, children }) => (
+    <div key={lesson.id}>
+      <div className="tr1" data-on={flag(lesson.id === lessonId)} style={{ paddingLeft: depth * 15 }}>
+        <button
+          type="button" className="cv" data-h={flag(children.length === 0)} aria-label={`Pages in ${lesson.title}`} aria-expanded={open.has(lesson.id)}
+          onClick={() => setOpen((prev) => { const next = new Set(prev); if (!next.delete(lesson.id)) next.add(lesson.id); return next; })}
+        >
+          <Caret />
+        </button>
+        <button type="button" onClick={() => setActiveLesson(lesson.id)}>
+          <span className="el">{lesson.icon && `${lesson.icon} `}{lesson.title}</span>
+          <TaskCount n={taskCount.get(lesson.id) || 0} />
+        </button>
+      </div>
+      {open.has(lesson.id) && rows(children, depth + 1)}
+    </div>
+  ));
+
   return (
-    <span
-      className="grid h-[17px] min-w-[17px] shrink-0 place-items-center rounded-full bg-[var(--sh-badge-alert,#dc4c3e)] px-1 text-[9.5px] font-semibold leading-none text-white"
-      aria-label={`${count} open ${count === 1 ? 'task' : 'tasks'}`}
-    >
-      {count}
-    </span>
+    <>
+      <MenuHead title={item.title} />
+      <SearchField value={query} onChange={setQuery} label="Search in this document" />
+      <div className="zsb">
+        {!hits && rows(tree, 0)}
+        {hits?.length === 0 && <div className="zn"><b>No matches</b>Try another word.</div>}
+        {hits?.map(({ lesson, path, snippet }) => (
+          <button key={lesson.id} type="button" className="it" onClick={() => { setActiveLesson(lesson.id); setQuery(''); }}>
+            <div>
+              <b className="el">{lesson.title}</b>
+              {path && <small className="el">{path}</small>}
+              {snippet && <small>{snippet}</small>}
+            </div>
+            <TaskCount n={taskCount.get(lesson.id) || 0} />
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function CourseMenu({ item, assignment }: { item: ItemFull; assignment: AssignmentFull }) {
+  const lessonId = useLearningStore((s) => s.activeLessonId);
+  const setActiveLesson = useLearningStore((s) => s.setActiveLesson);
+  const done = new Set(assignment?.completed_lesson_ids || []);
+  const total = item.lessons.length;
+  const count = item.lessons.filter((l) => done.has(l.id)).length;
+  return (
+    <>
+      <MenuHead title={item.title} />
+      <div className="cpr">
+        <p><span>{count} of {total} {total === 1 ? 'lesson' : 'lessons'}</span><span>{total ? Math.round((count / total) * 100) : 0}%</span></p>
+        <div className="pgb">{item.lessons.map((l, i) => <i key={l.id} data-d={flag(i < count)} />)}</div>
+      </div>
+      <div className="zsb">
+        {item.lessons.map((lesson, i) => (
+          <button key={lesson.id} type="button" className="ch1" data-on={flag(lesson.id === lessonId)} data-d={flag(done.has(lesson.id))} onClick={() => setActiveLesson(lesson.id)}>
+            <span>{done.has(lesson.id) ? <QIcon n="check" s={13} w={3} /> : i + 1}</span>
+            <span>{lesson.title}</span>
+          </button>
+        ))}
+      </div>
+    </>
   );
 }

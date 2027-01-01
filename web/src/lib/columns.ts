@@ -97,6 +97,28 @@ export function gridTemplateFor(visible: ListViewColumnId[]): string {
   return cols ? `22px minmax(0,1fr) ${cols} 24px` : `22px minmax(0,1fr) 24px`;
 }
 
+const SHEET_WIDTHS: Partial<Record<ListViewColumnId, string>> = {
+  priority: '88px', assignee: '40px', workDate: '86px', dueDate: '86px', tracked: '64px', estimate: '64px',
+};
+/** The play button sits just before the people when they come last, else at the end. */
+export function sheetTimerIndex(visible: ListViewColumnId[]): number {
+  return visible[visible.length - 1] === 'assignee' ? visible.length - 1 : visible.length;
+}
+
+/** Row grid of the roomy My Tasks look, with a column for the play button. */
+export function sheetTemplateFor(visible: ListViewColumnId[]): string {
+  const cols = visible.map((id) => SHEET_WIDTHS[id] ?? COLUMN_DEFS.find((d) => d.id === id)?.width ?? '80px');
+  cols.splice(sheetTimerIndex(visible), 0, '74px');
+  return `22px minmax(0,1fr) ${cols.join(' ')}`;
+}
+
+/** Fields My Tasks starts with: priority, dates, time, people. */
+const PERSONAL_IDS: ListViewColumnId[] = ['priority', 'workDate', 'dueDate', 'tracked', 'assignee'];
+export const PERSONAL_COLUMNS: ListViewColumnState[] = [
+  ...PERSONAL_IDS.map((id) => ({ id, visible: true })),
+  ...DEFAULT_COLUMNS.filter((c) => !PERSONAL_IDS.includes(c.id)).map((c) => ({ ...c, visible: false })),
+];
+
 export function toggleColumnVisibility(
   columns: ListViewColumnState[],
   id: ListViewColumnId,

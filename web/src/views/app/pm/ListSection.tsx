@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import './stage-row.css';
 import { usePMStore } from '../../../stores/pmStore';
+import { useSheetLook } from './listLook';
 import { sectionize, type ListSectionMeta } from '../../../lib/listSections';
 
 /**
@@ -76,6 +77,7 @@ export default function ListSection({
 }) {
   const collapsed = usePMStore((s) => s.collapsedGroups[id] ?? false);
   const setGroupCollapsed = usePMStore((s) => s.setGroupCollapsed);
+  const sheet = useSheetLook();
   return (
     <section
       className={stageCard ? 'lv-section lv-stage-card' : 'lv-section'}
@@ -93,7 +95,7 @@ export default function ListSection({
         </svg>
         {emoji && <span className="emoji" aria-hidden>{emoji}</span>}
         <span className="label">{label}</span>
-        <span className="count">{count} {count === 1 ? 'task' : 'tasks'}</span>
+        <span className="count">{count}{!sheet && (count === 1 ? ' task' : ' tasks')}</span>
       </button>
       {!collapsed && <div className="lv-section-body">{children}</div>}
     </section>

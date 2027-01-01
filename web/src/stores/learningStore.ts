@@ -26,6 +26,11 @@ interface LearningState {
   query: string;
   setActiveItem: (itemId: string | null, lessonId?: string | null, sectionAnchor?: string | null) => void;
   setQuery: (q: string) => void;
+  /** The page the open item is showing, so the side list can highlight it. */
+  setActiveLesson: (lessonId: string) => void;
+  /** The resource editor is open; it brings its own page tree. */
+  editing: boolean;
+  setEditing: (editing: boolean) => void;
 }
 
 export const useLearningStore = create<LearningState>()((set, get) => ({
@@ -48,4 +53,7 @@ export const useLearningStore = create<LearningState>()((set, get) => ({
   setActiveItem: (itemId, lessonId = null, sectionAnchor = null) =>
     set({ activeItemId: itemId, activeLessonId: lessonId, sectionAnchor }),
   setQuery: (q) => set({ query: q }),
+  setActiveLesson: (lessonId) => set({ activeLessonId: lessonId, sectionAnchor: null }),
+  editing: false,
+  setEditing: (editing) => set({ editing }),
 }));

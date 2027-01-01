@@ -5,17 +5,19 @@ import { useWorkspaceMembers } from '../../../hooks/useWorkspaceMembers';
 import GoalIcon, { AvatarStack, ProgressRing, SegmentBar, WavingFlag, type MemberLike } from './GoalIcons';
 import { Popover, PriorityBadge, StatusPill, useAnchor } from './GoalFields';
 import { ColorSwatches, GoalModal } from './GoalCreateDialog';
+import GoalsDesktop from './GoalsDesktop';
+import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useGoalActions, useGoalsData } from './goalsApi';
 import { goalTabUrl, useGoalsUI } from './goalsStore';
 import {
   PRIORITY_META, PROJECT_COLORS, STATUS_META, daysBetween, formatDay, isGoalInMotion, isGoalOverdue, todayKey,
 } from './goalUtils';
 
-type Filter = 'active' | 'achieved' | 'all';
-type GroupBy = 'project' | 'status' | 'priority' | 'due' | 'assignee' | 'none';
-type Layout = 'cards' | 'list';
+export type Filter = 'active' | 'achieved' | 'all';
+export type GroupBy = 'project' | 'status' | 'priority' | 'due' | 'assignee' | 'none';
+export type Layout = 'cards' | 'list';
 
-const GROUPS: { value: GroupBy; label: string }[] = [
+export const GROUPS: { value: GroupBy; label: string }[] = [
   { value: 'project', label: 'Project' },
   { value: 'status', label: 'Status' },
   { value: 'priority', label: 'Priority' },
@@ -34,7 +36,7 @@ function usePref<T extends string>(key: string, allowed: readonly T[], fallback:
   return [v, (next: T) => { setV(next); try { localStorage.setItem(key, next); } catch { /* private mode */ } }];
 }
 
-interface Group { key: string; label: string; color?: string; project?: GoalProject; goals: Goal[] }
+export interface GoalGroup { key: string; label: string; color?: string; project?: GoalProject; goals: Goal[] }
 
 export default function GoalsView() {
   const { data, isLoading, error, refetch } = useGoalsData({ live: true });
@@ -79,12 +81,12 @@ export default function GoalsView() {
     });
   }, [data.goals, filter, q, projectById]);
 
-  const groups = useMemo<Group[]>(() => {
+  const groups = useMemo<GoalGroup[]>(() => {
     const byDue = (a: Goal, b: Goal) => (a.due_date || '9999').localeCompare(b.due_date || '9999');
     const sorted = [...filtered].sort(byDue);
     if (groupBy === 'none') return [{ key: 'all', label: 'All goals', goals: sorted }];
-    const map = new Map<string, Group>();
-    const add = (key: string, label: string, g: Goal | null, extra: Partial<Group> = {}) => {
+    const map = new Map<string, GoalGroup>();
+    const add = (key: string, label: string, g: Goal | null, extra: Partial<GoalGroup> = {}) => {
       if (!map.has(key)) map.set(key, { key, label, goals: [], ...extra });
       if (g) map.get(key)!.goals.push(g);
     };
@@ -115,7 +117,7 @@ export default function GoalsView() {
         for (const id of g.assignee_ids) add(id, memberById.get(id)?.display_name || 'Someone', g);
       }
     }
-    const order: Record<GroupBy, (a: Group, b: Group) => number> = {
+    const order: Record<GroupBy, (a: GoalGroup, b: GoalGroup) => number> = {
       project: () => 0,
       none: () => 0,
       status: (a, b) => ['in_progress', 'planned', 'on_hold', 'achieved'].indexOf(a.key) - ['in_progress', 'planned', 'on_hold', 'achieved'].indexOf(b.key),
@@ -133,6 +135,30 @@ export default function GoalsView() {
   });
 
   const empty = !isLoading && !error && data.goals.length === 0;
+  const isMobile = useIsMobile();
+  const projectDialog = editProject && (
+    <ProjectDialog
+      project={editProject === 'new' ? null : editProject}
+      count={editProject === 'new' ? 0 : data.goals.filter((g) => g.project_id === editProject.id).length}
+      onClose={() => setEditProject(null)}
+    />
+  );
+  if (!isMobile) {
+    return (
+      <>
+        <GoalsDesktop
+          stats={stats} total={data.goals.length} groups={groups} projectById={projectById} memberById={memberById}
+          filter={filter} onFilter={setFilter} groupBy={groupBy} onGroupBy={setGroupBy} layout={layout} onLayout={setLayout}
+          q={q} onQ={setQ} collapsed={collapsed} onToggleGroup={toggleGroup}
+          onNewProject={() => setEditProject('new')} onEditProject={setEditProject}
+          notice={isLoading ? <div className="no">Loading goals…</div> : error ? (
+            <div className="no"><b>Goals couldn’t load</b>Check your connection and try again.<button type="button" className="pi" onClick={() => void refetch()}>Try again</button></div>
+          ) : empty ? <div className="gl-root"><EmptyHero onCreate={() => startCreate({})} /></div> : null}
+        />
+        {projectDialog}
+      </>
+    );
+  }
 
   return (
     <div className="gl-root gl-page sh-view">
@@ -284,7 +310,7 @@ export default function GoalsView() {
           ))}
         </Popover>
       )}
-      {editProject && <ProjectDialog project={editProject === 'new' ? null : editProject} count={editProject === 'new' ? 0 : data.goals.filter((g) => g.project_id === editProject.id).length} onClose={() => setEditProject(null)} />}
+      {projectDialog}
     </div>
   );
 }

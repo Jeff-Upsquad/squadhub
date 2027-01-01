@@ -9,6 +9,8 @@ import type { Note, NoteTreeItem, NoteTextSize, NotePatch } from './types';
 import NoteEditor from './NoteEditor';
 import ShareModal from './ShareModal';
 import { noteColor } from './noteColor';
+import { useIsMobile } from '../../../hooks/useIsMobile';
+import DocPage from './DocPage';
 import { useAuthStore } from '../../../stores/authStore';
 
 function useBreadcrumbs(noteId: string): NoteTreeItem[] {
@@ -177,6 +179,7 @@ function PageInner({ note, desk = false, focus = false, onToggleFocus = () => {}
   const [shareOpen, setShareOpen] = useState(false);
   const [title, setTitle] = useState(note.title);
 
+  const isMobile = useIsMobile();
   const userId = useAuthStore((state) => state.user?.id);
   const editable = note.access !== 'read';
 
@@ -215,6 +218,12 @@ function PageInner({ note, desk = false, focus = false, onToggleFocus = () => {}
     if (res) apply({ cover_url: res.file_url });
   };
 
+  useEffect(() => {
+    if (!linkStatus) return;
+    const t = setTimeout(() => setLinkStatus(''), 2200);
+    return () => clearTimeout(t);
+  }, [linkStatus]);
+
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(new URL(`/squadnotes?note=${note.id}`, window.location.origin).href);
@@ -238,6 +247,23 @@ function PageInner({ note, desk = false, focus = false, onToggleFocus = () => {}
       onChange={(e) => onTitle(e.target.value)}
     />
   );
+
+  if (!desk && !isMobile) {
+    return (
+      <DocPage
+        note={note} title={title} crumbs={crumbs.slice(0, -1)} editable={editable} status={linkStatus}
+        onOpen={setActiveNote} onTitle={onTitle} onIcon={onIcon} onCopyLink={copyLink}
+        onSize={(next) => apply({ text_size: next })}
+        onFullWidth={(next) => apply({ full_width: next })}
+        onUploadCover={async (file) => {
+          const res = await upload(file);
+          if (res) apply({ cover_url: res.file_url });
+        }}
+        onRemoveCover={() => apply({ cover_url: null })}
+        saveContent={(patch) => { patchNoteCache(patch as Partial<Note>); save(patch); }}
+      />
+    );
+  }
 
   if (desk) {
     const parent = crumbs.length > 1 ? crumbs[crumbs.length - 2] : null;

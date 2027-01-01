@@ -1,0 +1,38 @@
+/* The Today tab is the My Day grid; planner-grid.css styles it. */
+.qx-rcal .zcal { bottom:12px; }
+.qx-rcal .zcal .zb { padding:0 12px 0 8px; }
+.qx-rcal .zcal .zb[data-l] { padding:0 10px 12px; }
+.qx-rcal .mm { padding:12px 14px 14px; border-radius:18px; background:var(--card); }
+.qx-rcal .mm>div { display:grid; grid-template-columns:repeat(7,1fr); text-align:center; }
+.qx-rcal .mm small { font-size:12px; line-height:26px; color:var(--dim); }
+.qx-rcal .mm button { display:flex; flex-direction:column; align-items:center; justify-content:center; height:46px; border-radius:13px; font-size:14px; font-weight:600; }
+.qx-rcal .mm button:hover { background:var(--tile); }
+.qx-rcal .mm button[data-o] { color:var(--dim); font-weight:500; }
+.qx-rcal .mm button[data-t] { background:var(--sol); color:var(--on); }
+.qx-rcal .mm button>span:last-child { display:flex; gap:3px; height:4px; margin-top:3px; }
+.qx-rcal .mm button u { width:4px; height:4px; border-radius:50%; background:currentColor; opacity:.75; }
+.qx-rcal .wk7 { margin-top:8px; padding:6px; border-radius:18px; background:var(--card); }
+.qx-rcal .wk7>h3 { padding:9px 12px 5px; font:700 16px/24px var(--hd); letter-spacing:-.03em; }
+.qx-rcal .dy { position:relative; display:grid; grid-template-columns:74px minmax(0,1fr); padding:7px 12px; }
+.qx-rcal .dy+.dy::before { content:""; position:absolute; left:86px; right:12px; top:0; border-top:1px solid var(--ln); }
+.qx-rcal .dy>span:first-child { font-size:13.5px; line-height:28px; color:var(--dim); }
+.qx-rcal .dy>span:first-child b { margin-left:5px; font-weight:600; color:var(--ink); }
+.qx-rcal .dy div button { display:flex; align-items:center; gap:9px; width:100%; min-height:28px; font-size:14px; font-weight:500; }
+.qx-rcal .dy div button:hover { text-decoration:underline; }
+.qx-rcal .dy div button u { flex:none; width:8px; height:8px; border-radius:3px; background:var(--dim); }
+.qx-rcal .dy div>small { font-size:13px; line-height:28px; color:var(--dim); }
+.qx-rcal .us { position:relative; display:flex; align-items:center; gap:12px; min-height:56px; padding:7px 10px 7px 14px; border-radius:14px; cursor:pointer; }
+.qx-rcal .us:hover { background:var(--card); }
+.qx-rcal .us+.us::before { content:""; position:absolute; left:14px; right:14px; top:0; border-top:1px solid var(--ln); }
+.qx-rcal .us:hover::before, .qx-rcal .us:hover+.us::before { border-color:transparent; }
+.qx-rcal .us>div { flex:1; min-width:0; }
+.qx-rcal .us b { display:block; font-size:14.5px; line-height:20px; font-weight:500; }
+.qx-rcal .us small { display:block; font-size:12.5px; line-height:17px; color:var(--dim); }
+.qx-rcal .us em { font-size:13px; font-style:normal; color:var(--ink2); }
+.qx-rcal .us em[data-l] { font-weight:600; color:var(--red); }
+.qx-rcal .us>u { width:8px; height:8px; border-radius:3px; }
+.qx-rcal .us .pi { display:none; height:32px; padding:0 13px; font-size:13px; background:var(--tile); }
+.qx-rcal .us:hover .pi, .qx-rcal .us .pi:focus-visible { display:inline-flex; }
+.qx-rcal .us:hover em { display:none; }
+.qx-rcal .zday { flex:1; min-height:0; display:flex; flex-direction:column; }
+.qx.qx-rcal .zday .dp-calendar { --dp-gutter:52px; --dp-lane:56px; --dp-inset:56px; margin-right:12px; }
