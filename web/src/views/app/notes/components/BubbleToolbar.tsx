@@ -1,5 +1,6 @@
 import { BubbleMenu } from '@tiptap/react/menus';
 import type { Editor } from '@tiptap/core';
+import { askValue } from '../../../../components/qx/ask';
 
 const HIGHLIGHTS = ['#fde68a', '#bbf7d0', '#bfdbfe', '#fecaca', '#e9d5ff'];
 
@@ -40,10 +41,10 @@ export default function BubbleToolbar({ editor }: { editor: Editor }) {
       {btn(
         'link',
         editor.isActive('link'),
-        () => {
+        async () => {
           const prev = (editor.getAttributes('link').href as string) || '';
-          const url = window.prompt('Link URL', prev);
-          if (url === null) return;
+          const url = await askValue({ title: 'Link URL', value: prev, placeholder: 'https://', allowEmpty: !!prev });
+          if (url === null || editor.isDestroyed) return;
           if (url === '') editor.chain().focus().extendMarkRange('link').unsetLink().run();
           else editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
         },

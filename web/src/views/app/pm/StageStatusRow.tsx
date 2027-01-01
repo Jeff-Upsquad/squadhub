@@ -24,6 +24,7 @@ export default function StageStatusRow({
   canEdit = true,
   groupName,
   icon,
+  compact = false,
 }: {
   defs: TaskStatusDef[];
   value: string | null | undefined;
@@ -34,6 +35,8 @@ export default function StageStatusRow({
   /** Name of the list's stage group, shown in the picker footer. */
   groupName?: string | null;
   icon?: React.ReactNode;
+  /** One button showing the status, as in the redesigned task window. */
+  compact?: boolean;
 }) {
   const isAdmin = !!(useAuthStore((s) => s.user) as { is_admin?: boolean } | null)?.is_admin;
   const stages = useMemo(() => stagesFromDefs(defs), [defs]);
@@ -231,6 +234,160 @@ export default function StageStatusRow({
     };
   })();
 
+  const popover = open && createPortal(
+    <div className={compact ? 'qx gw-pick' : undefined}>
+      <div
+        ref={popRef}
+        className="stg-pop"
+        style={popStyle}
+        role="dialog"
+        aria-label="Select stage or status"
+        onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={handleKeyDown}
+      >
+        <div className="stg-pop-search">
+          <svg
+            className="stg-pop-search-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden
+          >
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <input
+            ref={searchRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search stages or statuses..."
+            aria-label="Search stages or statuses"
+            className="stg-pop-search-input"
+          />
+          {query && (
+            <button
+              type="button"
+              className="stg-pop-clear"
+              onClick={() => {
+                setQuery('');
+                searchRef.current?.focus();
+              }}
+              aria-label="Clear search"
+            >
+              ×
+            </button>
+          )}
+        </div>
+
+        <div className="stg-pop-list" role="listbox">
+          {filteredStages.length === 0 ? (
+            <div className="stg-pop-empty">
+              <div className="stg-pop-empty-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+              </div>
+              <div className="stg-pop-empty-title">No stages or statuses match &ldquo;{query}&rdquo;</div>
+              <div className="stg-pop-empty-sub">Try searching with a different term</div>
+            </div>
+          ) : (
+            filteredStages.map(({ stage: s, statuses: stList }) => {
+              const curStage = s.key === stage?.key;
+              const stageNavId = `stage-${s.key}`;
+              const isStageHighlighted = highlightedIndex >= 0 && navItems[highlightedIndex]?.id === stageNavId;
+
+              return (
+                <div key={s.key} className="stg-pop-stage-group">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={curStage}
+                    className="stg-pop-stage-row"
+                    data-nav-id={stageNavId}
+                    data-highlighted={isStageHighlighted || undefined}
+                    onClick={() => pickStage(s.key)}
+                    title={`Set stage to ${s.label}`}
+                  >
+                    <span className="stg-pop-dot" style={{ background: s.color }} />
+                    <span className="stg-pop-stage-name">{s.label}</span>
+                    {curStage && (
+                      <svg className="stg-pop-stage-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                        <path d="m5 12 5 5 9-10" />
+                      </svg>
+                    )}
+                  </button>
+                  <div className="stg-pop-chips">
+                    {stList.map((d) => {
+                      const isStatusActive = d.key === (shownDef?.key || value);
+                      const statusNavId = `status-${d.key}`;
+                      const isStatusHighlighted = highlightedIndex >= 0 && navItems[highlightedIndex]?.id === statusNavId;
+
+                      return (
+                        <button
+                          key={d.key}
+                          type="button"
+                          role="option"
+                          aria-selected={isStatusActive}
+                          className="stg-pop-chip"
+                          data-nav-id={statusNavId}
+                          data-active={isStatusActive || undefined}
+                          data-highlighted={isStatusHighlighted || undefined}
+                          style={{ '--chip-color': d.color || s.color } as React.CSSProperties}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            pickStatus(d.key);
+                          }}
+                          title={d.description || `Set status to ${d.label}`}
+                        >
+                          <span className="stg-pop-chip-dot" style={{ background: d.color || s.color }} />
+                          <span className="stg-pop-chip-name">{d.label}</span>
+                          {isStatusActive && (
+                            <svg className="stg-pop-chip-check" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                              <path d="m5 12 5 5 9-10" />
+                            </svg>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="stg-pop-foot">
+          <span>Stage group</span>
+          <span className="stg-pop-group">{groupName || 'Workspace default'}</span>
+          {isAdmin && (
+            <a className="stg-pop-manage" href={`${ADMIN_URL}/admin/status-groups`} target="_blank" rel="noreferrer">Manage</a>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+
+  if (compact) {
+    return (
+      <>
+        <button
+          ref={btnRef} type="button" className="gw-v" onClick={toggle} disabled={!canEdit}
+          aria-haspopup="listbox" aria-expanded={open} title={stage ? `${stage.label} · ${shownDef?.label || ''}` : undefined}
+        >
+          <u style={{ background: shownDef?.color || color }} />
+          <span className="el">{shownDef?.label || stage?.label || 'No status'}</span>
+        </button>
+        {popover}
+      </>
+    );
+  }
+
   return (
     <div className="stg-row" data-td="stage" onClick={(e) => e.stopPropagation()}>
       <span className="stg-k">{icon}Stage</span>
@@ -284,142 +441,7 @@ export default function StageStatusRow({
           <span className="stg-parked">{currentDef.label}</span>
         )}
       </div>
-      {open && createPortal(
-        <div
-          ref={popRef}
-          className="stg-pop"
-          style={popStyle}
-          role="dialog"
-          aria-label="Select stage or status"
-          onMouseDown={(e) => e.stopPropagation()}
-          onKeyDown={handleKeyDown}
-        >
-          <div className="stg-pop-search">
-            <svg
-              className="stg-pop-search-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden
-            >
-              <circle cx="11" cy="11" r="8" />
-              <path d="m21 21-4.3-4.3" />
-            </svg>
-            <input
-              ref={searchRef}
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search stages or statuses..."
-              aria-label="Search stages or statuses"
-              className="stg-pop-search-input"
-            />
-            {query && (
-              <button
-                type="button"
-                className="stg-pop-clear"
-                onClick={() => {
-                  setQuery('');
-                  searchRef.current?.focus();
-                }}
-                aria-label="Clear search"
-              >
-                ×
-              </button>
-            )}
-          </div>
-
-          <div className="stg-pop-list" role="listbox">
-            {filteredStages.length === 0 ? (
-              <div className="stg-pop-empty">
-                <div className="stg-pop-empty-icon">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="11" cy="11" r="8" />
-                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                  </svg>
-                </div>
-                <div className="stg-pop-empty-title">No stages or statuses match &ldquo;{query}&rdquo;</div>
-                <div className="stg-pop-empty-sub">Try searching with a different term</div>
-              </div>
-            ) : (
-              filteredStages.map(({ stage: s, statuses: stList }) => {
-                const curStage = s.key === stage?.key;
-                const stageNavId = `stage-${s.key}`;
-                const isStageHighlighted = highlightedIndex >= 0 && navItems[highlightedIndex]?.id === stageNavId;
-
-                return (
-                  <div key={s.key} className="stg-pop-stage-group">
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={curStage}
-                      className="stg-pop-stage-row"
-                      data-nav-id={stageNavId}
-                      data-highlighted={isStageHighlighted || undefined}
-                      onClick={() => pickStage(s.key)}
-                      title={`Set stage to ${s.label}`}
-                    >
-                      <span className="stg-pop-dot" style={{ background: s.color }} />
-                      <span className="stg-pop-stage-name">{s.label}</span>
-                      {curStage && (
-                        <svg className="stg-pop-stage-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                          <path d="m5 12 5 5 9-10" />
-                        </svg>
-                      )}
-                    </button>
-                    <div className="stg-pop-chips">
-                      {stList.map((d) => {
-                        const isStatusActive = d.key === (shownDef?.key || value);
-                        const statusNavId = `status-${d.key}`;
-                        const isStatusHighlighted = highlightedIndex >= 0 && navItems[highlightedIndex]?.id === statusNavId;
-
-                        return (
-                          <button
-                            key={d.key}
-                            type="button"
-                            role="option"
-                            aria-selected={isStatusActive}
-                            className="stg-pop-chip"
-                            data-nav-id={statusNavId}
-                            data-active={isStatusActive || undefined}
-                            data-highlighted={isStatusHighlighted || undefined}
-                            style={{ '--chip-color': d.color || s.color } as React.CSSProperties}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              pickStatus(d.key);
-                            }}
-                            title={d.description || `Set status to ${d.label}`}
-                          >
-                            <span className="stg-pop-chip-dot" style={{ background: d.color || s.color }} />
-                            <span className="stg-pop-chip-name">{d.label}</span>
-                            {isStatusActive && (
-                              <svg className="stg-pop-chip-check" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                                <path d="m5 12 5 5 9-10" />
-                              </svg>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          <div className="stg-pop-foot">
-            <span>Stage group</span>
-            <span className="stg-pop-group">{groupName || 'Workspace default'}</span>
-            {isAdmin && (
-              <a className="stg-pop-manage" href={`${ADMIN_URL}/admin/status-groups`} target="_blank" rel="noreferrer">Manage</a>
-            )}
-          </div>
-        </div>,
-        document.body,
-      )}
+      {popover}
     </div>
   );
 }

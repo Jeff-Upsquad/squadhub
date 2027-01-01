@@ -5,6 +5,7 @@ import { BubbleMenu } from '@tiptap/react/menus';
 import type { Editor, Range } from '@tiptap/core';
 import api from '../../../services/api';
 import { sharedExtensions, SlashCommand, toEmbedSrc, providerOf, type SlashItem } from './blocks/notionExtensions';
+import { askValue } from '../../../components/qx/ask';
 
 // A single-document, Notion-style editor for one page. Content is one Tiptap
 // doc (headings, lists, to-dos, quotes, dividers, inline images and video
@@ -76,10 +77,10 @@ export default function NotionEditor({
     { title: 'Image', icon: '🖼', desc: 'Upload a picture', keywords: 'photo picture upload',
       action: (e, r) => { pendingRange.current = r; e.chain().focus().deleteRange(r).run(); fileRef.current?.click(); } },
     { title: 'Video embed', icon: '▶', desc: 'YouTube, Vimeo, Loom…', keywords: 'youtube vimeo loom video',
-      action: (e, r) => {
-        const url = window.prompt('Paste a YouTube, Vimeo or Loom link');
+      action: async (e, r) => {
         e.chain().focus().deleteRange(r).run();
-        if (!url) return;
+        const url = await askValue({ title: 'Video link', placeholder: 'A YouTube, Vimeo or Loom link', action: 'Embed' });
+        if (!url || e.isDestroyed) return;
         const src = toEmbedSrc(url);
         e.chain().focus().insertContent({ type: 'embed', attrs: { src, provider: providerOf(url) } }).run();
       } },
@@ -155,10 +156,10 @@ export default function NotionEditor({
         <BubbleButton editor={editor} active={editor.isActive('heading', { level: 2 })} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>H2</BubbleButton>
         <BubbleButton editor={editor} active={editor.isActive('bulletList')} onClick={() => editor.chain().focus().toggleBulletList().run()}>•</BubbleButton>
         <BubbleButton editor={editor} active={editor.isActive('blockquote')} onClick={() => editor.chain().focus().toggleBlockquote().run()}>❝</BubbleButton>
-        <BubbleButton editor={editor} active={editor.isActive('link')} onClick={() => {
+        <BubbleButton editor={editor} active={editor.isActive('link')} onClick={async () => {
           const prev = editor.getAttributes('link').href as string | undefined;
-          const url = window.prompt('Link URL', prev || 'https://');
-          if (url === null) return;
+          const url = await askValue({ title: 'Link URL', value: prev || 'https://', placeholder: 'https://', allowEmpty: !!prev });
+          if (url === null || editor.isDestroyed) return;
           if (url === '') editor.chain().focus().unsetLink().run();
           else editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
         }}>🔗</BubbleButton>

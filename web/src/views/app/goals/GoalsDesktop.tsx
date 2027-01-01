@@ -5,8 +5,10 @@ import type { MemberLike } from './GoalIcons';
 import { useGoalActions } from './goalsApi';
 import { goalTabUrl, useGoalsUI } from './goalsStore';
 import { daysBetween, formatDay, PRIORITY_META, STATUS_META, todayKey } from './goalUtils';
-import { GROUPS, type Filter, type GoalGroup, type GroupBy, type Layout } from './GoalsView';
+import { askConfirm } from '../../../components/qx/ask';
+import { EmptyHero, GROUPS, type Filter, type GoalGroup, type GroupBy, type Layout } from './GoalsView';
 import '../../../styles/screens/goals.css';
+import '../../../styles/screens/windows.css';
 
 /** Progress as separate pieces: one per task, up to `max`. */
 export function Segments({ done, total, max = 14 }: { done: number; total: number; max?: number }) {
@@ -56,7 +58,7 @@ function GoalMenu({ goal }: { goal: Goal }) {
             <QMenuItem icon="external" onClick={() => { close(); window.open(goalTabUrl(goal.id), '_blank', 'noopener'); }}>Open in new tab</QMenuItem>
             <QMenuItem icon="trash" danger onClick={() => {
               close();
-              if (window.confirm(`Delete “${goal.name}”? Linked tasks stay where they are.`)) void actions.deleteGoal(goal.id).catch(() => undefined);
+              void askConfirm({ title: `Delete “${goal.name}”?`, body: 'Linked tasks stay where they are.' }).then(async (ok) => { if (ok) await actions.deleteGoal(goal.id); }).catch(() => undefined);
             }}>Delete goal</QMenuItem>
           </>
         )}
@@ -76,6 +78,8 @@ export default function GoalsDesktop(p: {
   onNewProject: () => void; onEditProject: (project: GoalProject) => void;
   /** Loading, error or first-use message shown in place of the goals. */
   notice: ReactNode;
+  /** Set while there are no goals at all: the page then explains how to start. */
+  onFirstGoal?: () => void;
 }) {
   const startCreate = useGoalsUI((s) => s.startCreate);
   const openGoal = useGoalsUI((s) => s.openGoal);
@@ -129,7 +133,7 @@ export default function GoalsDesktop(p: {
             <button type="button" className="pi i" onClick={p.onNewProject}><QIcon n="folder" s={16} />New project</button>
             <button type="button" className="pi k i" onClick={() => startCreate({})}><QIcon n="plus" s={16} w={2.1} />New goal</button>
           </header>
-          {p.notice ?? (
+          {p.onFirstGoal ? <EmptyHero onCreate={p.onFirstGoal} /> : p.notice ?? (
             <>
               <div className="gt">
                 <div>

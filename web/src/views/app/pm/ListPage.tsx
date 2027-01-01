@@ -34,6 +34,7 @@ import { EMPTY_FILTER, deriveAssigneeOptions, deriveTagOptions, filterTasks, typ
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useTaskWorkflowCatalog } from '../../../hooks/useTaskWorkflowCatalog';
 import { statusesFromCatalog } from '../../../lib/stageWorkflow';
+import { askConfirm } from '../../../components/qx/ask';
 
 export default function ListPage({
   listId: propListId,
@@ -249,8 +250,8 @@ export default function ListPage({
     );
   const handleSetDefaultView = (view: ListViewRow) => updateView.mutate({ id: view.id, is_default: true });
   const handleTogglePrivate = (view: ListViewRow) => updateView.mutate({ id: view.id, is_private: !view.is_private });
-  const handleDeleteView = (view: ListViewRow) => {
-    if (!window.confirm(`Delete the "${view.name}" view?`)) return;
+  const handleDeleteView = async (view: ListViewRow) => {
+    if (!(await askConfirm({ title: `Delete the “${view.name}” view?` }))) return;
     deleteView.mutate(view.id);
   };
   const saveView = () => { if (activeView) updateView.mutate({ id: activeView.id, config: workingConfig }); };

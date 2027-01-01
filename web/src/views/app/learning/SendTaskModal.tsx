@@ -3,6 +3,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { LMS_SHARE_USER_TYPES } from '@squadhub/shared';
 import api from '../../../services/api';
+import { showToast } from '../../../components/Toast';
+import { flag, QAvatar, QIcon, QSegments } from '../../../components/qx';
+import QWindow, { QWindowHead } from '../../../components/qx/QWindow';
+import { Prop, QDay, QPick } from '../../../components/qx/WindowFields';
 
 type Lesson = { id: string; title: string; blocks?: any[] };
 interface Props {
@@ -115,7 +119,7 @@ export default function SendTaskModal({ itemId, itemTitle, itemKind, itemTrack, 
     if (mapped.length) setPrincipals(mapped);
   }, [shares, principals.length]);
 
-  const { data: usersRes } = useQuery({
+  const { data: usersRes, isFetching: findingUsers } = useQuery({
     queryKey: ['lms-collab-send-users', q],
     queryFn: () => api.get(`/lms/collab/principals/users?q=${encodeURIComponent(q)}`).then((r) => r.data),
     enabled: tab === 'people',
@@ -152,10 +156,10 @@ export default function SendTaskModal({ itemId, itemTitle, itemKind, itemTrack, 
       }),
     onSuccess: (res: any) => {
       qc.invalidateQueries({ queryKey: ['lms-collab-send-shares', itemId] });
-      alert(`Sent as a task to ${res?.data?.data?.recipientCount ?? 0} ${res?.data?.data?.recipientCount === 1 ? 'person' : 'people'}.`);
+      showToast(`Sent as a task to ${res?.data?.data?.recipientCount ?? 0} ${res?.data?.data?.recipientCount === 1 ? 'person' : 'people'}.`, 'success');
       onClose();
     },
-    onError: (e: any) => alert(e?.response?.data?.error || 'Failed to send'),
+    onError: (e: any) => showToast(e?.response?.data?.error || 'Failed to send', 'error'),
   });
 
   const canSend =
@@ -164,192 +168,97 @@ export default function SendTaskModal({ itemId, itemTitle, itemKind, itemTrack, 
     (scope === 'item' || !!lessonId) &&
     (scope !== 'section' || !!activeHeading);
 
+  const word = isCourse ? 'lesson' : 'page';
+  const Word = isCourse ? 'Lesson' : 'Page';
+  const foundUsers = users.filter((u) => !takenIds.has(`user:${u.id}`)).slice(0, 20);
+  const groups: Principal[] = tab === 'roles'
+    ? roles.map((r) => ({ type: 'role', id: r.id, label: r.name, sub: 'Role', color: r.color || undefined }))
+    : LMS_SHARE_USER_TYPES.map((t) => ({ type: 'user_type', id: t.value, label: t.label, sub: 'User type', color: t.color }));
+  const openGroups = groups.filter((g) => !takenIds.has(`${g.type}:${g.id}`));
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => !send.isPending && onClose()}>
-      <div className="flex max-h-[88vh] w-full max-w-lg flex-col rounded-xl border border-[var(--sh-hair)] bg-[var(--surface)] shadow-[0_12px_32px_rgba(16,24,40,.14)]" onClick={(e) => e.stopPropagation()}>
-        <div className="border-b border-[var(--sh-hair)] px-5 py-4">
-          <h2 className="text-lg font-bold text-[var(--sh-ink)]">Send as task</h2>
-          <p className="mt-0.5 text-[12.5px] text-[var(--sh-ink-3)]">
-            Assign this {kindWord.toLowerCase()} — or part of it — as a trackable task. Recipients get access and a task to complete.
-          </p>
-        </div>
-
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          {/* Scope */}
-          <div>
-            <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-[var(--sh-ink-3)]">What to send</label>
-            <div className="flex flex-wrap gap-1.5">
-              {(['item', 'lesson', 'section'] as Scope[]).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setScope(s)}
-                  className={`rounded-md border px-3 py-1.5 text-[12.5px] font-medium capitalize transition ${
-                    scope === s ? 'border-[var(--sh-ink)] bg-[var(--sh-ink)] text-[var(--sidebar)]' : 'border-[var(--sh-hair)] bg-[var(--surface)] text-[var(--sh-ink-2)] hover:bg-[var(--sh-hair-3)]'
-                  }`}
-                >
-                  {s === 'item' ? `Whole ${kindWord.toLowerCase()}` : s}
-                </button>
-              ))}
-            </div>
+    <QWindow label="Send as task" width={560} onClose={onClose} locked={send.isPending}>
+      <QWindowHead title="Send as task" onClose={() => { if (!send.isPending) onClose(); }} />
+      <div className="gw-l2" style={{ marginTop: 0 }}>What to send</div>
+      <QSegments<Scope> label="What to send" value={scope} onChange={setScope}
+        options={[{ key: 'item', label: `Whole ${kindWord === 'SOP' ? 'SOP' : kindWord.toLowerCase()}` }, { key: 'lesson', label: Word }, { key: 'section', label: 'Section' }]} />
+      <div className="gw-ps" style={{ gridTemplateColumns: 'minmax(0,1fr)', marginTop: 12 }}>
+        {scope !== 'item' && (
+          <Prop label={Word}>
+            <QPick label={Word} value={lessonId || null} placeholder={`Choose a ${word}`} options={lessons.map((l) => ({ key: l.id, label: l.title || 'Untitled' }))}
+              onChange={(id) => { setLessonId(id); setSectionAnchor(''); }} />
+          </Prop>
+        )}
+        {scope === 'section' && headings.length > 0 && (
+          <Prop label="Section">
+            <QPick label="Section" value={sectionAnchor || null} placeholder="Choose a section"
+              options={headings.map((h) => ({ key: h.anchor, label: `${'\u2003'.repeat(Math.max(0, h.level - 1))}${h.label}` }))} onChange={setSectionAnchor} />
+          </Prop>
+        )}
+        <Prop label="Task title"><input type="text" aria-label="Task title" value={effectiveTitle} onChange={(e) => { setTitle(e.target.value); setTitleTouched(true); }} /></Prop>
+        <Prop label="Due date">
+          <div className="gw-dt">
+            <QDay label="Due date" placeholder="No due date" value={dueDate || null} onChange={(day) => setDueDate(day || '')} />
+            {dueDate && <button type="button" className="ic xs" title="Clear due date" aria-label="Clear due date" onClick={() => setDueDate('')}><QIcon n="close" s={13} w={2.2} /></button>}
           </div>
-
-          {(scope === 'lesson' || scope === 'section') && (
-            <div>
-              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-[var(--sh-ink-3)]">
-                {isCourse ? 'Lesson' : 'Page'}
-              </label>
-              <select
-                value={lessonId}
-                onChange={(e) => { setLessonId(e.target.value); setSectionAnchor(''); }}
-                className="w-full rounded-md border border-[var(--sh-hair)] bg-[var(--surface)] px-3 py-2 text-sm focus:border-[var(--sh-ink)] focus:outline-none"
-              >
-                {lessons.map((l) => <option key={l.id} value={l.id}>{l.title}</option>)}
-              </select>
-            </div>
-          )}
-
-          {scope === 'section' && (
-            <div>
-              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-[var(--sh-ink-3)]">Section (heading)</label>
-              {headings.length === 0 ? (
-                <p className="rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
-                  No headings found on this {isCourse ? 'lesson' : 'page'}. Add a heading to send a section, or send the whole {isCourse ? 'lesson' : 'page'}.
-                </p>
-              ) : (
-                <select
-                  value={sectionAnchor}
-                  onChange={(e) => setSectionAnchor(e.target.value)}
-                  className="w-full rounded-md border border-[var(--sh-hair)] bg-[var(--surface)] px-3 py-2 text-sm focus:border-[var(--sh-ink)] focus:outline-none"
-                >
-                  <option value="">— Choose a section —</option>
-                  {headings.map((h) => (
-                    <option key={h.anchor} value={h.anchor}>{'  '.repeat(Math.max(0, h.level - 1))}{h.label}</option>
-                  ))}
-                </select>
-              )}
-            </div>
-          )}
-
-          {/* Title */}
-          <div>
-            <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-[var(--sh-ink-3)]">Task title</label>
-            <input
-              value={effectiveTitle}
-              onChange={(e) => { setTitle(e.target.value); setTitleTouched(true); }}
-              className="w-full rounded-md border border-[var(--sh-hair)] bg-[var(--surface)] px-3 py-2 text-sm focus:border-[var(--sh-ink)] focus:outline-none"
-            />
-          </div>
-
-          {/* Due + auto-resend */}
-          <div className="flex flex-wrap items-end gap-4">
-            <div>
-              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-[var(--sh-ink-3)]">Due date (optional)</label>
-              <input
-                type="date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="rounded-md border border-[var(--sh-hair)] bg-[var(--surface)] px-3 py-2 text-sm focus:border-[var(--sh-ink)] focus:outline-none"
-              />
-            </div>
-            <label className="flex cursor-pointer items-center gap-2 pb-2 text-[12.5px] text-[var(--sh-ink)]">
-              <input type="checkbox" checked={autoResend} onChange={(e) => setAutoResend(e.target.checked)} className="h-4 w-4 accent-[var(--sh-ink)]" />
-              Auto-resend when this content is updated
-            </label>
-          </div>
-
-          {/* Recipients */}
-          <div>
-            <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wider text-[var(--sh-ink-3)]">Send to</label>
-            <div className="mb-2 flex gap-1 rounded-lg bg-[var(--sidebar)] p-1 text-[13px]">
-              <button onClick={() => setTab('people')} className={`flex-1 rounded-md px-3 py-1 font-medium transition ${tab === 'people' ? 'bg-[var(--surface)] text-[var(--sh-ink)] shadow-sm' : 'text-[var(--sh-ink-3)]'}`}>People</button>
-              <button onClick={() => setTab('roles')} className={`flex-1 rounded-md px-3 py-1 font-medium transition ${tab === 'roles' ? 'bg-[var(--surface)] text-[var(--sh-ink)] shadow-sm' : 'text-[var(--sh-ink-3)]'}`}>Roles</button>
-              <button onClick={() => setTab('user_types')} className={`flex-1 rounded-md px-3 py-1 font-medium transition ${tab === 'user_types' ? 'bg-[var(--surface)] text-[var(--sh-ink)] shadow-sm' : 'text-[var(--sh-ink-3)]'}`}>User types</button>
-            </div>
-            {tab === 'people' ? (
-              <>
-                <input
-                  type="search"
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder="Search people by name or email"
-                  className="w-full rounded-md border border-[var(--sh-hair)] bg-[var(--surface)] px-3 py-2 text-sm placeholder-[var(--sh-ink-3)] focus:border-[var(--sh-ink)] focus:outline-none"
-                />
-                {q && (
-                  <ul className="mt-2 max-h-36 overflow-y-auto rounded-md border border-[var(--sh-hair)]">
-                    {users.filter((u) => !takenIds.has(`user:${u.id}`)).slice(0, 20).map((u) => (
-                      <li key={u.id}>
-                        <button type="button" onClick={() => add({ type: 'user', id: u.id, label: u.display_name || u.email || 'Unknown', sub: u.email || undefined })} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[var(--sh-hair-3)]">
-                          <span className="grid h-7 w-7 place-items-center rounded-full bg-[var(--sidebar)] text-[10px] font-semibold text-[var(--sh-ink-2)]">{(u.display_name || u.email || '?').slice(0, 2).toUpperCase()}</span>
-                          <span className="flex-1 truncate text-[var(--sh-ink)]">{u.display_name || u.email}</span>
-                          <span className="text-[11px] text-[var(--sh-ink)]">+ Add</span>
-                        </button>
-                      </li>
-                    ))}
-                    {users.length === 0 && <li className="px-3 py-2 text-[12px] text-[var(--sh-ink-3)]">No people found</li>}
-                  </ul>
-                )}
-              </>
-            ) : tab === 'user_types' ? (
-              <ul className="max-h-36 overflow-y-auto rounded-md border border-[var(--sh-hair)]">
-                {LMS_SHARE_USER_TYPES.filter((t) => !takenIds.has(`user_type:${t.value}`)).map((t) => (
-                  <li key={t.value}>
-                    <button type="button" onClick={() => add({ type: 'user_type', id: t.value, label: t.label, sub: 'User type', color: t.color })} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[var(--sh-hair-3)]">
-                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: t.color }} />
-                      <span className="flex-1 truncate text-[var(--sh-ink)]">{t.label}</span>
-                      <span className="text-[11px] text-[var(--sh-ink)]">+ Add</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <ul className="max-h-36 overflow-y-auto rounded-md border border-[var(--sh-hair)]">
-                {roles.filter((r) => !takenIds.has(`role:${r.id}`)).map((r) => (
-                  <li key={r.id}>
-                    <button type="button" onClick={() => add({ type: 'role', id: r.id, label: r.name, sub: 'Role', color: r.color || undefined })} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[var(--sh-hair-3)]">
-                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: r.color || '#9ca3af' }} />
-                      <span className="flex-1 truncate text-[var(--sh-ink)]">{r.name}</span>
-                      <span className="text-[11px] text-[var(--sh-ink)]">+ Add</span>
-                    </button>
-                  </li>
-                ))}
-                {roles.length === 0 && <li className="px-3 py-2 text-[12px] text-[var(--sh-ink-3)]">No roles</li>}
-              </ul>
-            )}
-
-            {principals.length > 0 && (
-              <ul className="mt-2 space-y-1.5">
-                {principals.map((p, i) => (
-                  <li key={`${p.type}:${p.id}`} className="flex items-center gap-2 rounded-md border border-[var(--sh-hair)] bg-[var(--surface)] px-2.5 py-1.5">
-                    {p.type === 'user' ? (
-                      <span className="grid h-7 w-7 place-items-center rounded-full bg-[var(--sidebar)] text-[10px] font-semibold text-[var(--sh-ink-2)]">{p.label.slice(0, 2).toUpperCase()}</span>
-                    ) : (
-                      <span className="grid h-7 w-7 place-items-center rounded-full" style={{ backgroundColor: (p.color || '#6b7280') + '22' }}>
-                        <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: p.color || '#6b7280' }} />
-                      </span>
-                    )}
-                    <span className="flex-1 truncate">
-                      <span className="block truncate text-sm text-[var(--sh-ink)]">{p.label}</span>
-                      {p.sub && <span className="block truncate text-[11px] text-[var(--sh-ink-3)]">{p.sub}</span>}
-                    </span>
-                    <button onClick={() => remove(i)} className="rounded p-1 text-[var(--sh-ink-3)] hover:bg-[var(--sh-hair-3)] hover:text-red-600" title="Remove">×</button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between border-t border-[var(--sh-hair)] px-5 py-3">
-          <span className="text-[11px] text-[var(--sh-ink-3)]">Roles & user types cover their current & future members.</span>
-          <div className="flex gap-2">
-            <button onClick={onClose} disabled={send.isPending} className="rounded-lg border border-[var(--sh-hair)] bg-[var(--surface)] px-4 py-2 text-sm text-[var(--sh-ink-2)] hover:bg-[var(--sh-hair-3)] disabled:opacity-50">Cancel</button>
-            <button onClick={() => send.mutate()} disabled={!canSend || send.isPending} className="rounded-lg bg-[var(--sh-ink)] px-4 py-2 text-sm font-medium text-[var(--sidebar)] hover:opacity-90 disabled:opacity-50">
-              {send.isPending ? 'Sending…' : 'Send task'}
-            </button>
-          </div>
-        </div>
+        </Prop>
+        <Prop label="Auto-resend">
+          <button type="button" className="gw-tog" role="switch" aria-checked={autoResend} aria-label="Auto-resend when this content is updated" data-on={flag(autoResend)} onClick={() => setAutoResend((v) => !v)} />
+          <span style={{ marginLeft: 12, color: 'var(--dim)' }}>When this content is updated</span>
+        </Prop>
       </div>
-    </div>
+      {scope === 'section' && headings.length === 0 && (
+        <p className="gw-e" role="alert">No headings found on this {word}. Add a heading to send a section, or send the whole {word}.</p>
+      )}
+
+      <div className="gw-l2">Send to</div>
+      <QSegments label="Send to" value={tab} onChange={setTab}
+        options={[{ key: 'people', label: 'People' }, { key: 'roles', label: 'Roles' }, { key: 'user_types', label: 'User types' }]} />
+      {tab === 'people' ? (
+        <div className="mw" style={{ display: 'block', marginTop: 10 }}>
+          <label className="gw-in"><QIcon n="search" s={16} w={2} />
+            <input type="text" aria-label="Search people" placeholder="Search people by name or email" value={q} onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && foundUsers[0] && q && !findingUsers) { const u = foundUsers[0]; add({ type: 'user', id: u.id, label: u.display_name || u.email || 'Unknown', sub: u.email || undefined }); setQ(''); } }} />
+          </label>
+          {q && (
+            <div className="mn l gw-mx" style={{ width: '100%' }}>
+              {foundUsers.map((u) => {
+                const label = u.display_name || u.email || 'Unknown';
+                return (
+                  <button key={u.id} type="button" className="mi" title={u.email || undefined} onClick={() => { add({ type: 'user', id: u.id, label, sub: u.email || undefined }); setQ(''); }}>
+                    <QAvatar small name={label} seed={u.id} /><span className="el" style={{ flex: 1 }}>{label}</span><QIcon n="plus" s={15} w={2} />
+                  </button>
+                );
+              })}
+              {!foundUsers.length && <p className="gw-no">{findingUsers ? 'Searching…' : 'No people found'}</p>}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="gw-add">
+          {openGroups.map((g) => (
+            <button key={g.id} type="button" className="pi i" title={`Add ${g.label}`} onClick={() => add(g)}><u style={{ background: g.color || '#9CA3AF' }} />{g.label}<QIcon n="plus" s={14} w={2} /></button>
+          ))}
+          {!openGroups.length && <p className="gw-no">{groups.length ? 'All added' : 'No roles'}</p>}
+        </div>
+      )}
+      {principals.length > 0 && (
+        <div className="gw-li" style={{ marginTop: 8, maxHeight: 190 }}>
+          {principals.map((p, i) => (
+            <div key={`${p.type}:${p.id}`} className="gw-i" style={{ minHeight: 50 }}>
+              {p.type === 'user' ? <QAvatar small name={p.label} seed={p.id} /> : <u style={{ margin: '0 8px', background: p.color || '#6B7280' }} />}
+              <div><b className="el">{p.label}</b></div>
+              {p.sub && <small>{p.sub}</small>}
+              <button type="button" className="ic sm" title="Remove" aria-label={`Remove ${p.label}`} onClick={() => remove(i)}><QIcon n="close" s={14} w={2} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+      <footer className="gw-f">
+        <span style={{ maxWidth: 300, lineHeight: '18px' }}>Roles &amp; user types cover their current &amp; future members.</span>
+        <button type="button" className="pi" disabled={send.isPending} onClick={onClose}>Cancel</button>
+        <button type="button" className="pi k" disabled={!canSend || send.isPending} onClick={() => send.mutate()}>{send.isPending ? 'Sending…' : 'Send'}</button>
+      </footer>
+    </QWindow>
   );
 }

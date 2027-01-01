@@ -34,6 +34,11 @@ import AddEntrySplitButton from './AddEntrySplitButton';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useQueryClient } from '@tanstack/react-query';
 import { useGoalsData } from '../goals/goalsApi';
+import { flag, QAvatar, QIcon, QMenu, QMenuItem } from '../../../components/qx';
+import { OPEN_MENU } from '../../../components/qx/QWindow';
+import { askConfirm } from '../../../components/qx/ask';
+import { InView, PickerLayer, Prop, QDayRange, QPeople, QPick, QPriority } from '../../../components/qx/WindowFields';
+import '../../../styles/screens/windows.css';
 
 /* -------------------------------------------------------------------------- */
 /* Helpers (duplicated from TaskDetailPanel — keep in sync if they change)    */
@@ -464,6 +469,11 @@ export default function TaskCreatePanel({
   const captureTimerSeconds = () => draft.timer_seconds + (draftTimerStartedAt == null ? 0 : Math.max(0, Math.floor((Date.now() - draftTimerStartedAt) / 1000)));
   const loggedMinutes = draft.logged_time.trim() ? parseDuration(draft.logged_time) : 0;
   const invalidLoggedTime = loggedMinutes == null || loggedMinutes < 0 || loggedMinutes > 525600;
+  // What is typed in the desktop Estimate field; null while it just shows the saved value.
+  const [estimateText, setEstimateText] = useState<string | null>(null);
+  const typedEstimate = estimateText?.trim() ? parseDuration(estimateText) : null;
+  const invalidEstimate = !!estimateText?.trim() && !(typedEstimate && typedEstimate > 0);
+  const [problem, setProblem] = useState('');
   const invalidWorkRange = !!(draft.work_date && draft.work_end_date && Date.parse(draft.work_end_date) < Date.parse(draft.work_date));
 
 
@@ -541,27 +551,6 @@ export default function TaskCreatePanel({
     }
     justOpenedDraftSubtaskRef.current = false;
   }, [newSubtaskTitle !== null]);
-  // Desktop collapsibles — v3 parity with TaskDetailPanel: collapsible Details
-  // card + collapsible tray sections. Mobile keeps the legacy open layout.
-  const [detailsCollapsed, setDetailsCollapsed] = useState(false);
-  const [collapsedSecs, setCollapsedSecs] = useState<Record<string, boolean>>({});
-  const toggleSec = (key: string) => setCollapsedSecs((prev) => ({ ...prev, [key]: !prev[key] }));
-  const secOpen = (key: string) => isMobile || !collapsedSecs[key];
-  const secToggle = (key: string, title: string) => (
-    <button
-      type="button"
-      className="td-sec-toggle"
-      data-open={secOpen(key) ? 'true' : undefined}
-      aria-expanded={secOpen(key)}
-      onClick={() => toggleSec(key)}
-    >
-      <svg className="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        <path d="m6 9 6 6 6-6" />
-      </svg>
-      <span className="title">{title}</span>
-    </button>
-  );
-
   const defaultTypeApplied = useRef(false);
   // Default task type, once the list of types is available or when container default changes.
   useEffect(() => {
@@ -610,6 +599,7 @@ export default function TaskCreatePanel({
     && !!effectiveListId
     && !submitting
     && !invalidLoggedTime
+    && !invalidEstimate
     && !invalidWorkRange
     && (!isDesignTask || draft.description.trim().length > 0);
 
@@ -657,14 +647,15 @@ export default function TaskCreatePanel({
   // Escape to close — ignore when focus is in an editable element
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      // Menus, pickers and questions in front take the first Escape.
+      if (e.key !== 'Escape' || document.querySelector(`${OPEN_MENU}, .qx-win`)) return;
       const el = document.activeElement as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
       handleCloseRef.current();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
   const handleSubmit = async () => {
@@ -883,7 +874,6 @@ export default function TaskCreatePanel({
 
   const startDraftSubtask = (e?: React.SyntheticEvent) => {
     e?.preventDefault();
-    setCollapsedSecs((prev) => ({ ...prev, subtasks: false }));
     const lastSection = draft.subtaskSections.at(-1);
     setNewSubtaskSectionId(lastSection?.id || null);
     justOpenedDraftSubtaskRef.current = true;
@@ -930,7 +920,6 @@ export default function TaskCreatePanel({
 
   const startDraftChecklistItem = (e?: React.SyntheticEvent) => {
     e?.preventDefault();
-    setCollapsedSecs((prev) => ({ ...prev, checklist: false }));
     const existing = draft.checklists.at(-1);
     if (existing) {
       focusDraftChecklistItem(existing.id);
@@ -975,6 +964,438 @@ export default function TaskCreatePanel({
 
   const { dragActive: panelDragActive, panelHandlers } = usePanelFileDrop(addDraftFiles);
 
+  const pickType = (t: { id: string; key: string }) => {
+    if (t.key === 'meeting') {
+      openMeetingPanel({ initialTitle: draft.title, listId: effectiveListId });
+      onClose();
+      return;
+    }
+    setDraft((d) => ({ ...d, task_type_id: t.id }));
+  };
+  const deleteChecklist = async (cl: DraftChecklist) => {
+    if (await askConfirm({ title: `Delete checklist “${cl.title}”?` })) removeDraftChecklist(cl.id);
+  };
+
+  if (!isMobile) {
+    const kind = isDesignTask ? (isVideoTask ? 'video task' : 'design task') : 'task';
+    const running = draftTimerStartedAt != null;
+    const two = (n: number) => String(n).padStart(2, '0');
+    const clock = `${two(Math.floor(draftTimerSeconds / 3600))}:${two(Math.floor(draftTimerSeconds / 60) % 60)}:${two(draftTimerSeconds % 60)}`;
+    // Says what is missing instead of leaving a dead button.
+    const submit = () => {
+      if (submitting) return;
+      const missing = !draft.title.trim() ? 'Give your task a title'
+        : !effectiveListId ? 'Choose a list for this task'
+          : isDesignTask && !draft.description.trim() ? 'Write the brief for this task'
+            : '';
+      setProblem(missing);
+      if (canSubmit) void handleSubmit();
+    };
+    const grow = (el: HTMLTextAreaElement) => {
+      el.style.height = 'auto';
+      el.style.height = `${Math.max(56, Math.min(el.scrollHeight, 260))}px`;
+    };
+    const where = (
+      <>
+        <u style={{ background: effectiveSpaceColor || 'var(--dim)' }} />
+        {effectiveListName && <i className="el">{[effectiveSpaceName, effectiveFolderName].filter(Boolean).join(' › ')} ›</i>}
+        <span className="el">{effectiveListName || effectiveSpaceName || 'Choose list'}</span>
+      </>
+    );
+    const wantedGoals = goalSearch.trim().toLowerCase();
+    const shownGoals = [...goals.filter((g) => g.status !== 'achieved'), ...goals.filter((g) => g.status === 'achieved')]
+      .filter((g) => !wantedGoals || g.name.toLowerCase().includes(wantedGoals));
+    const items = draft.checklists.flatMap((c) => c.items);
+    const subtaskRow = (st: DraftSubtask) => (
+      <div key={st.id} className="gw-row">
+        <i /><span className="el">{st.title}</span>
+        <button type="button" className="ic sm" title="Remove" aria-label="Remove subtask" onClick={() => removeDraftSubtask(st.id)}><QIcon n="close" s={14} w={2} /></button>
+      </div>
+    );
+    // Keeps the typing field focused, so its text is added before a new row opens.
+    const keepFocus = (e: React.MouseEvent) => e.preventDefault();
+
+    return (
+      <div className="qx qx-task">
+        <div className="gw-sh" onClick={handleClose} />
+        <section
+          className="gw gw-pn" role="dialog" aria-modal="true" aria-label={`New ${kind}`} {...panelHandlers}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
+        >
+          {panelDragActive && <div className="gw-drop" aria-hidden>Drop files to attach</div>}
+          <header className="gw-hd">
+            {pickable && workspaceId ? (
+              <ListPickerCombobox
+                className="gw-pick gw-where"
+                workspaceId={workspaceId}
+                selectedListId={selectedListId}
+                selectedListName={effectiveListName}
+                selectedSpaceColor={effectiveSpaceColor}
+                initialSpaceId={selectedSpaceId}
+                onChange={(newListId, newSpaceId) => {
+                  userPickedRef.current = true;
+                  setProblem('');
+                  setSelectedListId(newListId);
+                  setSelectedSpaceId(newSpaceId);
+                }}
+                renderTrigger={({ open, toggle }) => (
+                  <button type="button" className="gw-pj" title="Choose a list" aria-expanded={open} onClick={toggle}>{where}<QIcon n="down" s={13} w={2.3} /></button>
+                )}
+              />
+            ) : effectiveSpaceName ? <div className="gw-pj fixed-list">{where}</div> : null}
+            <span />
+            <button type="button" className="ic" aria-pressed={focusOnCreate} onClick={() => setFocusOnCreate((v) => !v)}
+              title={focusOnCreate ? 'Will be focused for today — click to remove' : 'Focus today'} aria-label="Focus today"><QIcon n="star" s={18} fill={focusOnCreate} /></button>
+            <button type="button" className="pi i" data-on={flag(running)} disabled={submitting}
+              title={running ? 'Pause timer · keeps running after you create the task' : 'Keeps running after you create the task'}
+              aria-label={running ? 'Pause timer' : 'Start timer'}
+              onClick={() => {
+                if (running) {
+                  setDraft((d) => ({ ...d, timer_seconds: captureTimerSeconds() }));
+                  setDraftTimerStartedAt(null);
+                } else {
+                  const now = Date.now(); setTimerNow(now); setDraftTimerStartedAt(now);
+                }
+              }}>
+              <QIcon n={running ? 'pause' : 'play'} s={13} />
+              {running || draftTimerSeconds > 0 ? <span className="gw-num">{clock}</span> : 'Start timer'}
+            </button>
+            <button type="button" className="ic" title="Discard" aria-label="Discard" disabled={submitting} onClick={() => {
+              if (initialDraft?._draftId) {
+                useDraftTaskStore.getState().removeDraft(initialDraft._draftId);
+                showToast('Draft deleted');
+              }
+              onClose();
+            }}><QIcon n="trash" s={17} /></button>
+            <button type="button" className="ic" title="Close" aria-label="Close" onClick={handleClose}><QIcon n="close" s={17} w={2} /></button>
+          </header>
+
+          <div className="gw-bd">
+            <div className="gw-tr">
+              <i />
+              <div>
+                <input type="text" autoFocus className="gw-t" aria-label="Task title" placeholder="Task title" value={draft.title}
+                  onChange={(e) => { setProblem(''); setDraft((d) => ({ ...d, title: e.target.value })); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && canSubmit) { e.preventDefault(); void handleSubmit(); } }} />
+                {!isDesignTask && (
+                  <textarea className="gw-d" aria-label="Description" placeholder="Add a description…" value={draft.description}
+                    onChange={(e) => { setDraft((d) => ({ ...d, description: e.target.value })); grow(e.target); }} />
+                )}
+              </div>
+            </div>
+
+            <div className="gw-pick gw-old">
+              <ReminderFields title={draft.title} reminder={currentType?.key === 'reminders'} due={draft.due_date}
+                onDetect={(due) => setDraft((d) => ({ ...d, task_type_id: taskTypes?.find((t) => t.key === 'reminders')?.id || d.task_type_id, ...(due ? { due_date: due } : {}) }))}
+                onDue={(due) => setDraft((d) => ({ ...d, due_date: due }))} />
+            </div>
+
+            <div className="gw-ps">
+              <Prop label="Status">
+                <StageStatusRow compact defs={taskCatalog} value={draft.status} groupName={taskCatalogGroup?.name}
+                  onChange={(key) => setDraft((d) => ({ ...d, status: key }))} />
+              </Prop>
+              <Prop label="Priority"><QPriority value={draft.priority} title={draft.title} onChange={(priority) => setDraft((d) => ({ ...d, priority }))} /></Prop>
+              <Prop label="Assignees">
+                {needsListForAssignee
+                  ? <button type="button" className="gw-v" data-e="true" onClick={() => showToast('Select a list or folder to add assignee')}>Assign people</button>
+                  : (
+                    <QPeople value={draft.assignee_ids} me={currentUser?.id} onChange={(assignee_ids) => setDraft((d) => ({ ...d, assignee_ids }))}
+                      people={assignableUsers.map((u) => ({ id: u.id, name: u.display_name || u.email || 'Someone', email: u.email, url: u.avatar_url }))} />
+                  )}
+              </Prop>
+              {!isDesignTask && !!taskTypes?.length ? (
+                <Prop label="Task type">
+                  <TaskTypeDropdown taskTypes={taskTypes} current={currentType} onChange={pickType} layerClassName="qx gw-pick"
+                    trigger={<button type="button" className="gw-v" data-e={flag(!currentType)}><span className="el">{currentType?.name || 'Choose a type'}</span></button>} />
+                </Prop>
+              ) : <Prop label="Task type"><span className="gw-tv">{isDesignTask ? (isVideoTask ? 'Video edit' : 'Design') : '–'}</span></Prop>}
+              {currentType?.key === 'work_block' && (
+                <Prop label="Block" wide>
+                  <div className="gw-wb">
+                    <input type="time" aria-label="Block starts" value={wbStartTime} onChange={(e) => setWbStartTime(e.target.value)} />
+                    <QIcon n="move" s={14} w={1.9} />
+                    <input type="time" aria-label="Block ends" value={wbEndTime} onChange={(e) => setWbEndTime(e.target.value)} />
+                    <QPick label="Block repeats" value={wbRecurrence.kind}
+                      options={[
+                        { key: 'none', label: 'Does not repeat' }, { key: 'daily', label: 'Every day' }, { key: 'weekdays', label: 'Every weekday' },
+                        { key: 'weekly', label: 'Weekly on…' }, { key: 'monthly', label: 'Monthly' },
+                      ]}
+                      onChange={(next) => setWbRecurrence((r) => ({
+                        ...r,
+                        kind: next,
+                        weekdays: next === 'weekly' ? r.weekdays ?? [1] : undefined,
+                        day_of_month: next === 'monthly' ? r.day_of_month ?? 1 : undefined,
+                      }))} />
+                    {wbRecurrence.kind === 'weekly' && ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((day, idx) => {
+                      const on = wbRecurrence.weekdays?.includes(idx) ?? false;
+                      return (
+                        <button key={day} type="button" className="gw-day" title={day} aria-label={day} aria-pressed={on} data-on={flag(on)}
+                          onClick={() => setWbRecurrence((r) => {
+                            const days = new Set(r.weekdays || []);
+                            if (!days.delete(idx)) days.add(idx);
+                            return { ...r, weekdays: [...days].sort() };
+                          })}>{day[0]}</button>
+                      );
+                    })}
+                    {wbRecurrence.kind === 'monthly' && (
+                      <input type="number" min={1} max={28} title="Day of the month" aria-label="Day of the month" value={wbRecurrence.day_of_month ?? 1}
+                        onChange={(e) => setWbRecurrence((r) => ({ ...r, day_of_month: Math.max(1, Math.min(28, parseInt(e.target.value, 10) || 1)) }))} />
+                    )}
+                  </div>
+                </Prop>
+              )}
+              <Prop label="Work dates" wide>
+                <QDayRange time start={draft.work_date} end={draft.work_end_date} startText="Start date" endText="End date"
+                  startLabel="Work start" endLabel="Work end" clearLabel="Clear work dates"
+                  onChange={(work_date, work_end_date) => setDraft((d) => ({ ...d, work_date, work_end_date }))} />
+              </Prop>
+              <Prop label="Start and due" wide>
+                <QDayRange time start={draft.start_date} end={draft.due_date} startText="Start date" endText="Due date"
+                  startLabel="Start" endLabel="Due" clearLabel="Clear start and due dates" late={!!draft.due_date && dueInfo.accent}
+                  onChange={(start_date, due_date) => setDraft((d) => ({ ...d, start_date, due_date }))} />
+              </Prop>
+              <Prop label="Estimate">
+                <input type="text" aria-label="Time estimate" placeholder="e.g. 1h 30m" aria-invalid={invalidEstimate} list="gw-estimates"
+                  value={estimateText ?? (draft.time_estimate ? formatDuration(draft.time_estimate) : '')}
+                  onChange={(e) => {
+                    const mins = e.target.value.trim() ? parseDuration(e.target.value) : null;
+                    setEstimateText(e.target.value);
+                    setDraft((d) => ({ ...d, time_estimate: mins && mins > 0 ? mins : null }));
+                  }}
+                  onBlur={() => { if (!invalidEstimate) setEstimateText(null); }} />
+                <datalist id="gw-estimates">{[15, 30, 60, 120, 240, 480].map((m) => <option key={m} value={formatDuration(m)} />)}</datalist>
+              </Prop>
+              <Prop label="Time logged">
+                <input type="text" aria-label="Time logged" placeholder="e.g. 20m" value={draft.logged_time} disabled={submitting} aria-invalid={invalidLoggedTime}
+                  onChange={(e) => setDraft((d) => ({ ...d, logged_time: e.target.value }))} />
+              </Prop>
+              <Prop label="Repeat">
+                <button type="button" className="gw-v" data-e={flag(!draft.recurrence)} aria-expanded={repeatOpen}
+                  onClick={(e) => { setRepeatAnchor(e.currentTarget.getBoundingClientRect()); setRepeatOpen(true); }}>
+                  <span className="el">{draft.recurrence ? describeTaskRecurrence(draft.recurrence) : 'Does not repeat'}</span>
+                </button>
+              </Prop>
+              <Prop label="Goal">
+                <QMenu left onOpenChange={() => setGoalSearch('')} trigger={(t) => (
+                  <button type="button" className="gw-v" data-e={flag(!selectedGoals.length)} style={{ maxWidth: 232 }}
+                    title={selectedGoals.map((g) => g.name).join(', ') || undefined} {...t}>
+                    <span className="el">{selectedGoals[0]?.name || 'No goal'}</span>
+                    {selectedGoals.length > 1 && <span>+{selectedGoals.length - 1}</span>}
+                  </button>
+                )}>
+                  <InView />
+                  <label className="gw-sr"><QIcon n="search" s={15} w={2} /><input autoFocus aria-label="Find a goal" placeholder="Find a goal" value={goalSearch} onChange={(e) => setGoalSearch(e.target.value)} /></label>
+                  <div className="gw-mx">
+                    {shownGoals.map((g) => {
+                      const project = goalProjects.get(g.project_id);
+                      const on = (draft.goal_ids || []).includes(g.id);
+                      return (
+                        <button key={g.id} type="button" className="mi" role="checkbox" aria-checked={on}
+                          onClick={() => setDraft((d) => ({ ...d, goal_ids: on ? d.goal_ids.filter((id) => id !== g.id) : [...(d.goal_ids || []), g.id] }))}>
+                          <u style={{ background: project?.color || '#7C5CFF' }} />
+                          <span className="gw-two" style={{ flex: 1 }}><b className="el">{g.name}</b><small className="el">{project?.name || 'Goal'}{g.status === 'achieved' ? ' · achieved' : ''}</small></span>
+                          <i className="gw-ck" data-on={flag(on)}><QIcon n="check" s={12} w={3} /></i>
+                        </button>
+                      );
+                    })}
+                    {!shownGoals.length && <p className="gw-no">{goals.length ? 'No goals match' : 'No goals yet. Create one in Goals first.'}</p>}
+                  </div>
+                  {(draft.goal_ids || []).length > 0 && <><hr /><QMenuItem onClick={() => setDraft((d) => ({ ...d, goal_ids: [] }))}>Clear {draft.goal_ids.length} selected</QMenuItem></>}
+                </QMenu>
+              </Prop>
+              <Prop label="Labels">
+                <div className="gw-lb">
+                  {draftLabels.map((t) => (
+                    <span key={t.id}>{t.color && <u style={{ background: t.color }} />}{t.name}
+                      <button type="button" title="Remove" aria-label={`Remove ${t.name}`} onClick={() => setDraftLabels((l) => l.filter((x) => x.id !== t.id))}><QIcon n="close" s={10} w={2.6} /></button></span>
+                  ))}
+                  <button type="button" className="gw-v" data-e="true" disabled={!effectiveListId} title={effectiveListId ? 'Add labels' : 'Pick a list to see its labels'}
+                    onClick={(e) => { setLabelAnchor(e.currentTarget.getBoundingClientRect()); setLabelPickerOpen(true); }}>
+                    {!effectiveListId ? 'Pick a list' : draftLabels.length ? <QIcon n="plus" s={14} w={2} /> : 'Add labels…'}
+                  </button>
+                </div>
+              </Prop>
+              <Prop label="Reporter">
+                {currentUser ? (
+                  <>
+                    <QAvatar small name={currentUser.display_name || currentUser.email || ''} seed={currentUser.id} url={currentUser.avatar_url} />
+                    <span className="el" style={{ marginLeft: 8, fontWeight: 600 }}>{currentUser.display_name || currentUser.email}</span>
+                  </>
+                ) : <span className="gw-tv">–</span>}
+              </Prop>
+            </div>
+            {invalidWorkRange && <p className="gw-e" role="alert">Work end date must be on or after work start date.</p>}
+            {(invalidLoggedTime || (invalidEstimate && estimateText)) && <p className="gw-e" role="alert">Enter a positive duration, e.g. 30m or 1h.</p>}
+
+            {isDesignTask && (
+              <section className="gw-cd gw-pick gw-brief">
+                <header><h3>{isVideoTask ? 'Video editing brief' : 'Design details'}</h3></header>
+                <div className="td-design-form">
+                  <div className="td-field td-brief-field">
+                    <div className="td-field-label"><span className="lbl">Brief<span className="req">*</span></span></div>
+                    <textarea rows={4} className="td-input-shell" aria-label="Brief" value={draft.description}
+                      placeholder={isVideoTask
+                        ? 'Describe the video — goal, story, tone, and what a great result looks like.'
+                        : 'Describe what you want — goals, context, and what success looks like.'}
+                      onChange={(e) => { setProblem(''); setDraft((d) => ({ ...d, description: e.target.value })); }} />
+                    <span className="td-field-hint">The most important part — the clearer the brief, the better the result.</span>
+                    <VoiceNoteRecorder onAddFile={(f) => addDraftFiles([f])} />
+                  </div>
+                  {designFieldGroups.map((group) => (
+                    <div key={group[0].id} className={group.length === 2 ? 'td-field-pair' : undefined}>
+                      {group.map((field) => (
+                        <DesignFieldRow key={field.id} field={field} value={designCustom[field.key]} otherValue={designCustom[`${field.key}_other`]}
+                          onChange={(v) => setDesignField(field.key, v)} onOtherChange={(v) => setDesignField(`${field.key}_other`, v)} />
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            <section className="gw-cd">
+              <header>
+                <h3>Subtasks</h3><em>{draft.subtasks.length || ''}</em>
+                <button type="button" className="gw-tx" onMouseDown={keepFocus} onClick={() => {
+                  if (newSubtaskTitle !== null) { if (newSubtaskTitle.trim()) addDraftSubtask(newSubtaskTitle, true); subtaskInputRef.current?.focus(); } else startDraftSubtask();
+                }}><QIcon n="plus" s={15} w={2} />Add subtask</button>
+                <QMenu trigger={(t) => <button type="button" className="ic sm" title="More" aria-label="More subtask options" {...t}><QIcon n="down" s={14} w={2.2} /></button>}>
+                  {(close) => <QMenuItem icon="plus" onClick={() => { close(); setNewSubtaskTitle(null); setNewSubtaskSectionTitle(''); }}>Create subtask section</QMenuItem>}
+                </QMenu>
+              </header>
+              {draft.subtasks.filter((st) => !st.section_id).map(subtaskRow)}
+              {draft.subtaskSections.map((section) => (
+                <div key={section.id}>
+                  <h4>{section.title}
+                    <button type="button" className="ic xs" title="Remove section, keep its subtasks" aria-label={`Remove section ${section.title}`} onClick={() => {
+                      setNewSubtaskSectionId((id) => (id === section.id ? null : id));
+                      setDraft((d) => ({
+                        ...d,
+                        subtaskSections: d.subtaskSections.filter((x) => x.id !== section.id),
+                        subtasks: d.subtasks.map((st) => (st.section_id === section.id ? { ...st, section_id: null } : st)),
+                      }));
+                    }}><QIcon n="close" s={13} w={2} /></button>
+                  </h4>
+                  {draft.subtasks.filter((st) => st.section_id === section.id).map(subtaskRow)}
+                </div>
+              ))}
+              {newSubtaskSectionTitle !== null && (
+                <div className="gw-row">
+                  <QIcon n="plus" s={16} w={2} />
+                  <input type="text" autoFocus aria-label="New section" placeholder="Section name, Enter to create" value={newSubtaskSectionTitle}
+                    onChange={(e) => setNewSubtaskSectionTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') e.currentTarget.dataset.cancel = 'true';
+                      if (e.key === 'Escape' || (e.key === 'Enter' && !e.metaKey && !e.ctrlKey)) { e.preventDefault(); e.currentTarget.blur(); }
+                    }}
+                    onBlur={(e) => { if (e.currentTarget.dataset.cancel) setNewSubtaskSectionTitle(null); else addDraftSubtaskSection(newSubtaskSectionTitle); }} />
+                </div>
+              )}
+              {newSubtaskTitle !== null && (
+                <div className="gw-row">
+                  <QIcon n="plus" s={16} w={2} />
+                  <input ref={subtaskInputRef} type="text" autoFocus aria-label="New subtask" placeholder="Subtask title, Enter to add" value={newSubtaskTitle}
+                    onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); addDraftSubtask(newSubtaskTitle, true); }
+                      if (e.key === 'Escape') { e.stopPropagation(); setNewSubtaskTitle(null); }
+                    }}
+                    onBlur={() => { if (!justOpenedDraftSubtaskRef.current) addDraftSubtask(newSubtaskTitle, false); }} />
+                </div>
+              )}
+            </section>
+
+            <section className="gw-cd">
+              <header>
+                <h3>Checklist</h3><em>{items.length ? `${items.filter((i) => i.is_done).length}/${items.length}` : ''}</em>
+                <button type="button" className="gw-tx" onMouseDown={keepFocus} onClick={() => startDraftChecklistItem()}><QIcon n="plus" s={15} w={2} />Add checklist</button>
+                <QMenu trigger={(t) => <button type="button" className="ic sm" title="More" aria-label="More checklist options" {...t}><QIcon n="down" s={14} w={2.2} /></button>}>
+                  {(close) => <QMenuItem icon="plus" onClick={() => { close(); setNewChecklistTitle(''); }}>Create checklist section</QMenuItem>}
+                </QMenu>
+              </header>
+              {draft.checklists.map((cl) => (
+                <div key={cl.id}>
+                  <h4>{cl.title}<button type="button" className="ic xs" title="Delete checklist" aria-label={`Delete checklist ${cl.title}`} onClick={() => void deleteChecklist(cl)}><QIcon n="trash" s={14} /></button></h4>
+                  {cl.items.map((item) => (
+                    <div key={item.id} className="gw-row">
+                      <button type="button" className="gw-bx" role="checkbox" aria-checked={item.is_done} aria-label={item.content} data-on={flag(item.is_done)}
+                        onClick={() => toggleDraftChecklistItem(cl.id, item.id)}><QIcon n="check" s={13} w={2.8} /></button>
+                      <span className="el" data-done={flag(item.is_done)}>{item.content}</span>
+                      <button type="button" className="ic sm" title="Remove" aria-label="Remove item" onClick={() => removeDraftChecklistItem(cl.id, item.id)}><QIcon n="close" s={14} w={2} /></button>
+                    </div>
+                  ))}
+                  <div className="gw-row">
+                    <QIcon n="plus" s={16} w={2} />
+                    <input ref={(node) => { checklistInputRefs.current[cl.id] = node; }} type="text" aria-label={`Add item to ${cl.title}`} placeholder="Add item" value={newItemDrafts[cl.id] || ''}
+                      onChange={(e) => setNewItemDrafts((prev) => ({ ...prev, [cl.id]: e.target.value }))}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); addDraftChecklistItem(cl.id, newItemDrafts[cl.id] || ''); } }} />
+                  </div>
+                </div>
+              ))}
+              {newChecklistTitle !== null && (
+                <div className="gw-row">
+                  <QIcon n="plus" s={16} w={2} />
+                  <input type="text" autoFocus aria-label="New checklist" placeholder="Checklist name, Enter to create" value={newChecklistTitle}
+                    onChange={(e) => setNewChecklistTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.currentTarget.blur(); }
+                      if (e.key === 'Escape') setNewChecklistTitle(null);
+                    }}
+                    onBlur={() => addDraftChecklist(newChecklistTitle)} />
+                </div>
+              )}
+            </section>
+
+            {draft.pendingFiles.length > 0 && (
+              <section className="gw-cd">
+                <header><h3>Files</h3><em>{draft.pendingFiles.length}</em></header>
+                {draft.pendingFiles.map((df) => (
+                  <div key={df.id} className="gw-row">
+                    <QIcon n="doc" s={17} />
+                    <span className="gw-two"><b className="el">{df.file.name}</b><small>{formatSize(df.file.size)} · Uploads after the task is created</small></span>
+                    <button type="button" className="ic sm" title="Remove" aria-label={`Remove ${df.file.name}`} onClick={() => removeDraftFile(df.id)}><QIcon n="close" s={14} w={2} /></button>
+                  </div>
+                ))}
+              </section>
+            )}
+            <button type="button" className="gw-dz" title="Up to 100 MB each" data-on={flag(dragOver)} onClick={() => filePickerRef.current?.click()}
+              onDragEnter={(e) => { e.preventDefault(); e.stopPropagation(); }}
+              onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setDragOver(true); }}
+              onDragLeave={(e) => { e.stopPropagation(); setDragOver(false); }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setDragOver(false);
+                if (e.dataTransfer.files?.length) addDraftFiles(e.dataTransfer.files);
+              }}>
+              <QIcon n="upload" s={17} w={1.8} />Drop files here or click to upload
+            </button>
+            <input ref={filePickerRef} type="file" multiple hidden onChange={(e) => {
+              if (e.target.files?.length) addDraftFiles(e.target.files);
+              e.target.value = '';
+            }} />
+          </div>
+
+          <footer className="gw-f">
+            {problem ? <span className="gw-e" role="alert">{problem}</span> : <span><i className="gw-k">⌘</i><i className="gw-k">↵</i>to create</span>}
+            <button type="button" className="pi" onClick={handleClose}>Cancel</button>
+            <button type="button" className="pi k" disabled={submitting || invalidLoggedTime || invalidEstimate || invalidWorkRange} onClick={submit}>{submitting ? 'Creating…' : `Create ${kind}`}</button>
+          </footer>
+        </section>
+
+        {repeatOpen && (
+          <PickerLayer><RepeatPicker anchorRect={repeatAnchor} value={draft.recurrence} onClose={() => setRepeatOpen(false)}
+            onChange={(recurrence) => setDraft((d) => ({ ...d, recurrence }))} /></PickerLayer>
+        )}
+        {labelPickerOpen && effectiveListId && (
+          <PickerLayer><LabelPicker listId={effectiveListId} attachedTagIds={draftLabels.map((t) => t.id)} anchorRect={labelAnchor} onClose={() => setLabelPickerOpen(false)}
+            onDraftToggle={(tag) => setDraftLabels((prev) => (prev.some((t) => t.id === tag.id) ? prev.filter((t) => t.id !== tag.id) : [...prev, tag]))} /></PickerLayer>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-[90]">
       {/* Backdrop */}
@@ -987,16 +1408,16 @@ export default function TaskCreatePanel({
         onClick={handleClose}
       />
 
-      {/* Floating drawer — td-compact on desktop for v3 parity with TaskDetailPanel */}
+      {/* Full-screen drawer */}
       <aside
         onClick={(e) => e.stopPropagation()}
         {...panelHandlers}
-        className={`td-panel td-panel-luma apple td-shell absolute flex flex-col${isMobile ? '' : ' td-compact'}`}
-        data-mobile={isMobile ? 'true' : undefined}
+        className="td-panel td-panel-luma apple td-shell absolute flex flex-col"
+        data-mobile="true"
         style={{
           background: 'var(--surface)',
           transform: mounted ? 'translateX(0)' : 'translateX(calc(100% + 24px))',
-          transition: isMobile ? 'none' : 'transform .42s cubic-bezier(0.23, 1, 0.32, 1), opacity .3s ease',
+          transition: 'none',
           opacity: mounted ? 1 : 0,
         }}
       >
@@ -1213,76 +1634,7 @@ export default function TaskCreatePanel({
             </div>
           )}
 
-          {/* Assignee — desktop: v3 compact row (chip + dashed "+" + Assign to me).
-              Mobile keeps the legacy full-width bar. */}
-          {!isMobile ? (
-            <div className="td-assignee-row">
-              <span className="k">{META_ICONS.Assignee}Assignee</span>
-              <div className="v">
-                {draft.assignee_ids.length > 0 ? (
-                  <button
-                    type="button"
-                    className="td-assignee-chip"
-                    onClick={(e) => {
-                      if (needsListForAssignee) { showToast('Select a list or folder to add assignee'); return; }
-                      setAssigneeAnchorRect((e.currentTarget as HTMLElement).getBoundingClientRect());
-                      setAssigneePickerOpen(v => !v);
-                    }}
-                  >
-                    <span className="avs">
-                      {draft.assignee_ids.slice(0, 3).map((id) => {
-                        const u = assignableMap.get(id);
-                        return (
-                          <span
-                            key={id}
-                            className="av"
-                            style={{ background: avatarColor(id) }}
-                            title={u?.display_name || u?.email}
-                          >
-                            {initialOf(u?.display_name)}
-                          </span>
-                        );
-                      })}
-                    </span>
-                    <span className="name">
-                      {draft.assignee_ids.length === 1
-                        ? (assignableMap.get(draft.assignee_ids[0])?.display_name || '1 assignee')
-                        : `${draft.assignee_ids.length} assignees`}
-                    </span>
-                  </button>
-                ) : (
-                  <span className="td-assignee-none">{needsListForAssignee ? 'Select a list or folder to add assignee' : 'Unassigned'}</span>
-                )}
-                <button
-                  type="button"
-                  className="td-assignee-add"
-                  title={draft.assignee_ids.length > 0 ? 'Change assignees' : 'Assign someone'}
-                  aria-label={draft.assignee_ids.length > 0 ? 'Change assignees' : 'Assign someone'}
-                  onClick={(e) => {
-                    if (needsListForAssignee) { showToast('Select a list or folder to add assignee'); return; }
-                    setAssigneeAnchorRect((e.currentTarget as HTMLElement).getBoundingClientRect());
-                    setAssigneePickerOpen(v => !v);
-                  }}
-                >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                </button>
-                {draft.assignee_ids.length === 0 && currentUser?.id && (
-                  <button
-                    type="button"
-                    className="td-assignee-me"
-                    onClick={() => {
-                      if (needsListForAssignee) { showToast('Select a list or folder to add assignee'); return; }
-                      setDraft((d) => ({ ...d, assignee_ids: [currentUser!.id!] }));
-                    }}
-                  >
-                    Assign to me
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : (
+          {/* Assignee */}
           <div
             className="td-assignee-bar td-focus w-full text-left"
             role="button"
@@ -1364,7 +1716,6 @@ export default function TaskCreatePanel({
               </button>
             )}
           </div>
-          )}
 
           {/* Brief section — only for design / video tasks */}
           {isDesignTask && (
@@ -1439,23 +1790,8 @@ export default function TaskCreatePanel({
             </>
           )}
 
-          {/* Details — v3 parity: desktop gets a bordered collapsible card with a
-              compact auto-fit grid (Start → Due folded into one Dates row,
-              Work date first); mobile keeps the legacy 2-column grid. */}
-          <div className="td-settings-card" data-collapsed={!isMobile && detailsCollapsed ? 'true' : undefined}>
-            {!isMobile && (
-              <button
-                type="button"
-                className="td-details-toggle"
-                onClick={() => setDetailsCollapsed((v) => !v)}
-                aria-expanded={!detailsCollapsed}
-              >
-                <span className="label">Details</span>
-                <svg className="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </button>
-            )}
+          {/* Details */}
+          <div className="td-settings-card">
             <div className="td-details-head">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="12" cy="12" r="9" />
@@ -1465,8 +1801,7 @@ export default function TaskCreatePanel({
             </div>
             <div
               className="td-settings-card"
-              data-twocol={isMobile ? 'true' : undefined}
-              data-compact={isMobile ? undefined : 'true'}
+              data-twocol="true"
               style={{ border: 'none', borderRadius: 0, marginBottom: 0 }}
             >
               {/* Stage + status — full first row */}
@@ -1598,45 +1933,6 @@ export default function TaskCreatePanel({
                 </span>
               </div>
 
-              {/* Dates — desktop folds Start + Due into one "Start → Due" row,
-                  each half opening its own picker. Mobile keeps separate rows. */}
-              {!isMobile && (
-                <div className="td-settings-row td-dates-cell" data-half="true" data-td="dates" style={{ cursor: 'default' }}>
-                  <span className="k">{META_ICONS.StartDate}Dates</span>
-                  <span className="v">
-                    <button
-                      type="button"
-                      className="td-date-half"
-                      data-empty={draft.start_date ? undefined : 'true'}
-                      onClick={(e) => {
-                        setStartDateAnchor((e.currentTarget as HTMLElement).getBoundingClientRect());
-                        setStartDateOpen(v => !v);
-                      }}
-                      title={draft.start_date ? `Start ${formatDueRelative(draft.start_date).text}` : 'Set start date'}
-                    >
-                      {META_ICONS.StartDate}
-                      {draft.start_date ? formatDueRelative(draft.start_date).text.split(' · ')[0] : 'Start'}
-                    </button>
-                    <span className="td-date-arrow" aria-hidden>→</span>
-                    <button
-                      type="button"
-                      className="td-date-half"
-                      data-empty={draft.due_date ? undefined : 'true'}
-                      data-overdue={draft.due_date && dueInfo.accent ? 'true' : undefined}
-                      onClick={(e) => {
-                        setDueDateAnchor((e.currentTarget as HTMLElement).getBoundingClientRect());
-                        setDueDateOpen(v => !v);
-                      }}
-                      title={draft.due_date ? `Due ${dueInfo.text}` : 'Set due date'}
-                    >
-                      {META_ICONS.Due}
-                      {draft.due_date ? dueInfo.text.split(' · ')[0] : 'Due'}
-                    </button>
-                  </span>
-                </div>
-              )}
-
-              {isMobile && (<>
               {/* Start date */}
               <div
                 data-td="start" className="td-settings-row td-date-row"
@@ -1718,7 +2014,6 @@ export default function TaskCreatePanel({
                   </button>
                 </span>
               </div>
-              </>)}
 
               {/* Repeat — non-null rule creates this task as a routine */}
               <div
@@ -1789,14 +2084,7 @@ export default function TaskCreatePanel({
                     <TaskTypeDropdown
                       taskTypes={taskTypes}
                       current={currentType}
-                      onChange={(t) => {
-                        if (t.key === 'meeting') {
-                          openMeetingPanel({ initialTitle: draft.title, listId: effectiveListId });
-                          onClose();
-                          return;
-                        }
-                        setDraft((d) => ({ ...d, task_type_id: t.id }));
-                      }}
+                      onChange={pickType}
                     />
                   </span>
                 </div>
@@ -1937,12 +2225,9 @@ export default function TaskCreatePanel({
 
           <div className="td-section-rule" />
 
-          {/* Subtasks — v3 parity: desktop renders a grey tray holding the name
-              row, with the list as a raised card inside. Mobile keeps the
-              legacy prominent section. */}
-          <div className="td-tray" data-sec="subtasks" data-open={secOpen('subtasks') ? 'true' : undefined}>
+          {/* Subtasks */}
+          <div className="td-tray" data-sec="subtasks" data-open="true">
           <div className="td-section-strong">
-            {isMobile ? (
               <>
                 <svg className="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <rect x="3" y="4" width="7" height="16" rx="1.5" />
@@ -1950,7 +2235,6 @@ export default function TaskCreatePanel({
                 </svg>
                 <span className="title">Subtasks</span>
               </>
-            ) : secToggle('subtasks', 'Subtasks')}
             {draft.subtasks.length > 0 && (
               <span className="td-section-count-strong">{draft.subtasks.length}</span>
             )}
@@ -1966,7 +2250,6 @@ export default function TaskCreatePanel({
             />
           </div>
           <div className="td-tray-card">
-          {secOpen('subtasks') && (
           <div className="td-subtask-list">
             {draft.subtasks.filter((st) => !st.section_id).map((st) => (
               <div key={st.id} className="td-subtask-row" data-done="false">
@@ -2072,20 +2355,19 @@ export default function TaskCreatePanel({
               </button>
             )}
           </div>
-          )}
           </div>
           </div>
 
           <div className="td-section-rule" />
 
-          {/* Checklist — v3 parity: desktop grey tray + raised card. */}
-          <div className="td-tray" data-sec="checklist" data-open={secOpen('checklist') ? 'true' : undefined}>
+          {/* Checklist */}
+          <div className="td-tray" data-sec="checklist" data-open="true">
           <div className="td-eyebrow" style={{ margin: '0 0 8px' }}>
-            {isMobile ? 'Checklist' : secToggle('checklist', 'Checklist')}
+            Checklist
             {draft.checklists.length > 0 && (() => {
               const allItems = draft.checklists.flatMap((c) => c.items);
               const done = allItems.filter((i) => i.is_done).length;
-              return <span className="muted">{isMobile ? '· ' : ''}{done}/{allItems.length}</span>;
+              return <span className="muted">· {done}/{allItems.length}</span>;
             })()}
             {newChecklistTitle === null && (
               <AddEntrySplitButton
@@ -2098,7 +2380,6 @@ export default function TaskCreatePanel({
             )}
           </div>
           <div className="td-tray-card">
-          {secOpen('checklist') && (<>
           {newChecklistTitle !== null && (
             <input
               autoFocus
@@ -2129,7 +2410,7 @@ export default function TaskCreatePanel({
                       </span>
                       <span className="td-mono text-[10.5px] font-semibold text-[color:var(--sh-ink-4)]">{done}/{items.length}</span>
                       <button
-                        onClick={() => { if (confirm(`Delete checklist "${cl.title}"?`)) removeDraftChecklist(cl.id); }}
+                        onClick={() => void deleteChecklist(cl)}
                         className="text-[color:var(--sh-ink-4)] hover:text-[color:var(--sh-ink)] text-sm leading-none"
                         title="Delete checklist"
                       >
@@ -2178,20 +2459,18 @@ export default function TaskCreatePanel({
           ) : !newChecklistTitle ? (
             <div className="text-[12.5px] text-[color:var(--sh-ink-4)]">No checklists.</div>
           ) : null}
-          </>)}
           </div>
           </div>
 
           <div className="td-section-rule" />
 
-          {/* Files — v3 parity: desktop grey tray + raised card. */}
-          <div className="td-tray" data-sec="files" data-open={secOpen('files') ? 'true' : undefined}>
+          {/* Files */}
+          <div className="td-tray" data-sec="files" data-open="true">
           <div className="td-eyebrow" style={{ margin: '0 0 8px' }}>
-            {isMobile ? 'Files' : secToggle('files', 'Files')}
-            {draft.pendingFiles.length > 0 && <span className="muted">{isMobile ? '· ' : ''}{draft.pendingFiles.length}</span>}
+            Files
+            {draft.pendingFiles.length > 0 && <span className="muted">· {draft.pendingFiles.length}</span>}
           </div>
           <div className="td-tray-card">
-          {secOpen('files') && (
           <div className="td-files-wrap">
             <div className="flex flex-col gap-2">
               <div
@@ -2251,7 +2530,6 @@ export default function TaskCreatePanel({
               ))}
             </div>
           </div>
-          )}
           </div>
           </div>
         </div>

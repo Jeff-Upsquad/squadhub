@@ -31,6 +31,9 @@ import { installPreviewApi } from '../day-planner-preview/mockApi';
 import { notifications, PEOPLE, threadFor } from './inboxData';
 import * as time from './timeData';
 import * as rail from './railData';
+import { AskHost } from '../../components/qx/ask';
+import ToastContainer from '../../components/Toast';
+import { WINDOWS, windowReply } from './WindowsPreview';
 import { activeBlock, goalsData, listViews, personalTasks, routines, workBlocks } from './screensData';
 
 // Every redesigned screen with sample data and no sign-in, for checking it
@@ -53,6 +56,7 @@ const SCREENS: Record<string, () => ReactNode> = {
   time: () => <TimeOverviewPage workspaceId="w" context="teammates" />,
   'time-panel': () => <><MyTasksView /><TimeActivityPanel workspaceId="w" context="teammates" onClose={noop} onOpenInTab={noop} /></>,
   'rail-time': () => <><MyTasksView /><TimeSheetPanel onClose={noop} /></>,
+  ...WINDOWS,
 };
 // The list beside a module's page, where it has one.
 const SIDES: Record<string, () => ReactNode> = {
@@ -76,6 +80,8 @@ export default function ScreensPreview({ screen, dark }: { screen: string; dark:
     document.documentElement.classList.toggle('dark', dark);
     installPreviewApi([], {
       respond(method, path, body, _tasks, query) {
+        const reply = windowReply(screen, method, path, query);
+        if (reply !== undefined) return reply;
         if (method === 'get' && path === '/notifications') return notifications;
         const read = path.match(/^\/notifications\/([^/]+)\/read$/);
         if (read) { const n = notifications.find((x) => x.id === read[1]); if (n) n.is_read = true; return {}; }
@@ -138,6 +144,8 @@ export default function ScreensPreview({ screen, dark }: { screen: string; dark:
         {Screen ? <Screen /> : 'Unknown screen'}
       </div>
       <GlobalTaskDetailPanel />
+      <AskHost />
+      <ToastContainer />
     </div>
   );
 }

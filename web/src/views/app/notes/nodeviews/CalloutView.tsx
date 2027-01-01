@@ -1,4 +1,5 @@
 import { NodeViewWrapper, NodeViewContent, type NodeViewProps } from '@tiptap/react';
+import { askValue } from '../../../../components/qx/ask';
 
 export default function CalloutView({ node, updateAttributes, editor }: NodeViewProps) {
   const emoji = (node.attrs.emoji as string) || '💡';
@@ -9,8 +10,8 @@ export default function CalloutView({ node, updateAttributes, editor }: NodeView
         contentEditable={false}
         className="sh-note-callout__emoji"
         disabled={!editor.isEditable}
-        onClick={() => {
-          const next = window.prompt('Callout icon (emoji)', emoji);
+        onClick={async () => {
+          const next = await askValue({ title: 'Callout icon', value: emoji, placeholder: 'An emoji', allowEmpty: true });
           if (next !== null) updateAttributes({ emoji: next.trim() || '💡' });
         }}
       >
