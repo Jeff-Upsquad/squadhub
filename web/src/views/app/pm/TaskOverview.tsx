@@ -171,6 +171,9 @@ export default function TaskOverview({
   const groupScopeKey = `${scopeKey}:stage-layout`;
   const stored = groupByScope[groupScopeKey] as string | undefined;
   const group: OverviewGroup = (GROUP_OPTIONS.some((o) => o.value === stored) ? stored : 'stage') as OverviewGroup;
+  const secondaryScope = `${groupScopeKey}:secondary`;
+  const storedSecondary = groupByScope[secondaryScope];
+  const secondary = GROUP_OPTIONS.find((o) => o.value !== group && o.value === storedSecondary)?.value;
   const groupDir = groupDirByScope[scopeKey] === 'desc' ? 'desc' : 'asc';
   const filters: TaskFilterState = filtersByScope[scopeKey] || EMPTY_FILTER;
   const quickFilters: QuickFilterState = quickFiltersByScope[scopeKey] || EMPTY_QUICK_FILTER;
@@ -367,8 +370,7 @@ export default function TaskOverview({
   const focusGroup = useMemo(() => buildFocusTodayGroup(openMatching), [openMatching]);
 
   // ---- Grouping ---------------------------------------------------------
-  const cards: Card[] = (() => {
-    const listed = visible;
+  const buildCards = (listed: Task[], group: OverviewGroup): Card[] => {
     const one = (key: string, name: string, color: string, ts: Task[]): Card => ({
       key, name, subs: [{ key, name, color, tasks: sortByStageOrder(ts), showHead: false }],
     });
@@ -474,14 +476,37 @@ export default function TaskOverview({
       .filter((c) => c.slim || c.subs.length > 0);
     if (groupDir === 'desc') out = out.reverse().map((c) => ({ ...c, subs: [...c.subs].reverse() }));
     return out;
-  })();
+  };
+  const cards = buildCards(visible, group);
+
+  const renderGroupedRows = (tasks: Task[], dim: boolean) => {
+    if (!secondary) return tasks.map((task) => renderRow(task, dim));
+    return buildCards(tasks, secondary).map((card) => (
+      <div key={card.key}>
+        <div className="tov-sub-head">
+          <span className="tov-sub-name">{card.name}</span>
+          <span className="tov-sub-rule" />
+        </div>
+        {card.subs.map((sub) => (
+          <div key={sub.key}>
+            {sub.showHead && sub.name !== card.name && <div className="tov-sub-head">{sub.name}</div>}
+            {sub.tasks.map((task) => renderRow(task, dim))}
+          </div>
+        ))}
+      </div>
+    ));
+  };
 
   // ---- Actions ------------------------------------------------------------
   const handleStatusChange = (taskId: string, statusId: string) => {
     updateTask.mutate({ id: taskId, status: statusId });
   };
   const openCreate = (status?: string) => window.dispatchEvent(new CustomEvent('sh:open-create-task', status ? { detail: { status } } : undefined));
-  const setGroup = (g: OverviewGroup) => { setScopedGroupBy(groupScopeKey, g as GroupBy); setMenu(null); };
+  const setGroup = (g: OverviewGroup) => {
+    setScopedGroupBy(groupScopeKey, g);
+    if (g === storedSecondary) setScopedGroupBy(secondaryScope, 'none');
+    setMenu(null);
+  };
   const setFilters = (next: TaskFilterState) => setScopeFilters(scopeKey, next);
   const setQuickFilters = (next: QuickFilterState) => setScopeQuickFilter(scopeKey, next);
   const filterCount = (filters.priorities?.length ?? 0) + (filters.assigneeIds?.length ? 1 : 0) + (filters.hasDueDate ? 1 : 0);
@@ -856,6 +881,15 @@ export default function TaskOverview({
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: o.value === group ? 1 : 0 }}><path d="m5 12 5 5 9-10" /></svg>
                       </button>
                     ))}
+                    {view === 'list' && (
+                      <label className="tov-menu-label tov-secondary-group">
+                        Then group by
+                        <select className="tov-ctl" value={secondary ?? 'none'} onChange={(e) => setScopedGroupBy(secondaryScope, e.target.value as GroupBy)}>
+                          <option value="none">None</option>
+                          {GROUP_OPTIONS.filter((o) => o.value !== group).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                      </label>
+                    )}
                     <span className="tov-menu-label">Order</span>
                     <div className="tov-seg">
                       {(['asc', 'desc'] as const).map((d) => (
@@ -984,7 +1018,7 @@ export default function TaskOverview({
                     <div className="tov-subs">
                       <div className="tov-sub">
                         {renderColHeader()}
-                        {focusGroup.tasks.map((t) => renderRow(t, false))}
+                        {renderGroupedRows(focusGroup.tasks, false)}
                       </div>
                     </div>
                   )}
@@ -1046,7 +1080,7 @@ export default function TaskOverview({
                               </div>
                             )}
                             {renderColHeader()}
-                            {s.tasks.map((t) => renderRow(t, true))}
+                            {renderGroupedRows(s.tasks, true)}
                           </div>
                         );
                       })}

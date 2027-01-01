@@ -26,6 +26,8 @@ interface MinimalGroupFilterBarProps {
   groupOptions: { value: string; label: string }[];
   groupBy: string;
   onGroupChange: (v: string) => void;
+  secondaryGroupBy?: string;
+  onSecondaryGroupChange?: (v: string) => void;
   /** Group order. When `onGroupDirectionChange` is given the Group menu
    *  offers Ascending / Descending under the options. */
   groupDirection?: 'asc' | 'desc';
@@ -73,6 +75,8 @@ export default function MinimalGroupFilterBar({
   groupOptions,
   groupBy,
   onGroupChange,
+  secondaryGroupBy,
+  onSecondaryGroupChange,
   groupDirection = 'asc',
   onGroupDirectionChange,
   filters,
@@ -156,7 +160,7 @@ export default function MinimalGroupFilterBar({
             {groupBy !== 'none' && groupDirection === 'desc' && <span aria-label="descending">↓</span>}
           </button>
           {groupOpen && (
-            <div className="mgf-menu" role="listbox" aria-label="Group tasks by">
+            <div className="mgf-menu" role="group" aria-label="Task grouping">
               <div className="mgf-menu-head">Group by</div>
               {groupOptions.map((opt) => {
                 const active = opt.value === groupBy;
@@ -164,8 +168,7 @@ export default function MinimalGroupFilterBar({
                   <button
                     key={opt.value}
                     type="button"
-                    role="option"
-                    aria-selected={active}
+                    aria-pressed={active}
                     className="mgf-item"
                     data-active={active || undefined}
                     onClick={() => {
@@ -179,6 +182,15 @@ export default function MinimalGroupFilterBar({
                   </button>
                 );
               })}
+              {onSecondaryGroupChange && (
+                <label className="mgf-menu-head">
+                  Then group by
+                  <select className="mgf-item" value={secondaryGroupBy ?? 'none'} disabled={groupBy === 'none'} onChange={(e) => onSecondaryGroupChange(e.target.value)}>
+                    <option value="none">None</option>
+                    {groupOptions.filter((o) => o.value !== 'none' && o.value !== groupBy).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </label>
+              )}
               {onGroupDirectionChange && groupBy !== 'none' && (
                 <>
                   <div className="mgf-menu-head">Order</div>
