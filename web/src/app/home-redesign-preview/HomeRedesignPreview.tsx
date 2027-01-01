@@ -97,7 +97,7 @@ const samples = [
   sample('today', 'story-1', 'Resize story one', { work_date: at(0), space: GROWTH, list: LAUNCH, group_container: REELS }),
   sample('today', 'story-2', 'Resize story two', { work_date: at(0), space: GROWTH, list: LAUNCH, group_container: REELS }),
   sample('overdue', 'payroll', 'Payroll sign-off', { priority: 'urgent', due_date: at(-6), space: OPS, list: ADMIN }),
-  sample('overdue', 'licences', 'Renew the design tool licences', { due_date: at(-3), space: OPS, list: ADMIN }),
+  sample('overdue', 'licences', 'Renew the design tool licences', { due_date: at(-3), work_date: at(-2), space: OPS, list: ADMIN }),
   sample('tomorrow', 'roadmap', 'Quarterly roadmap review', { work_date: at(1) }),
   sample('later', 'retro', 'Launch retro with the squad', { work_date: at(8), space: GROWTH, list: LAUNCH }),
   sample('new', 'new-1', 'Audit the pricing page on mobile', { priority: 'high', due_date: at(3) }),

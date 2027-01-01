@@ -1,3 +1,4 @@
+import { useLinkedTaskTrayDrop } from '../calendar/workBlockDrag';
 import { useState } from 'react';
 import type { Task } from '@squadhub/shared';
 import { collapseGroupedTasks, isGroupedRow, GROUP_BY_OPTIONS } from '../../../lib/taskGrouping';
@@ -24,6 +25,7 @@ export function nextFreeStart(blocks: { start: number; end: number }[], length: 
 /** Left column of My Day on desktop: how full the day is, and the tasks still to place. */
 export default function DayTray() {
   const tray = useDayTray();
+  const trayDrop = useLinkedTaskTrayDrop();
   const {
     tasks, isLoading, unscheduledLoading, focusTask, setActiveTask, groupBy, setScopedGroupBy, groupedExpanded,
     toggleGroupedExpanded, snoozeAnchor, setSnoozeAnchor, query, setQuery, setDraggingId, showUnscheduled,
@@ -146,7 +148,7 @@ export default function DayTray() {
       : ['Everything is planned', 'Remove a block from the calendar to bring its task back.'];
 
   return (
-    <section className="tr" aria-label="Tasks to plan">
+    <section className="tr" aria-label="Tasks to plan" {...trayDrop}>
       <div className="he" data-ov={flag(overCapacity)}>
         <div>
           <strong>{fmtDuration(plannedMin)}</strong>

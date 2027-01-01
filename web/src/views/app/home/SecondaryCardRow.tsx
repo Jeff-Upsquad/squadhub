@@ -1,3 +1,4 @@
+import { heldTaskCount, useHomeUpcoming } from './HomeUpcoming';
 import type { MyTasksSummary } from '../../../hooks/useMyTasksSummary';
 import { useEffect, useState } from 'react';
 import { useIsMobile } from '../../../hooks/useIsMobile';
@@ -102,14 +103,7 @@ export default function SecondaryCardRow({ unblocked, ...summary }: MyTasksSumma
   return (
     <>
       <div className="hc-row">
-        {visible.map((c) => {
-          const late = c.data.items.some((i) => i.overdue);
-          return (
-            <button key={c.key} type="button" className="tl-card" data-late={late || undefined} onClick={() => setActiveSecondaryCard(c.key)}>
-              {c.icon}{c.name}{late && <i role="img" aria-label="Has overdue tasks" />}<b className="t-num">{c.data.items.length}</b>
-            </button>
-          );
-        })}
+        {visible.map((card) => <SecondaryCardChip key={card.key} card={card} onOpen={() => setActiveSecondaryCard(card.key)} />)}
         <HomeGoalsChip goals={goalsInMotion} onOpen={() => setGoalsOpen(true)} />
         {/* On phones these sit in the Focus list header instead. */}
         {!isMobile && <HomeViewControls />}
@@ -118,5 +112,19 @@ export default function SecondaryCardRow({ unblocked, ...summary }: MyTasksSumma
       <SecondaryCardPanel card={activeCard} />
       {goalsPanel}
     </>
+  );
+}
+
+function SecondaryCardChip({ card, onOpen }: { card: SecondaryCardConfig; onOpen: () => void }) {
+  const { active, upcoming, snoozed } = useHomeUpcoming(card.data.items.map((item) => item.task));
+  const activeIds = new Set(active.map((task) => task.id));
+  const late = card.data.items.some((item) => item.overdue && activeIds.has(item.task.id));
+  const held = heldTaskCount(upcoming.length, snoozed.length);
+  return (
+    <button type="button" className="tl-card" data-late={late || undefined} onClick={onOpen}>
+      {card.icon}{card.name}{late && <i role="img" aria-label="Has overdue tasks" />}
+      <b className="t-num">{active.length}</b>
+      {held && <small className="home-held-count t-num">{held}</small>}
+    </button>
   );
 }

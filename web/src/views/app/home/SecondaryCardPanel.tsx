@@ -1,3 +1,5 @@
+import { HomeSnoozed, HomeUpcoming, useHomeUpcoming } from './HomeUpcoming';
+import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useEffect, useMemo } from 'react';
 import { usePMStore } from '../../../stores/pmStore';
 import { useSlidePresence } from '../../../hooks/useSlidePresence';
@@ -18,6 +20,9 @@ export default function SecondaryCardPanel({ card: openCard }: { card: Secondary
   const setActiveSpacePage = usePMStore((s) => s.setActiveSpacePage);
   const setActiveList = usePMStore((s) => s.setActiveList);
   const setActiveFolder = usePMStore((s) => s.setActiveFolder);
+  const isMobile = useIsMobile();
+  const setActiveTask = usePMStore((s) => s.setActiveTask);
+  const setPeekTask = usePMStore((s) => s.setPeekTask);
   const open = !!openCard;
 
   useEffect(() => {
@@ -41,6 +46,8 @@ export default function SecondaryCardPanel({ card: openCard }: { card: Secondary
   const itemsById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const tasks = useMemo(() => items.map((it) => it.task), [items]);
 
+  const { active, upcoming, snoozed } = useHomeUpcoming(tasks);
+
   // Open a grouped container in PM; closing this panel first. Setting the active
   // id triggers MainLayout's nav effects to switch to that list/folder/space.
   const openContainer = (c: { type: 'list' | 'folder' | 'space'; id: string }) => {
@@ -54,11 +61,11 @@ export default function SecondaryCardPanel({ card: openCard }: { card: Secondary
   // same format as DashboardListPanel ("24 tasks · 24 urgent · oldest 142d").
   const summary = useMemo(() => {
     if (!card || card.data.isLoading || tasks.length === 0) return null;
-    const urgent = tasks.filter((t) => (t as any).priority === 'urgent').length;
+    const urgent = active.filter((t) => (t as any).priority === 'urgent').length;
     const todayMid = new Date();
     todayMid.setHours(0, 0, 0, 0);
     let oldest = 0;
-    for (const t of tasks) {
+    for (const t of active) {
       const candidates = [t.due_date, t.work_date, t.start_date].filter(Boolean) as string[];
       if (candidates.length === 0) continue;
       const overdueIso = candidates
@@ -71,14 +78,22 @@ export default function SecondaryCardPanel({ card: openCard }: { card: Secondary
       const days = Math.round((todayMid.getTime() - d.getTime()) / 86_400_000);
       if (days > oldest) oldest = days;
     }
-    return { count: tasks.length, urgent, oldest };
-  }, [card, tasks]);
+    return { count: active.length, urgent, oldest };
+  }, [card, tasks.length, active]);
 
   if (!card) return null;
 
   const sub = summary
-    ? `${card.eyebrow} · ${summary.count} ${summary.count === 1 ? 'task' : 'tasks'}${summary.oldest > 0 ? ` · oldest ${summary.oldest}d` : ''}`
+    ? `${card.eyebrow} · ${summary.count} ${upcoming.length || snoozed.length ? 'active' : summary.count === 1 ? 'task' : 'tasks'}${summary.oldest > 0 ? ` · oldest ${summary.oldest}d` : ''}`
     : card.eyebrow;
+
+  const tiles = (list: typeof tasks) => (
+    <TileList tasks={list} groupBy={groupBy} onOpenContainer={openContainer} extras={(t) => ({
+      onOpen: itemsById.get(t.id)?.open,
+      onAcknowledge: itemsById.get(t.id)?.acknowledge,
+      completeInResource: t.source_kind === 'sop' || t.source_kind === 'knowledge',
+    })} />
+  );
 
   return (
     <HomeSlider key={card.key} title={card.name} sub={sub} alert={summary?.urgent ? `${summary.urgent} urgent` : undefined}
@@ -87,11 +102,16 @@ export default function SecondaryCardPanel({ card: openCard }: { card: Secondary
       {card.data.isLoading ? <SliderLoading /> : tasks.length === 0 ? (
         <SliderEmpty title="Nothing here right now" sub="Tasks appear here as they match this card." />
       ) : (
-        <TileList tasks={tasks} groupBy={groupBy} onOpenContainer={openContainer} extras={(t) => ({
-          onOpen: itemsById.get(t.id)?.open,
-          onAcknowledge: itemsById.get(t.id)?.acknowledge,
-          completeInResource: t.source_kind === 'sop' || t.source_kind === 'knowledge',
-        })} />
+        <>
+          {active.length > 0 && tiles(active)}
+          <HomeUpcoming count={upcoming.length}>{tiles(upcoming)}</HomeUpcoming>
+          <HomeSnoozed tasks={snoozed} onOpen={(t) => {
+            const open = itemsById.get(t.id)?.open;
+            if (open) open();
+            else if (isMobile) setActiveTask(t.id);
+            else setPeekTask(t.id);
+          }} />
+        </>
       )}
     </HomeSlider>
   );

@@ -5,7 +5,7 @@ import { isTaskSnoozed } from '../../../hooks/useTaskSnoozes';
 import SnoozeMenu, { snoozePresets } from '../day-planner/SnoozeMenu';
 import { showToast } from '../../../components/Toast';
 import { offerHomeUndo } from './homeUndo';
-import { shortDate } from './homeMove';
+import { shortDate, useRememberHomeCard } from './homeMove';
 
 export interface DayTile { label: string; dim: string; active?: boolean; onPick: (e: React.MouseEvent<HTMLButtonElement>) => void }
 
@@ -24,17 +24,22 @@ export function DayTiles({ tiles, label }: { tiles: DayTile[]; label: string }) 
 
 export function SnoozeDays({ task, onClose }: { task: Task; onClose: () => void }) {
   const snooze = useSnoozeTask();
+  const rememberCard = useRememberHomeCard();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const now = new Date();
   const preset = (label: string) => snoozePresets(now).find((p) => p.label === label)?.date;
   const pick = (until: Date, notify: boolean, words: string) => {
     if (snooze.isPending) return;
-    snooze.mutate({ id: task.id, until: until.toISOString(), notify }, {
-      onSuccess: () => offerHomeUndo(`Snoozed ${task.title} ${words}`, () => {
-        snooze.mutate({ id: task.id, until: null, notify: false }, { onError: () => showToast('Could not undo the snooze.', 'error') });
+    const iso = until.toISOString();
+    const restoreCard = rememberCard(task.id, iso);
+    void snooze.mutateAsync({ id: task.id, until: iso, notify }).then(
+      () => offerHomeUndo(`Snoozed ${task.title} ${words}`, () => {
+        restoreCard();
+        void snooze.mutateAsync({ id: task.id, until: task.snoozed_until ?? null, notify: !!task.snooze_notify_user_id })
+          .catch(() => showToast('Could not undo the snooze.', 'error'));
       }),
-      onError: () => showToast('Could not snooze the task. Try again.', 'error'),
-    });
+      () => { restoreCard(); showToast('Could not snooze the task. Try again.', 'error'); },
+    );
     onClose();
   };
   const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000);
@@ -58,7 +63,7 @@ export function SnoozeDays({ task, onClose }: { task: Task; onClose: () => void 
       <DayTiles tiles={tiles} label={`Snooze ${task.title}`} />
       {anchor && (
         <SnoozeMenu taskId={task.id} snoozedUntil={snoozed ? task.snoozed_until ?? null : null} timed={!!task.snooze_notify_user_id}
-          anchor={anchor} onClose={() => { setAnchor(null); onClose(); }} />
+          anchor={anchor} onSaved={(until) => rememberCard(task.id, until)} onClose={() => { setAnchor(null); onClose(); }} />
       )}
     </>
   );

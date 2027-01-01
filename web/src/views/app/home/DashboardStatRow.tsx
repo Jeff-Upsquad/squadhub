@@ -1,3 +1,4 @@
+import { heldTaskCount, useHomeUpcoming } from './HomeUpcoming';
 import type { MyTasksSummary } from '../../../hooks/useMyTasksSummary';
 import { useNewTasks } from '../../../hooks/useNewTasks';
 import { usePMStore } from '../../../stores/pmStore';
@@ -16,61 +17,23 @@ export default function DashboardStatRow({ data: buckets, isLoading: tasksLoadin
   const setNewTasksOpen = usePMStore((s) => s.setNewTasksOpen);
   const { data: newTasks, isLoading: newLoading } = useNewTasks();
 
-  const newCount = newTasks?.length ?? 0;
-  const todayTasks = homeCardTasks(buckets, 'today');
-  const overdueTasks = homeCardTasks(buckets, 'overdue');
-  const tomorrowTasks = homeCardTasks(buckets, 'tomorrow');
-  const allTasks = homeCardTasks(buckets, 'all');
-  const todayCount = todayTasks.length;
-  const overdueCount = overdueTasks.length;
-  const tomorrowCount = tomorrowTasks.length;
-  const allCount = allTasks.length;
+  const today = useHomeUpcoming(homeCardTasks(buckets, 'today'));
+  const overdue = useHomeUpcoming(homeCardTasks(buckets, 'overdue'));
+  const tomorrow = useHomeUpcoming(homeCardTasks(buckets, 'tomorrow'));
+  const all = useHomeUpcoming(homeCardTasks(buckets, 'all'));
+  const fresh = useHomeUpcoming(newTasks ?? []);
+  const todayCount = today.active.length;
 
-  const newDelta = newLoading
+  const subtitle = (section: typeof today, empty: string, loading: boolean) => loading
     ? ''
-    : newCount === 0
-      ? 'All reviewed'
-      : newTasks?.[0]?.title
-        ? truncate(newTasks[0].title, 34)
-        : `${newCount} to review`;
-
-  const todayDelta = tasksLoading
-    ? ''
-    : todayCount === 0
-      ? 'Nothing on your plate'
-      : todayTasks[0]?.title
-        ? truncate(todayTasks[0].title, 34)
-        : `${todayCount} items`;
-
-  const overdueDelta = tasksLoading
-    ? ''
-    : overdueCount === 0
-      ? 'All clear'
-      : overdueTasks[0]?.title
-        ? truncate(overdueTasks[0].title, 34)
-        : `${overdueCount} items`;
-
-  const tomorrowDelta = tasksLoading
-    ? ''
-    : tomorrowCount === 0
-      ? 'Wide open'
-      : tomorrowTasks[0]?.title
-        ? truncate(tomorrowTasks[0].title, 34)
-        : `${tomorrowCount} items`;
-
-  const allDelta = tasksLoading
-    ? ''
-    : allCount === 0
-      ? 'Nothing assigned'
-      : allTasks[0]?.title
-        ? truncate(allTasks[0].title, 34)
-        : `${allCount} items`;
+    : heldTaskCount(section.upcoming.length, section.snoozed.length)
+      || (section.active[0] ? truncate(section.active[0].title, 34) : empty);
 
   const small = [
-    { key: 'overdue', name: 'Overdue', sub: overdueDelta, count: overdueCount, loading: tasksLoading, open: () => setActiveDashboardTab('overdue') },
-    { key: 'new', name: 'New Tasks', sub: newDelta, count: newCount, loading: newLoading, open: () => setNewTasksOpen(true) },
-    { key: 'tomorrow', name: 'Tomorrow', sub: tomorrowDelta, count: tomorrowCount, loading: tasksLoading, open: () => setActiveDashboardTab('tomorrow') },
-    { key: 'all', name: 'All tasks', sub: allDelta, count: allCount, loading: tasksLoading, open: () => setActiveDashboardTab('all') },
+    { key: 'overdue', name: 'Overdue', section: overdue, empty: 'All clear', loading: tasksLoading, open: () => setActiveDashboardTab('overdue') },
+    { key: 'new', name: 'New Tasks', section: fresh, empty: 'All reviewed', loading: newLoading, open: () => setNewTasksOpen(true) },
+    { key: 'tomorrow', name: 'Tomorrow', section: tomorrow, empty: 'Wide open', loading: tasksLoading, open: () => setActiveDashboardTab('tomorrow') },
+    { key: 'all', name: 'All tasks', section: all, empty: 'Nothing assigned', loading: tasksLoading, open: () => setActiveDashboardTab('all') },
   ];
 
   return (
@@ -81,16 +44,16 @@ export default function DashboardStatRow({ data: buckets, isLoading: tasksLoadin
           <span><b className="t-stat">{tasksLoading ? '—' : todayCount}</b>{todayCount === 1 ? 'item' : 'items'}</span>
           <i aria-hidden="true"><ArrowIcon /></i>
         </span>
-        <span className="nl-sub hr-ell">{todayDelta}</span>
+        <span className="nl-sub hr-ell">{subtitle(today, 'Nothing on your plate', tasksLoading)}</span>
       </button>
       <div className="nl-rest">
         {small.map((tile) => (
           <button key={tile.key} type="button" className="nl-row" onClick={tile.open}>
             <span className="nl-text">
-              <span className="nl-name">{tile.name}{tile.key === 'new' && tile.count > 0 && <i aria-hidden="true" />}</span>
-              <span className="nl-sub hr-ell">{tile.sub}</span>
+              <span className="nl-name">{tile.name}{tile.key === 'new' && tile.section.active.length > 0 && <i aria-hidden="true" />}</span>
+              <span className="nl-sub hr-ell" data-held={!!(tile.section.upcoming.length || tile.section.snoozed.length) || undefined}>{subtitle(tile.section, tile.empty, tile.loading)}</span>
             </span>
-            <b className="t-stat" data-tone={tile.count === 0 ? 'none' : tile.key === 'overdue' ? 'late' : undefined}>{tile.loading ? '—' : tile.count}</b>
+            <b className="t-stat" data-tone={tile.section.active.length === 0 ? 'none' : tile.key === 'overdue' ? 'late' : undefined}>{tile.loading ? '—' : tile.section.active.length}</b>
           </button>
         ))}
       </div>

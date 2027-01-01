@@ -9,6 +9,7 @@ interface Props {
   timed: boolean;
   anchor: DOMRect;
   onClose: () => void;
+  onSaved?: (until: string | null) => void;
 }
 
 const quickTimes = [
@@ -42,7 +43,7 @@ export function snoozePresets(now = new Date()) {
   return dates.map(([label, date], index) => ({ label, date, timed: index < 3 }));
 }
 
-export default function SnoozeMenu({ taskId, snoozedUntil, timed, anchor, onClose }: Props) {
+export default function SnoozeMenu({ taskId, snoozedUntil, timed, anchor, onClose, onSaved }: Props) {
   const snooze = useSnoozeTask();
   const [draft, setDraft] = useState(() => ({ value: snoozedUntil, timed }));
   const [error, setError] = useState('');
@@ -58,10 +59,11 @@ export default function SnoozeMenu({ taskId, snoozedUntil, timed, anchor, onClos
       return;
     }
     setError('');
-    snooze.mutate({ id: taskId, until: date?.toISOString() ?? null, notify }, {
-      onSuccess: onClose,
-      onError: () => setError('Could not update snooze. Try again.'),
-    });
+    const until = date?.toISOString() ?? null;
+    void snooze.mutateAsync({ id: taskId, until, notify }).then(
+      () => { onSaved?.(until); onClose(); },
+      () => setError('Could not update snooze. Try again.'),
+    );
   }
 
   return createPortal(

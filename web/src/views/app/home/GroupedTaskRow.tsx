@@ -9,7 +9,7 @@ import { computeSnoozeTargets, useFocusTask } from '../../../hooks/useDayPlanner
 import { useActiveGroupRun, useStartGroupRun, useStopGroupRun } from '../../../hooks/useGroupRuns';
 import DatePicker from '../pm/DatePicker';
 import MovePicker, { type MoveAction } from './MovePicker';
-import { currentPlace, moveDays, placeName, useMoveTask, type MoveDay, type MoveSlot } from './homeMove';
+import { currentPlace, deferredPlace, moveDays, placeName, useMoveTask, type MoveDay, type MoveSlot } from './homeMove';
 import { offerHomeUndo } from './homeUndo';
 import { showToast } from '../../../components/Toast';
 import { openProps } from './useHomeTask';
@@ -62,6 +62,7 @@ export default function GroupedTaskRow({
   const setGroupRunPanel = usePMStore((s) => s.setGroupRunPanel);
   const setFocusBucket = usePMStore((s) => s.setFocusBucket);
   const focusBuckets = usePMStore((s) => s.focusBuckets);
+  const deferred = usePMStore((s) => s.homeDeferredUntil);
   const focusPlans = usePMStore((s) => s.focusPlans);
   const moveTask = useMoveTask();
   const recurringFocusBuckets = usePMStore((s) => s.recurringFocusBuckets);
@@ -211,16 +212,18 @@ export default function GroupedTaskRow({
   if (variant) {
     const name = row.container.name;
     const pick = (day: MoveDay, slot: MoveSlot | null) => {
-      const done = row.tasks.map((t) => moveTask(t, day, slot, { inFocus: true, isInProgress: variant === 'tray' }));
+      const done = row.tasks.map((t) => moveTask(t, day, slot, { inFocus: variant !== 'tile', isInProgress: variant === 'tray' }));
       Promise.all(done.map((d) => d.saved)).then(
         () => offerHomeUndo(`Moved ${name} to ${placeName(day, slot)}`, () => done.forEach((d) => d.undo())),
         () => showToast('Some tasks could not be moved. Try again.', 'error'),
       );
     };
     // Marked only when the whole group sits in the same place.
-    const places = variant === 'tray' ? [] : row.tasks.map((t) => currentPlace(t, effectiveFocusBucket(t, focusBuckets, recurringFocusBuckets), focusPlans[t.id], true));
+    const places = row.tasks.map((t) => deferredPlace(deferred[t.id]) ?? (
+      variant === 'tray' ? null : currentPlace(t, effectiveFocusBucket(t, focusBuckets, recurringFocusBuckets), focusPlans[t.id], variant === 'row')
+    ));
     const shared = places.length > 0 && places.every((p) => p?.key === places[0]?.key && p?.slot === places[0]?.slot) ? places[0] : null;
-    const actions: MoveAction[] = [
+    const actions: MoveAction[] = variant === 'tile' ? [] : [
       { label: 'Remove from focus list', danger: true, onPick: () => removeFromFocus() },
     ];
     const count = `${row.count} ${row.count === 1 ? 'task' : 'tasks'}`;

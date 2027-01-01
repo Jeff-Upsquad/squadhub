@@ -18,7 +18,7 @@ import IncompleteItemsDialog from '../pm/IncompleteItemsDialog';
 import NoAssigneeCompleteDialog from '../pm/NoAssigneeCompleteDialog';
 import { SnoozeDays } from './HomeDays';
 import MovePicker, { type MoveAction } from './MovePicker';
-import { changesWorkDate, currentPlace, moveDays, placeName, useMoveTask, type MoveDay, type MoveSlot } from './homeMove';
+import { changesWorkDate, currentPlace, deferredPlace, moveDays, placeName, useMoveTask, type MoveDay, type MoveSlot } from './homeMove';
 import { offerHomeUndo } from './homeUndo';
 
 function daysLate(iso: string | null | undefined): number {
@@ -94,7 +94,7 @@ export interface HomeTaskOptions {
  * cards render this differently but behave the same.
  */
 export function useHomeTask(t: Task, {
-  onOpen, isInProgress = false, liveSecs, retain = false, moves = 'dates', completeInResource = false,
+  onOpen, isInProgress = false, liveSecs, retain = false, moves = 'today', completeInResource = false,
 }: HomeTaskOptions) {
   const updateTask = useUpdateTask(null);
   const focusTask = useFocusTask();
@@ -169,13 +169,15 @@ export function useHomeTask(t: Task, {
   // Recomputed on open, so a page left open overnight offers the right days.
   const dayChoices = useMemo(() => moveDays(), [panel]);
   const inFocus = moves === 'focus';
-  const place = inFocus && isInProgress && !bucket ? null : currentPlace(t, bucket, plan, inFocus);
+  const until = usePMStore((s) => s.homeDeferredUntil[t.id]);
+  const deferred = deferredPlace(until);
+  const place = deferred ?? (inFocus && isInProgress && !bucket ? null : currentPlace(t, bucket, plan, inFocus));
   const pickPlace = (day: MoveDay, slot: MoveSlot | null) => {
-    if (place?.key === day.key && place.slot === slot && (day.timed === undefined || !changesWorkDate(t, day))) return;
+    if (!deferred && !slot && !day.timed && place?.key === day.key && place.slot === slot && (day.timed === undefined || !changesWorkDate(t, day))) return;
     const { saved, undo } = moveTask(t, day, slot, { inFocus, isInProgress, datesOnly: moves === 'dates' });
     // A future work date drops the task from the focus list; hide it now and
     // let the refetch unmount it.
-    if (inFocus && day.key !== dayChoices[0].key) setHidden(true);
+    if (inFocus && !slot && day.key !== dayChoices[0].key) setHidden(true);
     // Promise callbacks: the row usually unmounts before the save returns, and
     // `mutate`'s own callbacks don't run for an unmounted component.
     saved.then(
@@ -194,10 +196,13 @@ export function useHomeTask(t: Task, {
     // A running timer keeps the task visible while it is tracked.
     if (!live) dismissInProgressTask(t.id);
   };
-  const moveActions: MoveAction[] = inFocus ? [
+  const moveActions: MoveAction[] = [
+    ...(deferred ? [{ label: 'Move back to active list', onPick: () => usePMStore.getState().setHomeDeferredUntil(t.id, null) }] : []),
+    ...(inFocus ? [
     ...(isInProgress && bucket ? [{ label: 'Move back to In progress', onPick: backToInProgress }] : []),
     { label: 'Remove from focus list', danger: true, onPick: removeFromFocus },
-  ] : [];
+    ] : []),
+  ];
 
   const days = panel === 'snooze' ? <SnoozeDays task={t} onClose={() => setPanel(null)} /> : null;
 
@@ -238,13 +243,16 @@ export function useHomeTask(t: Task, {
   );
 
   const dates = formatTaskDates(t);
+  const returns = deferred && until
+    ? `Back ${new Date(until).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+    : null;
   return {
     live, fresh: (live && justStarted(startedAt)) || undefined, toggleTimer, time, totalSecs, sessionTime: live ? formatClock(tick) : '',
     done, isDone, fading, hidden, toggleDone, onTransitionEnd,
     panel, togglePanel: (which: 'move' | 'snooze') => (e: React.MouseEvent) => { e.stopPropagation(); setMoveAnchor(e.currentTarget as HTMLElement); setPanel((p) => (p === which ? null : which)); },
     closePanel: () => setPanel(null),
     days, dialogs,
-    when: aim ?? (dates.text === 'No dates' ? '' : dates.text), short: aim ?? shortWhen(t), late: !aim && dates.overdue,
+    when: aim ?? returns ?? (dates.text === 'No dates' ? '' : dates.text), short: aim ?? returns ?? shortWhen(t), late: !aim && !returns && dates.overdue,
     listName: t.list?.name || '', parent: t.parent_task?.title || '',
     completeLabel: completeInResource
       ? `Open ${t.source_kind === 'knowledge' ? 'Knowledge Doc to mark reviewed' : 'SOP to mark complete'}`

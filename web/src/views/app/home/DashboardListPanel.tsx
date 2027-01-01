@@ -1,3 +1,5 @@
+import { HomeDateCard } from './homeMove';
+import { HomeSnoozed, HomeUpcoming, useHomeUpcoming } from './HomeUpcoming';
 import { useEffect, useMemo, useState } from 'react';
 import { usePMStore } from '../../../stores/pmStore';
 import { useSlidePresence } from '../../../hooks/useSlidePresence';
@@ -89,15 +91,16 @@ export default function DashboardListPanel({ data, isLoading }: MyTasksSummary) 
     return 'Everything open';
   }, [activeDashboardTab]);
 
+  const { active, upcoming, snoozed } = useHomeUpcoming(tasks);
   // One-line shape of the bucket: count, urgent count, oldest overdue age.
   const summary = useMemo(() => {
     if (!activeDashboardTab || isLoading || tasks.length === 0) return null;
-    const urgent = tasks.filter((t) => (t as any).priority === 'urgent').length;
+    const urgent = active.filter((t) => (t as any).priority === 'urgent').length;
     let oldest = 0;
     if (activeDashboardTab === 'overdue') {
       const todayMid = new Date();
       todayMid.setHours(0, 0, 0, 0);
-      for (const t of tasks) {
+      for (const t of active) {
         // Overdue bucket is due-date only (work-date overdue lives in the
         // separate Work Overdue card), so age comes from due_date.
         if (!t.due_date) continue;
@@ -108,8 +111,8 @@ export default function DashboardListPanel({ data, isLoading }: MyTasksSummary) 
         if (days > oldest) oldest = days;
       }
     }
-    return { count: tasks.length, urgent, oldest };
-  }, [activeDashboardTab, isLoading, tasks]);
+    return { count: active.length, urgent, oldest };
+  }, [activeDashboardTab, isLoading, tasks.length, active]);
 
   // Today puts one task first: the one being timed (or last timed while the
   // slider was open), else the first urgent one, else the first on the list.
@@ -120,32 +123,38 @@ export default function DashboardListPanel({ data, isLoading }: MyTasksSummary) 
   const [lastTimedId, setLastTimedId] = useState<string | null>(null);
   useEffect(() => { if (timedId) setLastTimedId(timedId); }, [timedId]);
   const hero = activeDashboardTab === 'today'
-    ? tasks.find((t) => t.id === timedId) ?? tasks.find((t) => t.id === lastTimedId) ?? tasks.find((t) => t.priority === 'urgent') ?? tasks[0]
+    ? active.find((t) => t.id === timedId) ?? active.find((t) => t.id === lastTimedId) ?? active.find((t) => t.priority === 'urgent') ?? active[0]
     : undefined;
-  const rest = useMemo(() => (hero ? tasks.filter((t) => t.id !== hero.id) : tasks), [tasks, hero]);
+  const rest = useMemo(() => (hero ? active.filter((t) => t.id !== hero.id) : active), [active, hero]);
 
   if (!activeDashboardTab) return null;
 
   const close = () => setActiveDashboardTab(null);
   const menu = <GroupMenu value={groupBy} onChange={(next) => setScopedGroupBy(dashScopeKey, next)} />;
   const sub = summary
-    ? `${eyebrow} · ${summary.count} ${summary.count === 1 ? 'task' : 'tasks'}${summary.oldest > 0 ? ` · oldest ${summary.oldest}d` : ''}`
+    ? `${eyebrow} · ${summary.count} ${upcoming.length || snoozed.length ? 'active' : summary.count === 1 ? 'task' : 'tasks'}${summary.oldest > 0 ? ` · oldest ${summary.oldest}d` : ''}`
     : eyebrow;
 
   return (
-    <HomeSlider key={activeDashboardTab} title={TAB_LABELS[activeDashboardTab]} sub={sub} alert={summary?.urgent ? `${summary.urgent} urgent` : undefined}
-      actions={!hero && tasks.length > 0 && menu} closing={closing} onClose={close}>
-      {isLoading ? <SliderLoading /> : tasks.length === 0 ? (
-        <SliderEmpty title={EMPTY_COPY[activeDashboardTab]} sub={EMPTY_SUB[activeDashboardTab]} />
-      ) : (
-        <>
-          {hero && <HomeDayHero key={hero.id} task={hero} moves="today" onOpen={() => (isMobile ? setActiveTask(hero.id) : setPeekTask(hero.id))} />}
-          {hero && rest.length > 0 && (
-            <div className="dy-after"><h3>After that</h3><span className="t-num">{rest.length}</span>{menu}</div>
-          )}
-          {rest.length > 0 && <TileList tasks={rest} groupBy={groupBy} moves={activeDashboardTab === 'today' ? 'today' : 'dates'} onOpenContainer={openContainer} />}
-        </>
-      )}
-    </HomeSlider>
+    <HomeDateCard.Provider value={activeDashboardTab === 'all' ? null : activeDashboardTab}>
+      <HomeSlider key={activeDashboardTab} title={TAB_LABELS[activeDashboardTab]} sub={sub} alert={summary?.urgent ? `${summary.urgent} urgent` : undefined}
+        actions={!hero && tasks.length > 0 && menu} closing={closing} onClose={close}>
+        {isLoading ? <SliderLoading /> : tasks.length === 0 ? (
+          <SliderEmpty title={EMPTY_COPY[activeDashboardTab]} sub={EMPTY_SUB[activeDashboardTab]} />
+        ) : (
+          <>
+            {hero && <HomeDayHero key={hero.id} task={hero} moves="today" onOpen={() => (isMobile ? setActiveTask(hero.id) : setPeekTask(hero.id))} />}
+            {hero && rest.length > 0 && (
+              <div className="dy-after"><h3>After that</h3><span className="t-num">{rest.length}</span>{menu}</div>
+            )}
+            {rest.length > 0 && <TileList tasks={rest} groupBy={groupBy} onOpenContainer={openContainer} />}
+            <HomeUpcoming count={upcoming.length}>
+              <TileList tasks={upcoming} groupBy={groupBy} onOpenContainer={openContainer} />
+            </HomeUpcoming>
+            <HomeSnoozed tasks={snoozed} />
+          </>
+        )}
+      </HomeSlider>
+    </HomeDateCard.Provider>
   );
 }

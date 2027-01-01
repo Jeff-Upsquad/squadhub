@@ -1,3 +1,4 @@
+import { HomeSnoozed, HomeUpcoming, useHomeUpcoming } from '../home/HomeUpcoming';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Goal, Task } from '@squadhub/shared';
 import api from '../../../services/api';
@@ -178,10 +179,11 @@ export function HomeTopPriorityGoals({ tasks = [], liveByTask }: { tasks?: Task[
   const order = usePMStore((s) => s.topPriorityOrder);
   const setOrder = usePMStore((s) => s.setTopPriorityOrder);
   const goals = useGoalsInMotion().filter((g) => g.priority === 'top');
+  const { active, upcoming, snoozed } = useHomeUpcoming(tasks);
   if (goals.length === 0 && tasks.length === 0) return null;
   const today = todayKey();
   const items = applyOrder([
-    ...tasks.map((t) => ({
+    ...active.map((t) => ({
       key: `t:${t.id}`, label: t.title,
       render: (i: number) => <HomeRankRow no={i + 1} task={t} liveSecs={liveByTask?.get(t.id) ?? 0} moves="top" onOpen={() => setActiveTask(t.id)} />,
     })),
@@ -190,8 +192,12 @@ export function HomeTopPriorityGoals({ tasks = [], liveByTask }: { tasks?: Task[
   return (
     <section className="hs-card op-top">
       <RunningLight />
-      <div className="op-h"><h2 className="t-h4">Top Priority</h2><span className="t-num">{goals.length + tasks.length}</span></div>
+      <div className="op-h"><h2 className="t-h4">Top Priority</h2><span className="t-num">{goals.length + active.length}</span></div>
       <ReorderList items={items} onReorder={(keys) => setOrder(mergeOrder(order, keys))} />
+      <HomeUpcoming count={upcoming.length}>
+        {upcoming.map((t, i) => <HomeRankRow key={t.id} no={i + 1} task={t} moves="top" onOpen={() => setActiveTask(t.id)} />)}
+      </HomeUpcoming>
+      <HomeSnoozed tasks={snoozed} onOpen={(t) => setActiveTask(t.id)} />
     </section>
   );
 }

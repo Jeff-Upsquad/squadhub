@@ -8,6 +8,7 @@ import { cleanQuickFilter, isQuickFilterEmpty } from '../lib/quickFilters';
 
 export type ViewMode = 'list' | 'board' | 'whiteboard';
 export type DashboardTab = 'today' | 'overdue' | 'tomorrow' | 'all';
+export type HomeCardReturn = { card: Exclude<DashboardTab, 'all'>; through: string };
 export type ListGroupBy = GroupBy;
 export type TodayListView = 'list' | 'calendar';
 // Calendar app view mode + which weekday the Week/Month grids start on (0=Sun…6=Sat).
@@ -283,6 +284,10 @@ interface PMState {
   todayListView: TodayListView;
   /** Hand-set order of the Top Priority card (see lib/topPriorityOrder). */
   topPriorityOrder: string[];
+  homeDeferredUntil: Record<string, number>;
+  homeCardReturns: Record<string, HomeCardReturn>;
+  setHomeCardReturn: (taskId: string, placement: HomeCardReturn | null) => void;
+  setHomeDeferredUntil: (taskId: string, until: number | null) => void;
   setTopPriorityOrder: (keys: string[]) => void;
   calendarMode: CalendarMode;
   calendarWeekStart: number;
@@ -471,6 +476,8 @@ export const usePMStore = create<PMState>()(
       todayListGroupBy: 'none',
       todayListView: 'list',
       topPriorityOrder: [],
+      homeDeferredUntil: {},
+      homeCardReturns: {},
       calendarMode: 'month',
       calendarWeekStart: 0,
       lastActiveSection: 'home',
@@ -908,6 +915,25 @@ export const usePMStore = create<PMState>()(
         }));
         triggerSave();
       },
+      setHomeCardReturn: (taskId, placement) => {
+        const today = todayKey();
+        set((state) => {
+          const next = Object.fromEntries(Object.entries(state.homeCardReturns)
+            .filter(([id, value]) => id !== taskId && value.through >= today));
+          if (placement) next[taskId] = placement;
+          return { homeCardReturns: next };
+        });
+        triggerSave();
+      },
+      setHomeDeferredUntil: (taskId, until) => {
+        set((state) => {
+          const next = Object.fromEntries(Object.entries(state.homeDeferredUntil)
+            .filter(([id, time]) => id !== taskId && time > Date.now()));
+          if (until != null && until > Date.now()) next[taskId] = until;
+          return { homeDeferredUntil: next };
+        });
+        triggerSave();
+      },
       setTopPriorityOrder: (keys) => {
         set({ topPriorityOrder: keys });
         triggerSave();
@@ -1058,6 +1084,12 @@ export const usePMStore = create<PMState>()(
         if (prefs.todayListView === 'list' || prefs.todayListView === 'calendar') {
           patch.todayListView = prefs.todayListView;
         }
+        if (prefs.homeCardReturns && typeof prefs.homeCardReturns === 'object') {
+          patch.homeCardReturns = prefs.homeCardReturns as Record<string, HomeCardReturn>;
+        }
+        if (prefs.homeDeferredUntil && typeof prefs.homeDeferredUntil === 'object') {
+          patch.homeDeferredUntil = prefs.homeDeferredUntil as Record<string, number>;
+        }
         if (Array.isArray(prefs.topPriorityOrder)) {
           patch.topPriorityOrder = prefs.topPriorityOrder as string[];
         }
@@ -1151,6 +1183,8 @@ export const usePMStore = create<PMState>()(
           todayListGroupBy: s.todayListGroupBy,
           todayListView: s.todayListView,
           topPriorityOrder: s.topPriorityOrder,
+          homeDeferredUntil: s.homeDeferredUntil,
+          homeCardReturns: s.homeCardReturns,
           calendarMode: s.calendarMode,
           calendarWeekStart: s.calendarWeekStart,
           focusedTodayIds: s.focusedTodayIds,
@@ -1174,7 +1208,7 @@ export const usePMStore = create<PMState>()(
           sidebarSectionOrder: s.sidebarSectionOrder,
         };
       },
-      reset: () => set({ activeSpaceId: null, activeListId: null, activeFolderId: null, activeSpacePageId: null, activeTaskId: null, activeDesignFolderId: null, activeDashboardTab: null, activeSecondaryCard: null, newTasksOpen: false, newTaskFabVisible: false, homeView: 'hub', contextListId: null, viewMode: 'list', activeViewIdByList: {}, listGroupBy: 'status', myTasksOnly: false, collapsedGroups: {}, groupedExpanded: {}, focusBucketCollapsed: {}, focusBucketAutoOpenedDate: {}, sidebarSectionsExpanded: DEFAULT_SIDEBAR_SECTIONS, expandedSpaces: {}, expandedFolders: {}, expandedClients: {}, favoriteItemsOrder: [], appFavoritesOrder: [], sidebarSectionOrder: DEFAULT_SIDEBAR_SECTION_ORDER, selectedTasks: [], fadingTaskIds: new Map<string, string>(), peekTaskId: null, subtaskTrail: [], groupRunPanel: null, timers: [], timerSegmentStart: null, pausedTimers: [], pendingTimerStart: null, pendingTimeSync: [], filtersByScope: {}, quickFiltersByScope: {}, columnPrefsByScope: {}, focusedTodayIds: [], focusedTodayDate: todayKey(), focusBuckets: {}, recurringFocusBuckets: {}, focusPlans: {}, focusBucketsRolloverDate: todayKey(), removedFromFocusIds: [], dismissedInProgressIds: [], dismissedInProgressDate: todayKey(), groupByScope: {}, sortByScope: {}, focusTodayScope: {}, groupDirByScope: {}, secondaryCardGroupBy: {}, todayListGroupBy: 'none', todayListView: 'list', topPriorityOrder: [], lastActiveSection: 'home', lastHomeView: 'hub' }),
+      reset: () => set({ activeSpaceId: null, activeListId: null, activeFolderId: null, activeSpacePageId: null, activeTaskId: null, activeDesignFolderId: null, activeDashboardTab: null, activeSecondaryCard: null, newTasksOpen: false, newTaskFabVisible: false, homeView: 'hub', contextListId: null, viewMode: 'list', activeViewIdByList: {}, listGroupBy: 'status', myTasksOnly: false, collapsedGroups: {}, groupedExpanded: {}, focusBucketCollapsed: {}, focusBucketAutoOpenedDate: {}, sidebarSectionsExpanded: DEFAULT_SIDEBAR_SECTIONS, expandedSpaces: {}, expandedFolders: {}, expandedClients: {}, favoriteItemsOrder: [], appFavoritesOrder: [], sidebarSectionOrder: DEFAULT_SIDEBAR_SECTION_ORDER, selectedTasks: [], fadingTaskIds: new Map<string, string>(), peekTaskId: null, subtaskTrail: [], groupRunPanel: null, timers: [], timerSegmentStart: null, pausedTimers: [], pendingTimerStart: null, pendingTimeSync: [], filtersByScope: {}, quickFiltersByScope: {}, columnPrefsByScope: {}, focusedTodayIds: [], focusedTodayDate: todayKey(), focusBuckets: {}, recurringFocusBuckets: {}, focusPlans: {}, focusBucketsRolloverDate: todayKey(), removedFromFocusIds: [], dismissedInProgressIds: [], dismissedInProgressDate: todayKey(), groupByScope: {}, sortByScope: {}, focusTodayScope: {}, groupDirByScope: {}, secondaryCardGroupBy: {}, todayListGroupBy: 'none', todayListView: 'list', topPriorityOrder: [], homeDeferredUntil: {}, homeCardReturns: {}, lastActiveSection: 'home', lastHomeView: 'hub' }),
     }),
     {
       name: 'squadhub-pm',
@@ -1215,6 +1249,8 @@ export const usePMStore = create<PMState>()(
         todayListGroupBy: state.todayListGroupBy,
         todayListView: state.todayListView,
         topPriorityOrder: state.topPriorityOrder,
+        homeDeferredUntil: state.homeDeferredUntil,
+        homeCardReturns: state.homeCardReturns,
         collapsedGroups: state.collapsedGroups,
         groupedExpanded: state.groupedExpanded,
         focusBucketCollapsed: state.focusBucketCollapsed,

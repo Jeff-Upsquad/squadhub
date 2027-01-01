@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Task } from '@squadhub/shared';
-import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
+import { heldTaskCount, HomeSnoozed, HomeUpcoming, useHomeUpcoming } from './HomeUpcoming';
 import { useMyTasks } from '../../../hooks/useTasks';
 import { useMyTimeEntries } from '../../../hooks/useTaskTimeEntries';
 import { useTaskTypes } from '../../../hooks/useTaskTypes';
@@ -10,18 +10,16 @@ import { formatTracked, toLocalDateKey } from '../../../lib/formatDuration';
 import { groupTasks, isTaskFocused, collapseGroupedTasks, isGroupedRow, isTaskCompleted } from '../../../lib/taskGrouping';
 import { buildFocusTasks, buildInProgressTasks } from '../../../lib/inProgressTasks';
 import { useTopPriorityTasks } from '../../../hooks/useTopPriorityTasks';
-import { planDateKey, useFocusTask, useSnoozeTask } from '../../../hooks/useDayPlanner';
+import { planDateKey, useFocusTask } from '../../../hooks/useDayPlanner';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { isCollapsibleFocusSectionCollapsed } from '../../../lib/focusBuckets';
-import { showToast } from '../../../components/Toast';
 import { HomeTopPriorityGoals } from '../goals/GoalIntegration';
 import GroupedTaskRow from './GroupedTaskRow';
 import HomeCalendar from './HomeCalendar';
 import HomeUndoBar from './HomeUndoBar';
 import { HomeLeadTask, HomeListRow, HomeTrayRow } from './HomeTaskRow';
 import HomeViewControls, { SECONDARY_GROUP_SCOPE } from './HomeViewControls';
-import { ChevronIcon, ClockIcon, WakeIcon } from './homeUi';
-import { openProps } from './useHomeTask';
+import { ChevronIcon } from './homeUi';
 
 // Hold rows that are mid-completion-animation in the list until their slide-out
 // finishes. The My Home task lists come from a query that DROPS done tasks, and
@@ -127,8 +125,7 @@ export default function TodayList({
   // starts, so no animation is ever seen. useRetainFading re-inserts a task
   // that's mid-fade but already gone from the server data, at its prior slot,
   // until the row's transitionend clears it via unmarkFading. See TodayRow.
-  const { active: awakeFocusTasks, snoozed: snoozedFocusTasks } = useTaskSnoozes(rawTasks);
-  const tasks = useRetainFading(awakeFocusTasks, fadingTaskIds);
+  const tasks = useRetainFading(rawTasks, fadingTaskIds);
 
   const { data: activeWB } = useActiveWorkBlockRun();
   const timers = usePMStore((s) => s.timers);
@@ -223,8 +220,7 @@ export default function TodayList({
     if (activeWB?.task && !activeWB.run.ended_at) activeIds.push(activeWB.task.id);
     return buildInProgressTasks(data?.in_progress_today ?? [], allAvailable, activeIds, workedTaskContext);
   }, [data, activeWB, timers, workedTaskContext]);
-  const { active: awakeInProgress } = useTaskSnoozes(rawInProgress);
-  const inProgressTasks = useRetainFading(awakeInProgress, fadingTaskIds);
+  const inProgressTasks = useRetainFading(rawInProgress, fadingTaskIds);
   // Every open Top Priority task across all my-tasks buckets, deduped —
   // surfaced together with Top Priority goals in the Home "Top Priority" card.
   const topPriorityCandidates = useMemo(() => {
@@ -242,8 +238,7 @@ export default function TodayList({
   // Time gate: a Top Priority task waits for its work day, and waits for its
   // Evening / Night slot, before it surfaces — the same rules the rest of My
   // Home applies. A held-back task reappears in the card the moment it is due.
-  const { active: awakeTopPriority } = useTaskSnoozes(topPriorityCandidates);
-  const topPriorityTasks = useTopPriorityTasks(awakeTopPriority, inProgressIds);
+  const topPriorityTasks = useTopPriorityTasks(topPriorityCandidates, inProgressIds);
 
   // A task showing in the Top Priority card is owned by that card: it is
   // removed from every other Home section (In progress, Focus list, Evening,
@@ -311,21 +306,24 @@ export default function TodayList({
     }
   }, [focusTasks, autoFocusTask]);
 
-  const mainTasks = useMemo(
+  const focus = useHomeUpcoming(useMemo(
     () => focusTasks.filter((t) => {
       const b = effectiveFocusBucket(t, focusBuckets, recurringFocusBuckets, inProgressIds.has(t.id));
       return !b || b === 'focus';
     }),
     [focusTasks, focusBuckets, recurringFocusBuckets, inProgressIds],
-  );
-  const eveningTasks = useMemo(
+  ));
+  const evening = useHomeUpcoming(useMemo(
     () => focusTasks.filter((t) => effectiveFocusBucket(t, focusBuckets, recurringFocusBuckets, inProgressIds.has(t.id)) === 'evening'),
     [focusTasks, focusBuckets, recurringFocusBuckets, inProgressIds],
-  );
-  const nightTasks = useMemo(
+  ));
+  const night = useHomeUpcoming(useMemo(
     () => focusTasks.filter((t) => effectiveFocusBucket(t, focusBuckets, recurringFocusBuckets, inProgressIds.has(t.id)) === 'night'),
     [focusTasks, focusBuckets, recurringFocusBuckets, inProgressIds],
-  );
+  ));
+
+  const mainTasks = focus.active;
+  const progress = useHomeUpcoming(unbucketedInProgress);
 
   const groupBy = usePMStore((s) => s.todayListGroupBy);
   const secondaryGroup = usePMStore((s) => s.groupByScope[SECONDARY_GROUP_SCOPE] ?? 'none');
@@ -378,12 +376,12 @@ export default function TodayList({
   // One task leads the In progress tray: the one being timed, else the one
   // worked on most recently. The rest list beside it.
   const leadTask = useMemo(() => {
-    const timedTask = unbucketedInProgress.find((t) => isActivelyTimed(t.id));
+    const timedTask = progress.active.find((t) => isActivelyTimed(t.id));
     if (timedTask) return timedTask;
     const workedAt = (t: Task) => Date.parse(data?.worked_at_by_task?.[t.id] ?? '') || 0;
-    return unbucketedInProgress.reduce<Task | undefined>((best, t) => (!best || workedAt(t) > workedAt(best) ? t : best), undefined);
-  }, [unbucketedInProgress, isActivelyTimed, data?.worked_at_by_task]);
-  const trayTasks = useMemo(() => unbucketedInProgress.filter((t) => t.id !== leadTask?.id), [unbucketedInProgress, leadTask]);
+    return progress.active.reduce<Task | undefined>((best, t) => (!best || workedAt(t) > workedAt(best) ? t : best), undefined);
+  }, [progress.active, isActivelyTimed, data?.worked_at_by_task]);
+  const trayTasks = useMemo(() => progress.active.filter((t) => t.id !== leadTask?.id), [progress.active, leadTask]);
 
   const rowProps = (t: Task) => ({
     task: t, onOpen: () => openTask(t.id), openSubtask: openTask, liveSecs: liveByTask.get(t.id) || 0,
@@ -438,11 +436,10 @@ export default function TodayList({
   };
 
   const listedTaskIds = useMemo(() => new Set([
-    ...snoozedFocusTasks.map((task) => task.id),
     ...topPriorityIds,
     ...unbucketedInProgress.map((task) => task.id),
     ...focusTasks.map((task) => task.id),
-  ]), [snoozedFocusTasks, topPriorityIds, unbucketedInProgress, focusTasks]);
+  ]), [topPriorityIds, unbucketedInProgress, focusTasks]);
 
   const hasMobileFocusOverflow = isMobile && mainTasks.length > 3;
   const primaryFocusTasks = hasMobileFocusOverflow ? mainTasks.slice(0, 3) : mainTasks;
@@ -459,7 +456,7 @@ export default function TodayList({
     : tasks.length > 0
       ? ['All caught up here', 'Your starred tasks are in progress above.']
       : ['Nothing starred yet', 'Star a task (★) and it shows up here.'];
-  const fold = (key: 'evening' | 'night' | 'snoozed') => {
+  const fold = (key: 'evening' | 'night') => {
     const collapsed = isCollapsibleFocusSectionCollapsed(focusBucketCollapsed, key);
     return { collapsed, onToggle: () => setFocusBucketCollapsed(key, !collapsed) };
   };
@@ -467,22 +464,22 @@ export default function TodayList({
   return (
     <>
       {renderCards(listedTaskIds)}
-      {loaded && leadTask && (
+      {loaded && unbucketedInProgress.length > 0 && (
         <section className="op-tray" aria-label="In progress">
-          <HomeLeadTask key={leadTask.id} {...rowProps(leadTask)} />
-          {trayTasks.length > 0 && (
-            <div className="op-side">
-              <div className="op-side-head">
-                <h2 className="t-h4">In progress</h2><span className="t-num">{trayTasks.length}</span>
-                <span className="t-num" title="Total time tracked today"><b>{formatTracked(totalTodaySeconds) || '0m'}</b> today</span>
-              </div>
-              {renderTaskCollection(trayTasks, true)}
+          {leadTask && <HomeLeadTask key={leadTask.id} {...rowProps(leadTask)} />}
+          <div className="op-side">
+            <div className="op-side-head">
+              <h2 className="t-h4">In progress</h2><span className="t-num">{progress.active.length}</span>
+              <span className="t-num" title="Total time tracked today"><b>{formatTracked(totalTodaySeconds) || '0m'}</b> today</span>
             </div>
-          )}
+            {trayTasks.length > 0 && renderTaskCollection(trayTasks, true)}
+          </div>
+          <HomeUpcoming count={progress.upcoming.length}>{renderTaskCollection(progress.upcoming, true)}</HomeUpcoming>
+          <HomeSnoozed tasks={progress.snoozed} onOpen={(t) => openTask(t.id)} />
         </section>
       )}
       {view === 'calendar' && isMobile && <div className="hs-head mh-calhead"><h2 className="t-h4">Calendar</h2><HomeViewControls /></div>}
-      {view === 'calendar' && <HomeCalendar date={viewDate} today={today} onDateChange={setViewDate} tasks={focusTasks} onOpen={openTask} />}
+      {view === 'calendar' && <HomeCalendar date={viewDate} today={today} onDateChange={setViewDate} tasks={[...focus.active, ...evening.active, ...night.active]} onOpen={openTask} />}
       <HomeTopPriorityGoals tasks={topPriorityTasks} liveByTask={liveByTask} />
 
       {view === 'list' && (
@@ -496,7 +493,7 @@ export default function TodayList({
           {isError && !isLoading && (
             <div className="hr-empty" role="alert"><b>Couldn’t load today’s list</b><button type="button" onClick={() => refetch()}>Retry</button></div>
           )}
-          {loaded && mainTasks.length === 0 && <div className="hr-empty"><b>{focusTasks.length > 0 ? 'Nothing left for now' : emptyTitle}</b><span>{focusTasks.length > 0 ? 'The rest is waiting for this evening or tonight.' : emptySub}</span></div>}
+          {loaded && mainTasks.length === 0 && focus.upcoming.length === 0 && focus.snoozed.length === 0 && <div className="hr-empty"><b>{focusTasks.length > 0 ? 'Nothing left for now' : emptyTitle}</b><span>{focusTasks.length > 0 ? 'The rest is waiting for this evening or tonight.' : emptySub}</span></div>}
           {loaded && mainTasks.length > 0 && (
             <div className="hm-focus-tasks" data-expanded={mobileFocusExpanded || undefined}>
               {renderTaskCollection(primaryFocusTasks)}
@@ -514,63 +511,42 @@ export default function TodayList({
               )}
             </div>
           )}
+          <HomeUpcoming count={focus.upcoming.length}>{renderTaskCollection(focus.upcoming)}</HomeUpcoming>
+          <HomeSnoozed tasks={focus.snoozed} onOpen={(t) => openTask(t.id)} />
         </section>
       )}
 
-      {showLists && eveningTasks.length > 0 && (
-        <FoldSection title="Evening" hint="after 3 PM" count={eveningTasks.length} {...fold('evening')}>{renderTaskCollection(eveningTasks)}</FoldSection>
-      )}
-      {showLists && nightTasks.length > 0 && (
-        <FoldSection title="Night" hint="after 7 PM" count={nightTasks.length} {...fold('night')}>{renderTaskCollection(nightTasks)}</FoldSection>
-      )}
-      {/* Snoozed sits at the very bottom and starts collapsed, so hidden tasks
-          don't push the page down until asked for. */}
-      {showLists && snoozedFocusTasks.length > 0 && (
-        <FoldSection title="Snoozed" count={snoozedFocusTasks.length} {...fold('snoozed')}>
-          {[...snoozedFocusTasks]
-            .sort((a, b) => Date.parse(a.snoozed_until!) - Date.parse(b.snoozed_until!))
-            .map((t) => <SnoozedRow key={t.id} task={t} onOpen={() => openTask(t.id)} />)}
-        </FoldSection>
-      )}
+      {showLists && ([['evening', evening, 'Evening', 'after 3 PM'], ['night', night, 'Night', 'after 7 PM']] as const)
+        .map(([key, section, title, hint]) => {
+          const count = section.active.length + section.upcoming.length + section.snoozed.length;
+          return count > 0 && (
+            <FoldSection key={key} title={title} hint={hint} count={section.active.length} held={heldTaskCount(section.upcoming.length, section.snoozed.length)} {...fold(key)}>
+              {renderTaskCollection(section.active)}
+              <HomeUpcoming count={section.upcoming.length}>{renderTaskCollection(section.upcoming)}</HomeUpcoming>
+              <HomeSnoozed tasks={section.snoozed} onOpen={(t) => openTask(t.id)} />
+            </FoldSection>
+          );
+        })}
       <HomeUndoBar />
     </>
   );
 }
 
-// A collapsible card (Evening / Night / Snoozed) under the Focus list. The whole
+// A collapsible Evening or Night card under the Focus list. The whole
 // header toggles it. Evening and Night open themselves at their time of day —
 // see the effect in TodayList.
-function FoldSection({ title, hint, count, collapsed, onToggle, children }: {
-  title: string; hint?: string; count: number; collapsed: boolean; onToggle: () => void; children: ReactNode;
+function FoldSection({ title, hint, count, held, collapsed, onToggle, children }: {
+  title: string; hint?: string; count: number; held: string; collapsed: boolean; onToggle: () => void; children: ReactNode;
 }) {
+  const caption = collapsed ? held || hint : hint;
   return (
     <section className="hs-card" aria-label={title} data-shut={collapsed}>
       <button type="button" className="hs-fold" aria-expanded={!collapsed} onClick={onToggle}>
         <span className="t-h4">{title}</span><span className="t-num hr-n">{count}</span>
-        {hint && <span className="hs-hint t-num">{hint}</span>}
+        {caption && <span className="hs-hint t-num">{caption}</span>}
         <ChevronIcon size={16} down className="hs-chev" />
       </button>
       {!collapsed && children}
     </section>
-  );
-}
-
-const wakeTime = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-
-function SnoozedRow({ task: t, onOpen }: { task: Task; onOpen: () => void }) {
-  const snooze = useSnoozeTask();
-  const wake = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    snooze.mutate({ id: t.id, until: null, notify: false }, { onError: () => showToast('Could not wake the task. Try again.', 'error') });
-  };
-  return (
-    <div className="hs-item">
-      <div className="hs-row hs-snoozed" {...openProps(onOpen, t.title)}>
-        <span className="hr-check" aria-hidden="true"><ClockIcon size={16} /></span>
-        <span className="hr-title">{t.title}</span>
-        <time className="hs-when t-num" dateTime={t.snoozed_until!}>Back {wakeTime.format(new Date(t.snoozed_until!))}</time>
-        <button type="button" className="tl-act" disabled={snooze.isPending} title="Wake now" aria-label={`Wake ${t.title} now`} onClick={wake}><WakeIcon /></button>
-      </div>
-    </div>
   );
 }

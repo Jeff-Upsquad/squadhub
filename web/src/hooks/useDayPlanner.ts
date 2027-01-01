@@ -189,7 +189,7 @@ function patchTaskInCaches(
   }
 
   // Array-shaped task queries
-  for (const queryKey of [['tasks'], ['my-tasks'], ['day-planner']] as const) {
+  for (const queryKey of [['tasks'], ['my-tasks'], ['new-tasks'], ['day-planner']] as const) {
     for (const [key, data] of qc.getQueriesData({ queryKey: queryKey as readonly unknown[] })) {
       const next = patchInArray(data);
       if (next !== data) {
@@ -200,7 +200,7 @@ function patchTaskInCaches(
   }
 
   // Bucket-shaped queries (my-tasks returns { overdue, today, ..., day_planner })
-  for (const queryKey of [['my-tasks']] as const) {
+  for (const queryKey of [['my-tasks'], ['my-tasks-summary']] as const) {
     for (const [key, data] of qc.getQueriesData({ queryKey: queryKey as readonly unknown[] })) {
       if (data && typeof data === 'object' && !Array.isArray(data)) {
         let changed = false;
@@ -291,7 +291,7 @@ export function useSnoozeTask() {
       if (task.snoozed_until) removeTaskFromDayPlannerCache(qc, id);
     },
     onSettled: (_data, _error, { id }) => {
-      for (const key of ['tasks', 'folder-tasks', 'space-tasks', 'my-tasks', 'day-planner', 'day-plans']) {
+      for (const key of ['tasks', 'folder-tasks', 'space-tasks', 'my-tasks', 'my-tasks-summary', 'new-tasks', 'day-planner', 'day-plans']) {
         void qc.invalidateQueries({ queryKey: [key] });
       }
       void qc.invalidateQueries({ queryKey: ['task', id] });
