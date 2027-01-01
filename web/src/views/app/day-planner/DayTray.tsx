@@ -5,6 +5,7 @@ import { collapseGroupedTasks, isGroupedRow, GROUP_BY_OPTIONS } from '../../../l
 import { useScheduleTaskOnDay, useSnoozeTask } from '../../../hooks/useDayPlanner';
 import { showToast } from '../../../components/Toast';
 import { flag, PRIORITY, QIcon, QMenu, QMenuItem, QSearch } from '../../../components/qx';
+import { SubtaskMoveButton } from '../home/SubtaskMovePicker';
 import GroupedTaskRow from '../home/GroupedTaskRow';
 import SnoozeMenu, { snoozePresets } from './SnoozeMenu';
 import { DAY_CAPACITY_MIN, fmtDuration, GROUP_SCOPE, useDayTray } from './useDayTray';
@@ -107,9 +108,11 @@ export default function DayTray() {
               type="button" className="ic sm" title={allDay ? 'Already in all day' : 'Add to all day'} aria-label="Add to all day" aria-pressed={allDay}
               onClick={(e) => addToAllDay(e, t)}
             ><QIcon n="calendar" s={16} /></button>
-            <button type="button" className="ic sm" title="Plan it in the next free time" aria-label="Plan it in the next free time" onClick={(e) => planNext(e, t)}>
-              <QIcon n="move" s={16} />
-            </button>
+            {t.parent_task_id ? <SubtaskMoveButton task={t} className="ic sm" /> : (
+              <button type="button" className="ic sm" title="Plan it in the next free time" aria-label="Plan it in the next free time" onClick={(e) => planNext(e, t)}>
+                <QIcon n="move" s={16} />
+              </button>
+            )}
           </div>
         </div>
         {snoozing === t.id && (

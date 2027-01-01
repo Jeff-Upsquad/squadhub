@@ -17,6 +17,7 @@ import AssigneePicker from '../pm/AssigneePicker';
 import IncompleteItemsDialog from '../pm/IncompleteItemsDialog';
 import NoAssigneeCompleteDialog from '../pm/NoAssigneeCompleteDialog';
 import { SnoozeDays } from './HomeDays';
+import { SubtaskMovePicker } from './SubtaskMovePicker';
 import MovePicker, { type MoveAction } from './MovePicker';
 import { changesWorkDate, currentPlace, deferredPlace, moveDays, placeName, useMoveTask, type MoveDay, type MoveSlot } from './homeMove';
 import { offerHomeUndo } from './homeUndo';
@@ -210,10 +211,12 @@ export function useHomeTask(t: Task, {
   // either of which would trap these fixed-position popups.
   const dialogs = (
     <>
-      {panel === 'move' && moveAnchor && (
+      {panel === 'move' && moveAnchor && (t.parent_task_id ? (
+        <SubtaskMovePicker task={t} anchor={moveAnchor} onAim={setAim} onClose={() => setPanel(null)} home />
+      ) : (
         <MovePicker anchor={moveAnchor} days={dayChoices} current={place} onPick={pickPlace} onAim={setAim}
           onClose={() => setPanel((p) => (p === 'move' ? null : p))} slots={moves !== 'dates'} actions={moveActions} label={`Move ${t.title}`} />
-      )}
+      ))}
       {gate.incomplete && createPortal(
         <IncompleteItemsDialog
           anchorRect={gate.incomplete.rect}

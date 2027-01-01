@@ -10,6 +10,7 @@ import { formatClock } from '../../../lib/formatDuration';
 import {
   backLabel, hoursMinutes, isPastDay, monthCells, moveToDay, parseTaskDate, shortDay, shortTime, subtaskCode, timeByDay,
 } from '../../../lib/subtasks';
+import { SubtaskMoveButton } from '../home/SubtaskMovePicker';
 import { snoozePresets } from '../day-planner/SnoozeMenu';
 import { avatarColor, initialOf } from './taskPeople';
 import { PanelIcon } from './taskPanelUi';
@@ -128,9 +129,12 @@ export default function SubtaskRow({ subtask, done, canEdit, runStartedAt, popup
           </small>
         </button>
         {canEdit && (
-          <button type="button" className="tx-pb" aria-label={`${live ? 'Stop' : 'Start'} timer on ${st.title}`} onClick={onTimer}>
-            {live ? <StopGlyph size={17} /> : <PlayGlyph size={15} />}
-          </button>
+          <>
+            <SubtaskMoveButton task={st} className="tx-ib" />
+            <button type="button" className="tx-pb" aria-label={`${live ? 'Stop' : 'Start'} timer on ${st.title}`} onClick={onTimer}>
+              {live ? <StopGlyph size={17} /> : <PlayGlyph size={15} />}
+            </button>
+          </>
         )}
       </div>
     );
@@ -152,6 +156,7 @@ export default function SubtaskRow({ subtask, done, canEdit, runStartedAt, popup
         <span className="tx-c">{subtaskCode(st.display_number)}</span>
         {canEdit && (
           <span className="tx-ha">
+            <SubtaskMoveButton task={st} className="tx-ib" />
             <button type="button" className="tx-ib" title="Snooze" aria-label={`Snooze ${st.title}`} {...opener('snooze')}><PanelIcon d={MOON} size={15} weight={1.7} /></button>
             <button type="button" className="tx-ib" title="Change date" aria-label={`Change date of ${st.title}`} {...opener('date-due')}><PanelIcon d={CALENDAR} size={15} weight={1.7} /></button>
           </span>

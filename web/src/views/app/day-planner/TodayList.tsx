@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Task } from '@squadhub/shared';
 import { planDateKey } from '../../../hooks/useDayPlanner';
 import { collapseGroupedTasks, isGroupedRow, GROUP_BY_OPTIONS } from '../../../lib/taskGrouping';
+import { SubtaskMoveButton } from '../home/SubtaskMovePicker';
 import GroupedTaskRow from '../home/GroupedTaskRow';
 import { useLinkedTaskTrayDrop } from '../calendar/workBlockDrag';
 import SnoozeMenu from './SnoozeMenu';
@@ -193,6 +194,7 @@ export default function TodayList() {
               <path d="M3 10h18M8 3v4M16 3v4M12 13v6M9.5 16h5" />
             </svg>
           </button>
+          {t.parent_task_id && <SubtaskMoveButton task={t} className="dp-move" />}
           <button type="button" className="snooze" onClick={(e) => openSnooze(e, t)} title="Snooze" aria-label="Snooze task">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="13" r="8" />
