@@ -1,9 +1,10 @@
+import { HomeSnoozed, HomeUpcoming, useHomeUpcoming } from './HomeUpcoming';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePMStore } from '../../../stores/pmStore';
 import { useSlidePresence } from '../../../hooks/useSlidePresence';
 import { useIsMobile } from '../../../hooks/useIsMobile';
-import { useNewTasks, useReviewTask } from '../../../hooks/useNewTasks';
+import { useNewTasks, useReviewTask, type NewTask } from '../../../hooks/useNewTasks';
 import { useTaskTypes } from '../../../hooks/useTaskTypes';
 import { groupTasks, type GroupBy } from '../../../lib/taskGrouping';
 import NewTaskRow from './NewTaskRow';
@@ -31,6 +32,7 @@ export default function NewTasksPanel() {
   const { data, isLoading } = useNewTasks({ includeReviewed: showReviewed, enabled: open });
   const { data: taskTypes } = useTaskTypes();
   const tasks = data || [];
+  const { active, upcoming, snoozed } = useHomeUpcoming(tasks);
   const reviewedCount = showReviewed ? tasks.filter((t) => t.reviewed).length : 0;
 
   const groupBy = (usePMStore((s) => s.groupByScope[GROUP_SCOPE] ?? s.todayListGroupBy ?? 'none')) as GroupBy;
@@ -38,8 +40,8 @@ export default function NewTasksPanel() {
   const fadingTaskIds = usePMStore((s) => s.fadingTaskIds);
   const tz = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
   const grouped = useMemo(
-    () => (groupBy === 'none' ? [] : groupTasks(tasks, groupBy, tz, fadingTaskIds, taskTypes)),
-    [tasks, groupBy, tz, fadingTaskIds, taskTypes],
+    () => (groupBy === 'none' ? [] : groupTasks(active, groupBy, tz, fadingTaskIds, taskTypes)),
+    [active, groupBy, tz, fadingTaskIds, taskTypes],
   );
 
   useEffect(() => {
@@ -70,7 +72,18 @@ export default function NewTasksPanel() {
     ? 'Loading…'
     : count === 0
       ? showReviewed ? 'No reviewed tasks yet' : 'You’re all caught up'
-      : `${count} ${count === 1 ? 'task' : 'tasks'} ${showReviewed ? 'in your queue' : 'to review'}`;
+      : upcoming.length || snoozed.length
+        ? `${active.length} active`
+        : `${count} ${count === 1 ? 'task' : 'tasks'} ${showReviewed ? 'in your queue' : 'to review'}`;
+
+  const renderTiles = (list: NewTask[]) => (
+    <TileList tasks={list} groupBy={groupBy}
+      onOpenContainer={(c) => { setOpen(false); if (c.type === 'list') setActiveList(c.id); }}
+      extras={(t) => {
+        const reviewed = !!(t as NewTask).reviewed;
+        return { acknowledged: reviewed, onAcknowledge: () => reviewTask.mutate({ taskId: t.id, reviewed: !reviewed }) };
+      }} />
+  );
 
   if (isMobile) {
     return (
@@ -79,12 +92,11 @@ export default function NewTasksPanel() {
         {isLoading ? <SliderLoading /> : count === 0 ? (
           <SliderEmpty title={showReviewed ? 'No reviewed tasks' : 'All caught up'} sub="New tasks assigned to you land here for review." />
         ) : (
-          <TileList tasks={tasks} groupBy={groupBy}
-            onOpenContainer={(c) => { setOpen(false); if (c.type === 'list') setActiveList(c.id); }}
-            extras={(t) => {
-              const reviewed = tasks.some((n) => n.id === t.id && n.reviewed);
-              return { acknowledged: reviewed, onAcknowledge: () => reviewTask.mutate({ taskId: t.id, reviewed: !reviewed }) };
-            }} />
+          <>
+            {active.length > 0 && renderTiles(active)}
+            <HomeUpcoming count={upcoming.length}>{renderTiles(upcoming)}</HomeUpcoming>
+            <HomeSnoozed tasks={snoozed} />
+          </>
         )}
         <button type="button" className="sl-more" onClick={() => setShowReviewed((v) => !v)}>
           {showReviewed ? 'Hide reviewed' : 'Show reviewed'}
@@ -143,7 +155,7 @@ export default function NewTasksPanel() {
                 </div>
               </div>
             ) : groupBy === 'none' ? (
-              tasks.map((task) => (
+              active.map((task) => (
                 <NewTaskRow key={task.id} task={task} showReviewed={showReviewed} taskTypes={taskTypes} />
               ))
             ) : (
@@ -164,6 +176,8 @@ export default function NewTasksPanel() {
               ))
             )}
           </div>
+          <HomeUpcoming count={upcoming.length}>{renderTiles(upcoming)}</HomeUpcoming>
+          <HomeSnoozed tasks={snoozed} />
         </div>
 
         {showReviewed && reviewedCount > 0 && (

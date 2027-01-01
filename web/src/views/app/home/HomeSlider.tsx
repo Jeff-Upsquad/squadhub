@@ -78,7 +78,7 @@ export function SliderLoading() {
 interface TileExtras { onOpen?: () => void; onAcknowledge?: () => void; acknowledged?: boolean; completeInResource?: boolean }
 
 /** Tasks as tiles, grouped and with "Group tasks" containers stacked into one. */
-export function TileList({ tasks, groupBy, moves = 'dates', onOpenContainer, extras }: {
+export function TileList({ tasks, groupBy, moves = 'today', onOpenContainer, extras }: {
   tasks: Task[]; groupBy: GroupBy; moves?: 'dates' | 'today';
   onOpenContainer: (c: GroupedRow['container']) => void;
   extras?: (task: Task) => TileExtras;

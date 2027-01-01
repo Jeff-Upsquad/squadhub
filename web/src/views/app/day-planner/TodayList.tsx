@@ -4,6 +4,7 @@ import type { Task } from '@squadhub/shared';
 import { planDateKey } from '../../../hooks/useDayPlanner';
 import { collapseGroupedTasks, isGroupedRow, GROUP_BY_OPTIONS } from '../../../lib/taskGrouping';
 import GroupedTaskRow from '../home/GroupedTaskRow';
+import { useLinkedTaskTrayDrop } from '../calendar/workBlockDrag';
 import SnoozeMenu from './SnoozeMenu';
 import { useDayTray, fmtDuration, DAY_CAPACITY_MIN, GROUP_SCOPE } from './useDayTray';
 
@@ -36,6 +37,7 @@ function priorityChip(p: Task['priority']): { level: 'emg' | 'p0' | 'p1'; label:
 }
 
 export default function TodayList() {
+  const trayDrop = useLinkedTaskTrayDrop();
   const {
     tasks, isLoading, unscheduledLoading, focusTask, setActiveTask, groupBy, setScopedGroupBy, groupedExpanded, toggleGroupedExpanded, snoozeAnchor, setSnoozeAnchor, query, setQuery, draggingId, setDraggingId, showUnscheduled, toggleUnscheduled, todayStr, yesterdayStr, tomorrowStr, todayLabel, scheduledContainerIds, unplannedTasks, visibleTasks, visibleUnscheduled, plannedMin, toPlanMin, plannedPct, overCapacity, groups, openContainer, openSnooze, addToAllDay, isAllDayToday, relDay,
   } = useDayTray();
@@ -234,7 +236,7 @@ export default function TodayList() {
   const filtering = query.trim().length > 0;
 
   return (
-    <div className="dp-list">
+    <div className="dp-list" {...trayDrop}>
       <div className="dp-list-head">
         <div className="dp-list-title">
           <div className="min-w-0">

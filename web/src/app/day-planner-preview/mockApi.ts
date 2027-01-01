@@ -108,8 +108,13 @@ const upcomingTasks: MockTask[] = [
 ];
 const allDayTask = task('Q4 launch day', { priority: 'high', space: SPACES.growth, list: LISTS.launch });
 
+const workBlocks = [
+  task('Content creation block', { task_type_key: 'work_block', linked_tasks: [{ id: plannerTasks[3].id, title: plannerTasks[3].title }] }),
+  task('Review block', { task_type_key: 'work_block', linked_tasks: [] }),
+];
+
 const allTasks = new Map<string, MockTask>(
-  [...plannerTasks, ...unscheduledTasks, ...scheduled, ...upcomingTasks, allDayTask].map((t) => [t.id, t]),
+  [...plannerTasks, ...unscheduledTasks, ...scheduled, ...upcomingTasks, ...workBlocks, allDayTask].map((t) => [t.id, t]),
 );
 
 function embed(t: MockTask) {
@@ -122,6 +127,8 @@ function embed(t: MockTask) {
     time_estimate: t.time_estimate,
     list_id: t.list_id,
     list: t.list ?? null,
+    task_type_key: t.task_type_key,
+    linked_tasks: t.linked_tasks,
   };
 }
 
@@ -149,6 +156,8 @@ const plans: MockPlan[] = [
   plan(scheduled[3], today, 8 * 60 + 30, 30),
   plan(scheduled[2], today, 14 * 60, 60),
   plan(scheduled[4], today, 14 * 60 + 30, 30),
+  plan(workBlocks[0], today, 12 * 60, 90),
+  plan(workBlocks[1], today, 12 * 60, 30),
   plan(allDayTask, today, 0, 0, { virtual: true, kind: 'date_occurrence', all_day: true, date_field: 'due' }),
 ];
 
@@ -200,7 +209,10 @@ const adapter: AxiosAdapter = async (config) => {
   }
   if (method === 'get' && path === '/pm/folders/f-preview') return ok(config, PRODUCT_FOLDER);
   if (path === '/pm/day-plans') {
-    if (method === 'get') return ok(config, plans.filter((p) => p.plan_date === q.get('date')));
+    if (method === 'get') return ok(config, plans.filter((p) => p.plan_date === q.get('date')).map((p) => {
+      const task = allTasks.get(p.task_id);
+      return task?.task_type_key === 'work_block' ? { ...p, task: embed(task) } : p;
+    }));
     if (method === 'post') {
       const existing = plans.find((p) => p.task_id === body.task_id && p.plan_date === body.plan_date && !p.all_day);
       if (existing) {
@@ -218,6 +230,15 @@ const adapter: AxiosAdapter = async (config) => {
       if (i >= 0) plans.splice(i, 1);
       return ok(config, null);
     }
+  }
+  const blockLink = path.match(/^\/pm\/work-blocks\/([^/]+)\/links(?:\/([^/]+))?$/);
+  if (blockLink && (method === 'post' || method === 'delete')) {
+    const block = allTasks.get(blockLink[1]);
+    const linked = allTasks.get(method === 'post' ? body.linked_task_id : blockLink[2]);
+    if (!block || !linked) return ok(config, null, 404);
+    const remaining = (block.linked_tasks ?? []).filter((t: MockTask) => t.id !== linked.id);
+    block.linked_tasks = method === 'post' ? [...remaining, embed(linked)] : remaining;
+    return ok(config, { work_block_task_id: block.id, linked_task_id: linked.id });
   }
   // Task panel lookups — the task itself plus the list/space it lives in.
   const getTask = path.match(/^\/pm\/tasks\/([^/]+)$/);

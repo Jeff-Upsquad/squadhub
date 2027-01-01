@@ -1,3 +1,4 @@
+import { todayKey, usePMStore } from '../../../stores/pmStore';
 import { useMemo } from 'react';
 import { useMyTasksSummary } from '../../../hooks/useMyTasksSummary';
 import HomeHero from './HomeHero';
@@ -31,6 +32,8 @@ export default function Home({ onOpenInbox: _onOpenInbox }: { onOpenInbox: () =>
 export function HomeCards({ listedTaskIds }: { listedTaskIds: ReadonlySet<string> }) {
   const { data, isLoading } = useMyTasksSummary(true, { includeOwnUnassigned: true });
   const unblocked = useUnblockedTasks({ data, isLoading });
+  const returns = usePMStore((s) => s.homeCardReturns);
+  const today = todayKey();
   const buckets = useMemo(() => {
     if (!data) return undefined;
     const isUnlisted = (task: { id: string }) => !listedTaskIds.has(task.id);
@@ -44,10 +47,25 @@ export function HomeCards({ listedTaskIds }: { listedTaskIds: ReadonlySet<string
     };
   }, [data, listedTaskIds]);
 
+  // Preserve the original date card through the return day, even when
+  // /my changes buckets at midnight. All tasks still includes each task once.
+  const dashboardBuckets = useMemo(() => {
+    if (!data || !buckets) return undefined;
+    const next: typeof buckets = { ...buckets, overdue: [], today: [], tomorrow: [], upcoming: [], later: [] };
+    for (const card of ['overdue', 'today', 'tomorrow', 'upcoming', 'later'] as const) {
+      for (const task of data[card]) {
+        const remembered = returns[task.id];
+        if (remembered && remembered.through >= today) next[remembered.card].push(task);
+        else if (!listedTaskIds.has(task.id)) next[card].push(task);
+      }
+    }
+    return next;
+  }, [data, buckets, listedTaskIds, returns, today]);
+
   return (
     <>
-      <DashboardStatRow data={buckets} isLoading={isLoading} />
-      <DashboardListPanel data={buckets} isLoading={isLoading} />
+      <DashboardStatRow data={dashboardBuckets} isLoading={isLoading} />
+      <DashboardListPanel data={dashboardBuckets} isLoading={isLoading} />
       <NewTasksPanel />
       <SecondaryCardRow data={buckets} isLoading={isLoading} unblocked={unblocked} />
     </>

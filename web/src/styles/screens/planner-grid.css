@@ -157,3 +157,13 @@
 .qx-day .jt { text-align:left; }
 /* The time sits in the hour gutter, however far right today's column is. */
 .qx.qx .cal-tt-now-chip { right:auto; left:calc(var(--now-col,0) * -100% - 54px); }
+
+.qx.qx :is(.dp-block,.cal-tt-block):is([data-size="xs"],[data-size="sm"],[data-size="md"]) :is(.b-links,.cal-tt-block-links) {
+  margin: 0;
+  flex-flow: row nowrap;
+}
+.qx.qx :is(.dp-block,.cal-tt-block):is([data-size="xs"],[data-size="sm"],[data-size="md"]) :is(.b-link,.cal-tt-block-link) {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 11px;
+}

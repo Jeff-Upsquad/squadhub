@@ -9,7 +9,7 @@ import { formatDuration } from '../../../lib/timeDuration';
 import { collectFutureDayPlans, propagateDurationToFutureDayPlans } from '../../../lib/recurrenceDuration';
 import RecurrenceDurationConfirm from '../../../components/pm/RecurrenceDurationConfirm';
 import { useUpdateTask } from '../../../hooks/useTasks';
-import { useLinkTaskToWorkBlock } from '../../../hooks/useWorkBlocks';
+import { startLinkedTaskDrag, useWorkBlockTaskDrop } from '../calendar/workBlockDrag';
 import {
   planDateKey,
   useDayPlans,
@@ -30,7 +30,6 @@ import {
   DND_GROUP_ESTIMATE_TOTAL,
   DND_TASK_RECURRING_PARENT,
   dragIsTask,
-  dragTaskId,
 } from '../calendar/calendarUtils';
 import { useSlotDragCreate, SlotCreatePanel } from './SlotCreate';
 import DayPlannerDatePopup from './DayPlannerDatePopup';
@@ -212,7 +211,7 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
   // Time Block currently under a dragged task — drives the link-drop highlight.
   const [wbOver, setWbOver] = useState<string | null>(null);
   // Dropping a task onto a Time Block links it to that block.
-  const linkToBlock = useLinkTaskToWorkBlock();
+  const { dropOnBlock, unlinkAfterDrop } = useWorkBlockTaskDrop();
   // Click-and-drag on empty grid space → new task in that slot.
   const slotCreate = useSlotDragCreate(PX_PER_MIN);
   const [allDayOver, setAllDayOver] = useState(false);
@@ -288,6 +287,7 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
   useEffect(() => {
     const clear = () => {
       setDragOverMin(null);
+      setWbOver(null);
       setNativeDragging(false);
     };
     document.addEventListener('dragend', clear);
@@ -407,17 +407,20 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
     return () => window.clearTimeout(t);
   }, [positioned, allDayPlans, date]);
 
-  // HTML5 drop handler — only fires for list-row drags. Block moves are
+  // HTML5 drop handler for tasks and groups. Block moves are
   // handled by startMove (mousedown-based) below.
-  const handleHourDrop = (hour: number, e: React.DragEvent) => {
+  const gridDropMinute = (e: React.DragEvent) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return snap((e.clientY - rect.top) / PX_PER_MIN);
+  };
+  const overTimeGrid = (e: React.DragEvent) =>
+    e.target instanceof Element && !!e.target.closest('.slot, .dp-block');
+
+  const handleGridDrop = (e: React.DragEvent) => {
+    if (!overTimeGrid(e)) return;
     e.preventDefault();
     setDragOverMin(null);
-
-    const target = e.currentTarget as HTMLElement;
-    const rect = target.getBoundingClientRect();
-    const offsetY = e.clientY - rect.top;
-    const minuteInHour = (offsetY / rect.height) * 60;
-    const start_minute = snap(hour * 60 + minuteInHour);
+    const start_minute = gridDropMinute(e);
 
     // Group drop → ONE combined block sized to the summed estimate.
     const containerId = e.dataTransfer.getData(DND_GROUP_CONTAINER_ID);
@@ -442,12 +445,13 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
     const estimate = Number(estStr);
     const duration = Number.isFinite(estimate) && estimate > 0 ? estimate : 30;
 
-    schedule.mutate({
+    const unlink = unlinkAfterDrop(e.dataTransfer);
+    void schedule.mutateAsync({
       task_id: taskId,
       plan_date: date,
       start_minute,
       duration_minutes: Math.min(duration, 1440 - start_minute),
-    });
+    }).then(unlink, () => showToast('Could not schedule that task', 'error'));
     // Mirror the slot onto the task: its work date AND time now reflect where
     // it sits on the calendar (the day-plan block above carries the duration).
     updateTask.mutate({ id: taskId, work_date: slotToWorkDateISO(date, start_minute) });
@@ -485,7 +489,9 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
     const taskId = e.dataTransfer.getData('application/x-task-id');
     if (!taskId) return;
     const [y, m, d] = date.split('-').map(Number);
-    updateTask.mutate({ id: taskId, work_date: dayToWorkDateISO(new Date(y, m - 1, d)) });
+    const unlink = unlinkAfterDrop(e.dataTransfer);
+    void updateTask.mutateAsync({ id: taskId, work_date: dayToWorkDateISO(new Date(y, m - 1, d)) })
+      .then(unlink, () => showToast('Could not move the task to All day', 'error'));
   };
 
   // Mousedown-based block move (instead of HTML5 drag). Same pattern as the
@@ -679,15 +685,6 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
   );
   // Past days are fully "elapsed"; today shades up to the now-line.
   const elapsedMin = date < today ? 1440 : isToday ? nowMinute : 0;
-
-  // Dragover → snapped minute within the hovered hour (same math as the drop).
-  const slotDragOver = (hour: number) => (e: React.DragEvent) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const min = snap(hour * 60 + ((e.clientY - rect.top) / rect.height) * 60);
-    setDragOverMin((cur) => (cur === min ? cur : min));
-  };
 
   return (
     <div className="dp-calendar" ref={calRef}>
@@ -917,6 +914,13 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
         className="dp-cal-grid"
         ref={gridRef}
         data-dragging={dragOverMin !== null || undefined}
+        onDragOver={(e) => {
+          if (!overTimeGrid(e)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          setDragOverMin(gridDropMinute(e));
+        }}
+        onDrop={handleGridDrop}
         onDragLeave={(e) => {
           // Only clear when the cursor actually leaves the grid, not when it
           // crosses between hour rows.
@@ -931,9 +935,7 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
             <span className="label">{h === 0 || (isToday && Math.abs(h * 60 - nowMinute) < 15) ? '' : fmtHourLabel(h)}</span>
             <div
               className="slot"
-              onDragOver={slotDragOver(h)}
               onMouseDown={(e) => slotCreate.begin(date, e, gridRef.current)}
-              onDrop={(e) => handleHourDrop(h, e)}
             />
           </div>
         ))}
@@ -1010,12 +1012,8 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
                 // 'move' — every task drag source sets effectAllowed to
                 // copyMove, and a dropEffect outside that set is rejected.
                 e.dataTransfer.dropEffect = 'move';
-                if (wbOver !== p.id) {
-                  setWbOver(p.id);
-                  // Drop the "drop at …" ghost — it would otherwise paint over
-                  // this block while the task hovers here.
-                  setDragOverMin(null);
-                }
+                setWbOver(p.id);
+                setDragOverMin(null);
               }}
               onDragLeave={(e) => {
                 if (!isWorkBlock) return;
@@ -1024,21 +1022,8 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
               }}
               onDrop={(e) => {
                 if (!isWorkBlock) return;
-                const dropped = dragTaskId(e.dataTransfer);
-                if (!dropped || dropped === p.task_id) return;
-                e.preventDefault();
-                e.stopPropagation();
                 setWbOver(null);
-                linkToBlock.mutate(
-                  { work_block_task_id: p.task_id, linked_task_id: dropped },
-                  {
-                    onSuccess: () => showToast('Task linked to the time block', 'success'),
-                    onError: (err) => {
-                      console.error('Failed to link task to time block:', err);
-                      showToast('Could not link that task to the time block', 'error');
-                    },
-                  },
-                );
+                dropOnBlock(e, p.task_id);
               }}
             >
               {/* Top resize handle — drag to extend earlier */}
@@ -1092,15 +1077,20 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
                       ? <span className="b-src">Time block</span>
                       : p.date_field && <span className="b-src">{dateFieldLabel(p.date_field)}</span>}
                 </div>
-                {isWorkBlock && (p.task?.linked_tasks?.length ?? 0) > 0 && renderDur >= 45 && (
+                {isWorkBlock && (p.task?.linked_tasks?.length ?? 0) > 0 && (
                   <div className="b-links" onMouseDown={(e) => e.stopPropagation()}>
-                    {(p.task!.linked_tasks as LinkedTaskRef[]).slice(0, renderDur >= 120 ? 6 : 3).map((lt) => (
+                    {(p.task!.linked_tasks as LinkedTaskRef[]).map((lt) => (
                       <button
                         key={lt.id}
                         type="button"
                         className="b-link"
+                        draggable
+                        onDragStart={(e) => {
+                          startLinkedTaskDrag(e, p.task_id, lt.id);
+                          setNativeDragging(true);
+                        }}
                         data-done={isTaskDone(lt.status) || undefined}
-                        title={lt.title}
+                        title={`${lt.title} · Drag to move out of this block`}
                         onClick={(e) => {
                           e.stopPropagation();
                           setActiveTask(lt.id);
@@ -1110,11 +1100,6 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
                         <span className="b-link-title">{lt.title}</span>
                       </button>
                     ))}
-                    {(p.task!.linked_tasks as LinkedTaskRef[]).length > (renderDur >= 120 ? 6 : 3) && (
-                      <span className="b-link-more">
-                        +{(p.task!.linked_tasks as LinkedTaskRef[]).length - (renderDur >= 120 ? 6 : 3)} more
-                      </span>
-                    )}
                   </div>
                 )}
               </div>

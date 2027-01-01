@@ -1,3 +1,5 @@
+import { useHomeTask } from './useHomeTask';
+import { MoveButtons } from './HomeTaskRow';
 import TaskLocation from '../../../components/pm/TaskLocation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -226,6 +228,8 @@ export default function NewTaskRow({
   // Opening a task sets activeTaskId → the global TaskDetailPanel renders on top of
   // this popup (which stays mounted underneath). See z-index note in globals.css.
   const setActiveTask = usePMStore((s) => s.setActiveTask);
+
+  const homeTask = useHomeTask(task, { onOpen: () => setActiveTask(task.id) });
 
   const [editor, setEditor] = useState<Editor>(null);
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
@@ -535,6 +539,7 @@ export default function NewTaskRow({
 
       {/* Work date */}
       <div className="nt-cell nt-c-date">
+        <MoveButtons h={homeTask} title={task.title} className="nt-cellbtn nt-move-button" />
         <button type="button" className="nt-cellbtn" title={t.work_date ? `Work: ${fmtDateCell(t.work_date)}` : 'Set work date'} onClick={(e) => openEditor('work', e)}>
           {t.work_date ? <span>{fmtDateCell(t.work_date)}</span> : <span className="nt-placeholder">—</span>}
         </button>
@@ -548,6 +553,9 @@ export default function NewTaskRow({
       </div>
 
       </div>
+
+      {homeTask.days}
+      {homeTask.dialogs}
 
       {/* ---- editors (rendered outside the grid so fixed popovers don't shift columns) ---- */}
       {editor === 'assignee' && (

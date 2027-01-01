@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Task } from '@squadhub/shared';
 import TaskLocation from '../../../components/pm/TaskLocation';
 import TaskRelationshipsButton from '../../../components/pm/TaskRelationshipsButton';
-import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
+import { HomeSnoozed, HomeUpcoming, useHomeUpcoming } from './HomeUpcoming';
 import { isTaskCompleted } from '../../../lib/taskGrouping';
 import { GoalTaskFlag } from '../goals/GoalIntegration';
 import { openProps, useHomeTask, type HomeTaskOptions, type HomeTaskState } from './useHomeTask';
@@ -10,7 +10,7 @@ import { CheckIcon, ChevronIcon, ClockIcon, HomeAvatar, MoveIcon, PlayIcon, Stop
 
 type RowProps = HomeTaskOptions & { task: Task };
 
-function MoveButtons({ h, title, className }: { h: HomeTaskState; title: string; className: string }) {
+export function MoveButtons({ h, title, className }: { h: HomeTaskState; title: string; className: string }) {
   return (
     <>
       {!h.done && (
@@ -34,16 +34,17 @@ function PlayButton({ h, className, clock }: { h: HomeTaskState; className: stri
 // Subtasks come with GET /pm/tasks/my (done ones included). A count beside the
 // title opens them under the row.
 function useSubtasks(t: Task) {
-  const { active } = useTaskSnoozes(t.subtasks);
+  const { active, upcoming, snoozed } = useHomeUpcoming(t.subtasks ?? []);
+  const count = t.subtasks?.length ?? 0;
   const [open, setOpen] = useState(false);
   const done = active.filter((s) => isTaskCompleted(s as any)).length;
-  const toggle = active.length > 0 && (
-    <button type="button" className="hr-subs" aria-expanded={open} aria-label={`Subtasks, ${done} of ${active.length} done`}
+  const toggle = count > 0 && (
+    <button type="button" className="hr-subs" aria-expanded={open} aria-label={`Subtasks, ${done} of ${count} done`}
       title={`${done} of ${active.length} subtasks done`} onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}>
-      <ChevronIcon size={11} />{done}/{active.length}
+      <ChevronIcon size={11} />{done}/{count}
     </button>
   );
-  return { toggle, list: open ? active : [] };
+  return { toggle, open, active, upcoming, snoozed };
 }
 
 function Marks({ task }: { task: Task }) {
@@ -64,6 +65,8 @@ const twoLetters = (name: string) => name.replace(/[^\p{L}\p{N}]/gu, '').slice(0
 export function HomeListRow({ task: t, hideList = false, child = false, ...options }: RowProps & { hideList?: boolean; child?: boolean }) {
   const h = useHomeTask(t, options);
   const subs = useSubtasks(t);
+  const openSubtask = (task: Task) => options.openSubtask ? options.openSubtask(task.id) : options.onOpen();
+  const renderSubtask = (task: Task) => <HomeListRow key={task.id} task={task} child onOpen={() => openSubtask(task)} openSubtask={options.openSubtask} />;
   if (h.hidden) return null;
   return (
     <>
@@ -95,7 +98,13 @@ export function HomeListRow({ task: t, hideList = false, child = false, ...optio
         </div>
         {h.days && <div className="hs-days">{h.days}</div>}
       </div>
-      {subs.list.map((s) => <HomeListRow key={s.id} task={s} child onOpen={options.openSubtask ? () => options.openSubtask!(s.id) : options.onOpen} openSubtask={options.openSubtask} moves="dates" />)}
+      {subs.open && (
+        <>
+          {subs.active.map(renderSubtask)}
+          <HomeUpcoming count={subs.upcoming.length}>{subs.upcoming.map(renderSubtask)}</HomeUpcoming>
+          <HomeSnoozed tasks={subs.snoozed} onOpen={openSubtask} />
+        </>
+      )}
       {h.dialogs}
     </>
   );
@@ -114,6 +123,8 @@ function HoverPath({ task: t, parent }: { task: Task; parent?: string | null }) 
 export function HomeTrayRow({ task: t, hideList = false, child = false, ...options }: RowProps & { hideList?: boolean; child?: boolean }) {
   const h = useHomeTask(t, options);
   const subs = useSubtasks(t);
+  const openSubtask = (task: Task) => options.openSubtask ? options.openSubtask(task.id) : options.onOpen();
+  const renderSubtask = (task: Task) => <HomeTrayRow key={task.id} task={task} child onOpen={() => openSubtask(task)} openSubtask={options.openSubtask} />;
   if (h.hidden) return null;
   return (
     <>
@@ -139,7 +150,13 @@ export function HomeTrayRow({ task: t, hideList = false, child = false, ...optio
         </div>
         {h.days}
       </div>
-      {subs.list.map((s) => <HomeTrayRow key={s.id} task={s} child onOpen={options.openSubtask ? () => options.openSubtask!(s.id) : options.onOpen} openSubtask={options.openSubtask} moves="dates" />)}
+      {subs.open && (
+        <>
+          {subs.active.map(renderSubtask)}
+          <HomeUpcoming count={subs.upcoming.length}>{subs.upcoming.map(renderSubtask)}</HomeUpcoming>
+          <HomeSnoozed tasks={subs.snoozed} onOpen={openSubtask} />
+        </>
+      )}
       {h.dialogs}
     </>
   );
@@ -149,6 +166,8 @@ export function HomeTrayRow({ task: t, hideList = false, child = false, ...optio
 export function HomeLeadTask({ task: t, ...options }: RowProps) {
   const h = useHomeTask(t, options);
   const subs = useSubtasks(t);
+  const openSubtask = (task: Task) => options.openSubtask ? options.openSubtask(task.id) : options.onOpen();
+  const renderSubtask = (task: Task) => <HomeTrayRow key={task.id} task={task} child onOpen={() => openSubtask(task)} openSubtask={options.openSubtask} />;
   if (h.hidden) return null;
   const hasPath = !!(t.list?.name || h.parent);
   return (
@@ -182,7 +201,13 @@ export function HomeLeadTask({ task: t, ...options }: RowProps) {
         </div>
         {h.days}
       </div>
-      {subs.list.map((s) => <HomeTrayRow key={s.id} task={s} child onOpen={options.openSubtask ? () => options.openSubtask!(s.id) : options.onOpen} openSubtask={options.openSubtask} moves="dates" />)}
+      {subs.open && (
+        <>
+          {subs.active.map(renderSubtask)}
+          <HomeUpcoming count={subs.upcoming.length}>{subs.upcoming.map(renderSubtask)}</HomeUpcoming>
+          <HomeSnoozed tasks={subs.snoozed} onOpen={openSubtask} />
+        </>
+      )}
       {h.dialogs}
     </>
   );

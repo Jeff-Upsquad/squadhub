@@ -9,7 +9,7 @@ import { formatDuration } from '../../../lib/timeDuration';
 import { collectFutureDayPlans, propagateDurationToFutureDayPlans } from '../../../lib/recurrenceDuration';
 import RecurrenceDurationConfirm from '../../../components/pm/RecurrenceDurationConfirm';
 import { useUpdateTask } from '../../../hooks/useTasks';
-import { useLinkTaskToWorkBlock } from '../../../hooks/useWorkBlocks';
+import { startLinkedTaskDrag, useWorkBlockTaskDrop } from './workBlockDrag';
 import {
   useDayPlansRange,
   useScheduleTaskOnDay,
@@ -35,7 +35,6 @@ import {
   priorityLevel,
   setSlimDragImage,
   dragIsTask,
-  dragTaskId,
 } from './calendarUtils';
 import { useSlotDragCreate, SlotCreatePanel } from '../day-planner/SlotCreate';
 
@@ -212,7 +211,7 @@ export default function MultiDayCalendar({ days, todayKey, onOpenTask, onOpenDay
   const setGroupRunPanel = usePMStore((s) => s.setGroupRunPanel);
   const qc = useQueryClient();
   // Dropping a task onto a Time Block links it to that block.
-  const linkToBlock = useLinkTaskToWorkBlock();
+  const { dropOnBlock, unlinkAfterDrop } = useWorkBlockTaskDrop();
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -221,6 +220,15 @@ export default function MultiDayCalendar({ days, todayKey, onOpenTask, onOpenDay
   const [dragOver, setDragOver] = useState<{ date: string; start: number } | null>(null);
   // Time block currently under a dragged task — drives the link-drop highlight.
   const [wbOver, setWbOver] = useState<string | null>(null);
+
+  useEffect(() => {
+    const clearDrag = () => {
+      setWbOver(null);
+      setDragOver(null);
+    };
+    document.addEventListener('dragend', clearDrag);
+    return () => document.removeEventListener('dragend', clearDrag);
+  }, []);
   // Click-and-drag on empty column space → new task in that slot.
   const slotCreate = useSlotDragCreate(PX_PER_MIN);
   const [allDayOver, setAllDayOver] = useState<string | null>(null);
@@ -321,12 +329,13 @@ export default function MultiDayCalendar({ days, todayKey, onOpenTask, onOpenDay
     if (!taskId) return;
     const est = Number(e.dataTransfer.getData(DND_TASK_ESTIMATE));
     const duration = Number.isFinite(est) && est > 0 ? est : 30;
-    schedule.mutate({
+    const unlink = unlinkAfterDrop(e.dataTransfer);
+    void schedule.mutateAsync({
       task_id: taskId,
       plan_date: date,
       start_minute: start,
       duration_minutes: Math.min(duration, 1440 - start),
-    });
+    }).then(unlink, () => showToast('Could not schedule that task', 'error'));
     // Mirror the slot onto the task: its work date AND time now reflect where
     // it sits on the calendar (the day-plan block above carries the duration).
     updateTask.mutate({ id: taskId, work_date: slotToWorkDateISO(date, start) });
@@ -364,7 +373,9 @@ export default function MultiDayCalendar({ days, todayKey, onOpenTask, onOpenDay
     const taskId = e.dataTransfer.getData(DND_TASK_ID);
     if (!taskId) return;
     const [y, m, d] = date.split('-').map(Number);
-    updateTask.mutate({ id: taskId, work_date: dayToWorkDateISO(new Date(y, m - 1, d)) });
+    const unlink = unlinkAfterDrop(e.dataTransfer);
+    void updateTask.mutateAsync({ id: taskId, work_date: dayToWorkDateISO(new Date(y, m - 1, d)) })
+      .then(unlink, () => showToast('Could not move the task to All day', 'error'));
   };
 
   // Mousedown-drag to move a block (across time AND days). The drag outcome is
@@ -728,21 +739,8 @@ export default function MultiDayCalendar({ days, todayKey, onOpenTask, onOpenDay
                     }}
                     onDrop={(e) => {
                       if (!isWb) return;
-                      const dropped = dragTaskId(e.dataTransfer);
-                      if (!dropped || dropped === p.task_id) return;
-                      e.preventDefault();
-                      e.stopPropagation();
                       setWbOver(null);
-                      linkToBlock.mutate(
-                        { work_block_task_id: p.task_id, linked_task_id: dropped },
-                        {
-                          onSuccess: () => showToast('Task linked to the time block', 'success'),
-                          onError: (err) => {
-                            console.error('Failed to link task to time block:', err);
-                            showToast('Could not link that task to the time block', 'error');
-                          },
-                        },
-                      );
+                      dropOnBlock(e, p.task_id);
                     }}
                   >
                     <div className="cal-tt-block-handle top" onMouseDown={startResize(p, day, 'top')} title="Drag to change start" />
@@ -765,15 +763,17 @@ export default function MultiDayCalendar({ days, todayKey, onOpenTask, onOpenDay
                       <div className="cal-tt-block-title">{title}</div>
                       <TaskLocation task={p.task} />
                       {renderDur >= 30 && <div className="cal-tt-block-time">{fmtTimeRange(renderStart, renderDur)}</div>}
-                      {isWb && (p.task?.linked_tasks?.length ?? 0) > 0 && renderDur >= 45 && (
+                      {isWb && (p.task?.linked_tasks?.length ?? 0) > 0 && (
                         <div className="cal-tt-block-links" onMouseDown={(e) => e.stopPropagation()}>
-                          {(p.task!.linked_tasks ?? []).slice(0, renderDur >= 120 ? 6 : 3).map((lt) => (
+                          {(p.task!.linked_tasks ?? []).map((lt) => (
                             <button
                               key={lt.id}
                               type="button"
                               className="cal-tt-block-link"
+                              draggable
+                              onDragStart={(e) => startLinkedTaskDrag(e, p.task_id, lt.id)}
                               data-done={isTaskDone(lt.status) || undefined}
-                              title={lt.title}
+                              title={`${lt.title} · Drag to move out of this block`}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onOpenTask(lt.id);
@@ -783,11 +783,6 @@ export default function MultiDayCalendar({ days, todayKey, onOpenTask, onOpenDay
                               <span className="cal-tt-block-link-title">{lt.title}</span>
                             </button>
                           ))}
-                          {(p.task!.linked_tasks ?? []).length > (renderDur >= 120 ? 6 : 3) && (
-                            <span className="cal-tt-block-link-more">
-                              +{(p.task!.linked_tasks ?? []).length - (renderDur >= 120 ? 6 : 3)} more
-                            </span>
-                          )}
                         </div>
                       )}
                     </div>
