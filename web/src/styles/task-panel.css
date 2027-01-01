@@ -398,11 +398,12 @@
 
 /* The code gives way to the quick actions on hover. */
 .tx-hv { position: relative; flex: none; display: flex; align-items: center; justify-content: flex-end; width: 64px; height: 32px; }
+.tx-hv[data-edit] { width: 96px; }
 .tx-ha { position: absolute; inset: 0; display: flex; justify-content: flex-end; opacity: 0; transition: opacity .13s; }
 .tx-ha .tx-ib { width: 32px; height: 32px; color: var(--dim); }
 .tx-ha .tx-ib:hover { color: var(--sh-ink); }
-.tx-sr:is(:hover, :has(:focus-visible), [data-on]) .tx-ha { opacity: 1; }
-.tx-sr:is(:hover, :has(:focus-visible), [data-on]) .tx-hv[data-edit] .tx-c { opacity: 0; }
+.tx-sr:is(:hover, :has(:focus-visible, .tx-ha [aria-expanded="true"]), [data-on]) .tx-ha { opacity: 1; }
+.tx-sr:is(:hover, :has(:focus-visible, .tx-ha [aria-expanded="true"]), [data-on]) .tx-hv[data-edit] .tx-c { opacity: 0; }
 @media (hover: none) {
   .tx-ha { opacity: 1; }
   .tx-hv[data-edit] .tx-c { opacity: 0; }
@@ -599,6 +600,7 @@
 .tdx[data-phone] .tx-sr[data-done] .tx-t > span { text-decoration: line-through; }
 .tdx[data-phone] .tx-sr small { margin-top: 1px; font-size: 12.5px; line-height: 17px; font-weight: 400; letter-spacing: 0; color: var(--dim); }
 .tdx[data-phone] .tx-sr small [data-late] { color: var(--red); }
+.tdx[data-phone] .tx-sr > .tx-ib { flex: none; width: 44px; height: 44px; }
 .tdx[data-phone] .tx-sr .tx-pb { width: 44px; height: 44px; color: inherit; background: none; }
 .tdx[data-phone] .tx-sr[data-live] { background: #FFFF99; color: #0A0A0A; --dim: #4d4d2a; --red: #B3261E; --box: #6b6b3a; }
 .tdx[data-phone] .tx-sr[data-live]::after, .tdx[data-phone] .tx-sr[data-live]::before { display: none; }

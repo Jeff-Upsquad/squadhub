@@ -1,3 +1,4 @@
+import { SubtaskMoveButton } from '../home/SubtaskMovePicker';
 import { showToast } from '../../../components/Toast';
 import { useState, useEffect, useMemo, useRef, useCallback, type ReactNode } from 'react';
 import { useQueryClient, useQuery } from '@tanstack/react-query';
@@ -1468,6 +1469,7 @@ export default function TaskDetailPanel({
   const hasPlace = !!task?.parent_task || secondaryLists.length > 0;
 
   const siblings = depth > 0 && effectiveTaskId ? subtaskPosition(parentTask, effectiveTaskId) : null;
+  const subtaskMove = task && canEdit && (depth > 0 || task.parent_task_id) && <SubtaskMoveButton key={task.id} task={task} className="tx-ib" />;
   const backTitle = depth > 1 ? 'Back to the parent subtask' : depth ? 'Back to the main task' : 'Close';
 
   // "+" links the task into another list, the arrow moves it. Both pickers also
@@ -1501,7 +1503,7 @@ export default function TaskDetailPanel({
         if (task && newListId !== listId) updateTask.mutate({ id: task.id, list_id: newListId });
       }}
       renderTrigger={({ toggle }) => (
-        <button type="button" className="tx-ib" hidden={depth > 0} onClick={toggle} title="Move to another list" aria-label="Move to another list"><PanelIcon d="M13 4H6.5A2.5 2.5 0 004 6.5v11A2.5 2.5 0 006.5 20H13M9.5 12H20M16.5 8.5 20 12l-3.5 3.5" weight={1.8} /></button>
+        <button type="button" className="tx-ib" hidden={depth > 0 || !!task?.parent_task_id} onClick={toggle} title="Move to another list" aria-label="Move to another list"><PanelIcon d="M13 4H6.5A2.5 2.5 0 004 6.5v11A2.5 2.5 0 006.5 20H13M9.5 12H20M16.5 8.5 20 12l-3.5 3.5" weight={1.8} /></button>
       )}
     />
   </span>
@@ -1563,6 +1565,7 @@ export default function TaskDetailPanel({
           {listPickers}
           <div className="tx-tb" role="toolbar" aria-label="Task actions">
             {task && <FocusStarButton active={isFocused} variant="panel" className="tx-ib" onToggle={(focused) => focusTask.mutate({ id: task.id, focused })} />}
+            {subtaskMove}
             {task && canEdit && !isDone && <TaskSnoozeButton task={task} className="tx-ib" />}
             <div className="relative">
               <button type="button" className="tx-ib" aria-label="More actions" aria-haspopup="menu" aria-expanded={moreMenuOpen} onClick={() => setMoreMenuOpen((v) => !v)}>
@@ -1614,6 +1617,7 @@ export default function TaskDetailPanel({
             <>
               <FocusStarButton active={isFocused} variant="panel" className="tx-ib" tip onToggle={(focused) => focusTask.mutate({ id: task.id, focused })} />
               <GoalTaskFlag taskId={task.id} size={18} className="tx-ib" tip />
+              {subtaskMove}
               {canEdit && !isDone && <TaskSnoozeButton task={task} className="tx-ib" tip />}
               {BUILD_AGENT_UI_ENABLED && canEdit && !isDone && (
                 <button type="button" className="tx-ib" onClick={handleDispatchBuild} disabled={dispatchBuild.isPending} data-c={dispatchFlash || undefined} data-tip={dispatchFlash ? 'Sent to the build agent' : 'Build now'} aria-label="Build now">
