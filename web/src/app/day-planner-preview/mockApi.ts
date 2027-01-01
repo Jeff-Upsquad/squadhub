@@ -160,7 +160,7 @@ const extraHomeTasks = new Map<string, MockTask>();
 
 // A preview can answer any request itself; `undefined` falls through to the
 // planner's own answers below.
-export type PreviewResponder = (method: string, path: string, body: any, tasks: Map<string, MockTask>) => unknown;
+export type PreviewResponder = (method: string, path: string, body: any, tasks: Map<string, MockTask>, query: URLSearchParams) => unknown;
 let respond: PreviewResponder | undefined;
 
 const adapter: AxiosAdapter = async (config) => {
@@ -172,7 +172,7 @@ const adapter: AxiosAdapter = async (config) => {
   // A small delay keeps loading/optimistic states honest.
   await new Promise((r) => setTimeout(r, 120));
 
-  const custom = respond?.(method, path, body, allTasks);
+  const custom = respond?.(method, path, body, allTasks, q);
   if (custom !== undefined) return ok(config, custom);
 
   if (method === 'get' && path === '/pm/goals') return ok(config, { projects: [], goals: [] });

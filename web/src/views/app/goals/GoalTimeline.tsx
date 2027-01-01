@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { Goal, GoalDependency, GoalEndpoint, GoalTask } from '@squadhub/shared';
 import GoalIcon, { AvatarStack, type MemberLike } from './GoalIcons';
 import { DateRangeField, Popover } from './GoalFields';
+import { QIcon, QSegments } from '../../../components/qx';
 import type { GoalActions } from './goalsApi';
 import {
   daysBetween, formatDay, formatRange, moveTaskDate, shiftDay, spaceColor, taskPath, taskRange, todayKey, toDayKey, weekday,
@@ -72,7 +73,7 @@ function rowGeometry(t: GoalTask, filter: RangeFilter, preview: Preview | null) 
   };
 }
 
-export default function GoalTimeline({ goal, color, members, actions, onOpenTask, onLinkTasks, onAddSource }: {
+export default function GoalTimeline({ goal, color, members, actions, onOpenTask, onLinkTasks, onAddSource, toolbar }: {
   goal: Goal;
   color: string;
   members: MemberLike[];
@@ -80,16 +81,18 @@ export default function GoalTimeline({ goal, color, members, actions, onOpenTask
   onOpenTask: (t: GoalTask) => void;
   onLinkTasks: () => void;
   onAddSource: () => void;
+  /** Where the timeline controls go (the panel's tab row). Without it they sit above the chart. */
+  toolbar?: HTMLElement | null;
 }) {
   const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches);
-  const LABEL_W = compact ? 180 : 300;
+  const LABEL_W = compact ? 180 : 206;
   useEffect(() => {
     const media = window.matchMedia('(max-width: 767px)');
     const update = () => setCompact(media.matches);
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
-  const [zoom, setZoomState] = useState<Zoom>(() => readPref('gl-zoom', ['day', 'week', 'month'] as const, 'day'));
+  const [zoom, setZoomState] = useState<Zoom>(() => readPref('gl-zoom', ['day', 'week', 'month'] as const, compact ? 'day' : 'week'));
   const [filter, setFilterState] = useState<RangeFilter>(() => readPref('gl-ranges', ['both', 'work', 'plan'] as const, 'both'));
   const [trayOpen, setTrayOpen] = useState(() => !compact);
   const [traySearch, setTraySearch] = useState('');
@@ -486,20 +489,34 @@ export default function GoalTimeline({ goal, color, members, actions, onOpenTask
   const showTray = trayOpen;
   const height = Math.max(scheduled.length + (ghost?.day ? 1 : 0), 1) * ROW;
 
+  const controls = (
+    <>
+      <button type="button" className="pi i" title={trayOpen ? 'Hide tasks not placed' : 'Show tasks not placed'} aria-pressed={trayOpen} onClick={() => setTrayOpen(!trayOpen)}>
+        <QIcon n="tray" s={16} />{trayCount}
+      </button>
+      <QSegments label="Date ranges" value={filter} onChange={setFilter}
+        options={[{ key: 'both', label: 'Both' }, { key: 'work', label: 'Work dates' }, { key: 'plan', label: 'Start to due' }]} />
+      <QSegments label="Zoom" value={zoom} onChange={setZoom}
+        options={[{ key: 'day', label: 'Days' }, { key: 'week', label: 'Weeks' }, { key: 'month', label: 'Months' }]} />
+      <button type="button" className="pi" onClick={scrollToToday}>Today</button>
+    </>
+  );
+
   return (
     <div className="gl-tl" data-dragging={(preview || connect || ghost) ? 'true' : undefined} style={{ '--dw': `${dw}px`, '--gl-label-w': `${LABEL_W}px` } as CSSProperties}>
+      {toolbar && createPortal(controls, toolbar)}
       {showTray && (
         <aside className="gl-tray" ref={trayRef} data-drop={overTray || undefined}>
           <div className="gl-tray-head">
             <div>
-              <strong>Task tray</strong>
+              <strong>{compact ? 'Task tray' : 'Not placed'}</strong>
               <span className="gl-count">{trayCount}</span>
             </div>
             <button type="button" className="gl-icon-btn" onClick={onLinkTasks} title="Link tasks" aria-label="Link tasks">
               <GoalIcon name="plus" size={16} />
             </button>
           </div>
-          <p className="gl-tray-hint">Drag onto the timeline to schedule work dates.</p>
+          <p className="gl-tray-hint">{compact ? 'Drag onto the timeline to schedule work dates.' : 'Drag onto the timeline to give it work dates.'}</p>
           {trayCount > 4 && (
             <label className="gl-tray-search">
               <GoalIcon name="search" size={14} />
@@ -551,7 +568,7 @@ export default function GoalTimeline({ goal, color, members, actions, onOpenTask
       )}
 
       <div className="gl-gantt-wrap">
-        <div className="gl-gantt-toolbar">
+        {compact && <div className="gl-gantt-toolbar">
           <button type="button" className="gl-chip-btn" data-active={trayOpen || undefined} onClick={() => setTrayOpen(!trayOpen)}>
             <GoalIcon name="tray" size={14} />Tray{trayCount ? <span className="gl-count">{trayCount}</span> : null}
           </button>
@@ -571,13 +588,13 @@ export default function GoalTimeline({ goal, color, members, actions, onOpenTask
               </button>
             ))}
           </div>
-        </div>
+        </div>}
 
         <div className="gl-gantt" ref={scrollRef}>
           <div className="gl-gantt-inner" style={{ width: LABEL_W + width }}>
             <div className="gl-gantt-head">
               <div className="gl-gantt-corner">
-                <span>Timeline</span>
+                <span>{compact ? 'Timeline' : 'Tasks'}</span>
                 <span className="gl-count">{scheduled.length}</span>
               </div>
               <div className="gl-scale" style={{ width }}>
@@ -676,10 +693,10 @@ export default function GoalTimeline({ goal, color, members, actions, onOpenTask
 
         <footer className="gl-legend">
           <span><i className="gl-key-work" />Work dates</span>
-          <span><i className="gl-key-plan" />Start → due</span>
-          <span><i className="gl-key-dep" />Dependency</span>
+          <span><i className="gl-key-plan" />{compact ? 'Start → due' : 'Start to due'}</span>
+          <span><i className="gl-key-dep" />{compact ? 'Dependency' : 'Waits for'}</span>
           <span className="gl-grow" />
-          <span className="gl-legend-hint">Drag bars to move · drag edges to resize · drag a dot to another task to connect</span>
+          <span className="gl-legend-hint">Drag a bar to move it, drag its edge to change the length</span>
         </footer>
       </div>
 
@@ -818,7 +835,8 @@ const GanttRow = memo(function GanttRow({
           aria-label={t.completed ? `Reopen ${t.title}` : `Complete ${t.title}`} onClick={() => onToggle(t)}>
           <GoalIcon name="check" size={11} strokeWidth={3} />
         </button>
-        <button type="button" className="gl-row-text" onClick={() => onOpen(t)}>
+        <button type="button" className="gl-row-text" onClick={() => onOpen(t)}
+          title={[t.title, t.list_name, assignees.map((m) => m.display_name).join(', ')].filter(Boolean).join(' · ')}>
           <strong>{t.title}</strong>
           <small><i />{t.list_name}{!t.direct && t.source_ids.length ? ' · auto' : ''}</small>
         </button>
@@ -834,6 +852,7 @@ const GanttRow = memo(function GanttRow({
             className="gl-bar gl-bar-work"
             data-preview={preview?.range === 'work' || undefined}
             data-late={overdue || undefined}
+            data-now={(!t.completed && geo.work.start <= today && geo.work.end >= today) || undefined}
             data-readonly={!t.can_edit || undefined}
             role="button"
             tabIndex={0}
@@ -843,7 +862,7 @@ const GanttRow = memo(function GanttRow({
             onKeyDown={keyNav('work')}
           >
             {t.can_edit && <span className="gl-resize gl-resize-start" onPointerDown={(e) => onBarDown(e, t, 'work', 'start')} />}
-            <span className="gl-bar-label">{t.completed && <GoalIcon name="check" size={11} strokeWidth={3} />}{t.title}</span>
+            <span className="gl-bar-label">{t.completed && <GoalIcon name="check" size={11} strokeWidth={3} />}<span>{t.title}</span></span>
             {t.can_edit && <span className="gl-resize gl-resize-end" onPointerDown={(e) => onBarDown(e, t, 'work', 'end')} />}
             {connectors('work')}
             {preview?.range === 'work' && (

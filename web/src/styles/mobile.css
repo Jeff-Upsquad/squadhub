@@ -938,6 +938,8 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(120px, 32%) minmax(0, 1fr);
 }
+/* With no task palette on screen the calendar takes the full height. */
+.msh-pane .sh-view.cal-view[data-hide-palette='true'] { grid-template-rows: minmax(0, 1fr); }
 .msh-pane .cal-palette {
   border-right: none;
   border-bottom: 1px solid var(--sh-hair);

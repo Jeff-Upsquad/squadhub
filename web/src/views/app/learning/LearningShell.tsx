@@ -2,17 +2,18 @@
 import { useCallback, useEffect } from 'react';
 import LearningItemView from './LearningItemView';
 import LearningOverview from './LearningOverview';
+import ResourcesHome from './ResourcesHome';
+import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useLearningStore } from '../../../stores/learningStore';
 
-// Resources module shell.
-//   • No item open  → a persistent catalog pane (left) + the Resources overview
-//     "web page" (right), which carries the cross-content search.
-//   • Item open      → the item takes over full-width with its own left nav
-//     (course chapters / SOP page tree), matching the Notion/help-center feel.
+// Resources module shell: the catalogue page, or the open item. On a wide screen
+// the list beside it (LearningSidebar, mounted by MainLayout) switches between
+// the catalogue and the open item's own pages.
 //
-// The overview's search `query` is lifted here so returning from an item lands
-// back on the same results.
+// The search `query` is lifted here so returning from an item lands back on the
+// same results.
 export default function LearningShell() {
+  const isMobile = useIsMobile();
   const activeItemId = useLearningStore((s) => s.activeItemId);
   const activeLessonId = useLearningStore((s) => s.activeLessonId);
   const sectionAnchor = useLearningStore((s) => s.sectionAnchor);
@@ -54,9 +55,8 @@ export default function LearningShell() {
     );
   }
 
-  // Catalog sidebar is rendered by MainLayout's outer module sidebar (same
-  // container/width/height as Home) so the side menu doesn't jump in width or
-  // height when switching to Resources. This shell only renders the overview.
+  if (!isMobile) return <ResourcesHome query={query} setQuery={setQuery} onSelectItem={open} />;
+
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-surface">
       <LearningOverview query={query} setQuery={setQuery} onSelectItem={open} />

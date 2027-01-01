@@ -12,6 +12,8 @@ import ListView from './ListView';
 import { SnoozedTaskList, TaskSnoozeTabs } from './TaskSnooze';
 import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
 import TaskOverviewHeader from './TaskOverviewHeader';
+import PersonalListHead, { QuickTaskInput } from './PersonalListHead';
+import { ListLookProvider } from './listLook';
 import type { OverviewTile } from '../../../lib/taskOverviewTiles';
 import { isTaskVisibleInView } from '../../../lib/viewKeywordMatching';
 import BoardView from './BoardView';
@@ -20,7 +22,7 @@ import WhiteboardView from './WhiteboardView';
 import ViewTabs from '../../../components/pm/ViewTabs';
 import FieldManagerPanel from '../../../components/pm/FieldManagerPanel';
 import { useColumnPrefs } from '../../../hooks/useColumnPrefs';
-import { visibleColumnIds } from '../../../lib/columns';
+import { PERSONAL_COLUMNS, visibleColumnIds } from '../../../lib/columns';
 import SettingsSlider from '../../../components/SettingsSlider';
 import ManageMembersModal from './ManageMembersModal';
 import MinimalGroupFilterBar from '../../../components/pm/MinimalGroupFilterBar';
@@ -31,6 +33,7 @@ import { type ListGroupBy } from '../../../stores/pmStore';
 import { EMPTY_FILTER, deriveAssigneeOptions, deriveTagOptions, filterTasks, type TaskFilterState } from '../../../lib/filters';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useTaskWorkflowCatalog } from '../../../hooks/useTaskWorkflowCatalog';
+import { statusesFromCatalog } from '../../../lib/stageWorkflow';
 
 export default function ListPage({
   listId: propListId,
@@ -114,7 +117,7 @@ export default function ListPage({
     hasPersonalOverride: hasColumnOverride,
     setColumns: setScopeColumns,
     resetColumns: resetScopeColumns,
-  } = useColumnPrefs(columnScopeKey, workingConfig.columns);
+  } = useColumnPrefs(columnScopeKey, workingConfig.columns ?? (embedded && !isMobile ? PERSONAL_COLUMNS : undefined));
   const listVisibleColumns = useMemo(() => visibleColumnIds(columnStates), [columnStates]);
   const handleColumnsChange = (next: typeof columnStates) => {
     setScopeColumns(next);
@@ -171,33 +174,7 @@ export default function ListPage({
 
   const statuses: SpaceStatus[] = useMemo(() => {
     if (catalogDefs && catalogDefs.length > 0) {
-      const seen = new Set<string>();
-      return catalogDefs
-        .filter((d) => !d.is_legacy)
-        .filter((d) => {
-          const idKey = (d.key || '').toLowerCase().trim();
-          const nameKey = (d.label || '').toLowerCase().trim();
-          if ((idKey && seen.has(idKey)) || (nameKey && seen.has(nameKey))) return false;
-          if (idKey) seen.add(idKey);
-          if (nameKey) seen.add(nameKey);
-          return true;
-        })
-        .map((d, idx) => ({
-          id: d.key,
-          space_id: effectiveSpaceId || '',
-          name: d.label,
-          color: d.color,
-          position: idx,
-          is_default: !!d.is_default,
-          category: d.category,
-          group: d.group,
-          groupLabel: d.groupLabel,
-          groupEmoji: d.groupEmoji,
-          description: d.description,
-          is_placeholder: d.is_placeholder,
-          groupColor: d.groupColor,
-          groupPosition: d.groupPosition,
-        }));
+      return statusesFromCatalog(catalogDefs, effectiveSpaceId || '');
     }
     const rawStatuses: SpaceStatus[] = spaceData?.space_statuses || spaceData?.statuses || listData?.space_statuses || [];
     const seen = new Set<string>();
@@ -313,7 +290,16 @@ export default function ListPage({
   const listTaskTotal = (tasksForOptions ?? []).length;
   const listTaskDone = (tasksForOptions ?? []).filter(isTaskCompleted).length;
 
+  // My Tasks on desktop has its own head and a roomier list.
+  const sheet = embedded && !isMobile;
   const useOverviewHeader = !isMobile && !embedded && contentType === 'list';
+  const groupOptions = (stageMode ? [...LIST_GROUP_BY_OPTIONS, ...STAGE_GROUP_BY_OPTIONS] : LIST_GROUP_BY_OPTIONS) as { value: string; label: string }[];
+  const firstStatus = statuses.find((s) => s.is_default) ?? statuses[0];
+  const toggleSettings = () => {
+    const next = !showSettings;
+    setShowSettings(next);
+    if (next) setActiveTask(null);
+  };
   const viewTabs = (
 <div className="lv-tabs-row">
         <ViewTabs
@@ -346,7 +332,7 @@ export default function ListPage({
   const filterBar = (
 contentType === 'list' && (
         <MinimalGroupFilterBar
-          groupOptions={(stageMode ? [...LIST_GROUP_BY_OPTIONS, ...STAGE_GROUP_BY_OPTIONS] : LIST_GROUP_BY_OPTIONS) as { value: string; label: string }[]}
+          groupOptions={groupOptions}
           groupBy={listGroupBy}
           secondaryGroupBy={listSecondaryGroup}
           onSecondaryGroupChange={(v) => setWorkingConfig((c) => ({ ...c, secondaryGroupBy: v }))}
@@ -399,7 +385,7 @@ contentType === 'list' && (
       )
   );
 
-  return (
+  const page = (
     // min-h-0 is load-bearing: without it this flex child's automatic minimum
     // is its content height, so the .lv-canvas scroll area below gets clipped.
     // tov-list-scroll: with the overview header, the page itself is the one
@@ -428,7 +414,7 @@ contentType === 'list' && (
                 {spaceData?.name && effectiveSpaceId && <button type="button" onClick={() => setActiveSpacePage(effectiveSpaceId)}>{spaceData.name}</button>}
                 {folderData?.name && folderId && <><span>/</span><button type="button" onClick={() => setActiveFolder(folderId)}>{folderData.name}</button></>}
               </nav>}
-              actions={canAccessSettings && <button type="button" className="tov-ctl" onClick={() => { const next = !showSettings; setShowSettings(next); if (next) setActiveTask(null); }}>Settings</button>}>
+              actions={canAccessSettings && <button type="button" className="tov-ctl" onClick={toggleSettings}>Settings</button>}>
               <div className="tov-toolbar-row tov-list-controls">
                 {viewTabs}
                 <div className="tov-controls">
@@ -440,8 +426,35 @@ contentType === 'list' && (
           </div>
         </div>
       )}
+      {sheet && (
+        <PersonalListHead
+          title={listData?.name || 'My Tasks'}
+          openCount={listTaskTotal - listTaskDone}
+          query={searchQuery} onQuery={setSearchQuery}
+          filters={filters} onFilters={(next) => setWorkingConfig((c) => ({ ...c, filters: next }))}
+          statuses={statuses} assignees={assigneeOptions} tags={tagOptions}
+          filterable={contentType !== 'whiteboard'}
+          layout={contentType === 'list' ? {
+            groupOptions: groupOptions,
+            groupBy: listGroupBy,
+            onGroupBy: (v) => setWorkingConfig((c) => ({ ...c, groupBy: v, secondaryGroupBy: c.secondaryGroupBy === v ? 'none' : c.secondaryGroupBy })),
+            thenBy: listSecondaryGroup, onThenBy: (v) => setWorkingConfig((c) => ({ ...c, secondaryGroupBy: v })),
+            descending: listGroupDir === 'desc', onDescending: (desc) => setWorkingConfig((c) => ({ ...c, groupDir: desc ? 'desc' : 'asc' })),
+            sortOptions: SORT_BY_OPTIONS as { value: string; label: string }[],
+            sortBy, onSortBy: (v) => setWorkingConfig((c) => ({ ...c, sortBy: v })),
+            columns: columnStates, onColumns: handleColumnsChange, onArrangeFields: () => setFieldsOpen(true),
+          } : null}
+          onSettings={canAccessSettings ? toggleSettings : undefined}
+          onCreate={canEdit ? () => window.dispatchEvent(new CustomEvent('sh:open-create-task')) : undefined}
+          viewTabs={viewTabs}
+          dirty={canEdit && configDirty && contentType !== 'whiteboard'} onSaveView={saveView} onSaveAsNew={saveAsNewView}
+          focusToday={focusToday} onFocusToday={() => listScopeKey && setScopedFocusToday(listScopeKey, !focusToday)}
+          mine={myTasksOnly} onMine={() => setMyTasksOnly(!myTasksOnly)}
+          snoozedCount={snoozed.length} showSnoozed={showSnoozed} onShowSnoozed={(show) => setSnoozeListId(show ? activeListId : null)}
+        />
+      )}
       {/* Row 1: Breadcrumb + global actions */}
-      {!useOverviewHeader && (
+      {!useOverviewHeader && !sheet && (
       <div className="lv-breadcrumb-row">
         {/* Left: breadcrumb, or when embedded (e.g. My Tasks), a clean compact title header */}
         {!embedded ? (
@@ -507,11 +520,7 @@ contentType === 'list' && (
           {/* Settings button */}
           {canAccessSettings && (
             <button
-              onClick={() => {
-                const next = !showSettings;
-                setShowSettings(next);
-                if (next) setActiveTask(null);
-              }}
+              onClick={toggleSettings}
               className="lv-icon-btn"
               data-active={showSettings}
               title="List settings"
@@ -528,10 +537,10 @@ contentType === 'list' && (
       </div>
       )}
 
-      {!useOverviewHeader && viewTabs}
+      {!useOverviewHeader && !sheet && viewTabs}
 
       {/* Minimal Group + Filter bar (List view only) */}
-      {!useOverviewHeader && filterBar}
+      {!useOverviewHeader && !sheet && filterBar}
 
       {/* Phone scope chips — TaskFilter.kt's All / Today / Overdue pills with
           counts; replaces the desktop toolbar above on narrow screens. */}
@@ -568,7 +577,7 @@ contentType === 'list' && (
       )}
 
       {/* For board view: minimal filter row (+ save) above content */}
-      {contentType === 'board' && (
+      {contentType === 'board' && !sheet && (
         <MinimalGroupFilterBar
           hideGroup
           groupOptions={[]}
@@ -590,8 +599,10 @@ contentType === 'list' && (
         />
       )}
 
-      <TaskSnoozeTabs selected={showSnoozed} count={snoozed.length}
-        onChange={(show) => setSnoozeListId(show ? activeListId : null)} />
+      {!sheet && (
+        <TaskSnoozeTabs selected={showSnoozed} count={snoozed.length}
+          onChange={(show) => setSnoozeListId(show ? activeListId : null)} />
+      )}
 
       {/* Content area + task detail panel.
           With the overview header the page scrolls as one, so this row must
@@ -620,6 +631,7 @@ contentType === 'list' && (
             columnControls={listColumnControls}
             stageMode={stageMode}
             overviewTile={useOverviewHeader ? overviewTile : 'all'}
+            lead={sheet && canEdit ? <QuickTaskInput listId={activeListId} viewId={activeView?.id} status={firstStatus && (stageMode ? firstStatus.id : firstStatus.category)} /> : undefined}
           />
         ) : contentType === 'board' && stageMode ? (
           <StageBoardView
@@ -693,6 +705,13 @@ contentType === 'list' && (
       {/* Creation now lives in the small global bottom-right quick-create FAB
           (see GlobalQuickCreateFab in MainLayout) — the old large per-view
           floating button was removed to keep the corner uncluttered. */}
+    </div>
+  );
+
+  if (!sheet) return page;
+  return (
+    <div className="qx qx-pane qx-mt">
+      <div className="pn"><ListLookProvider value="sheet">{page}</ListLookProvider></div>
     </div>
   );
 }

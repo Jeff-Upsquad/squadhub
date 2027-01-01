@@ -1,7 +1,11 @@
 'use client';
 import { useNotesStore } from '../../../stores/notesStore';
 import NotePage from './NotePage';
+import { useIsMobile } from '../../../hooks/useIsMobile';
 import './notes.css';
+import '../../../styles/screens/kit.css';
+import '../../../styles/screens/rail.css';
+import '../../../styles/screens/docs.css';
 
 export default function NotesShell({ desk = false, focus = false, onToggleFocus }: {
   desk?: boolean;
@@ -9,6 +13,7 @@ export default function NotesShell({ desk = false, focus = false, onToggleFocus 
   onToggleFocus?: () => void;
 }) {
   const activeNoteId = useNotesStore((s) => s.activeNoteId);
+  const isMobile = useIsMobile();
 
   if (desk) {
     return (
@@ -16,6 +21,21 @@ export default function NotesShell({ desk = false, focus = false, onToggleFocus 
         {activeNoteId && (
           <NotePage key={activeNoteId} noteId={activeNoteId} desk focus={focus} onToggleFocus={onToggleFocus} />
         )}
+      </div>
+    );
+  }
+
+  if (!isMobile) {
+    return (
+      <div className="qx qx-pane qx-rail qx-docs">
+        <div className="pn">
+          {activeNoteId ? <NotePage key={activeNoteId} noteId={activeNoteId} /> : (
+            <div className="zn" style={{ margin: 'auto' }}>
+              <b>Pick a page</b>Choose one on the left, or make a new one.
+              <p><a className="lk1" href="/squadnotes" target="_blank" rel="noopener noreferrer">Open SquadNotes</a></p>
+            </div>
+          )}
+        </div>
       </div>
     );
   }

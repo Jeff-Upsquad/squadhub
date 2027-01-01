@@ -3,16 +3,12 @@ import { useMemo, useState } from 'react';
 import type { Task } from '@squadhub/shared';
 import { usePMStore } from '../../../stores/pmStore';
 import { useFocusTask, planDateKey } from '../../../hooks/useDayPlanner';
-import { DND_TASK_ID, DND_TASK_ESTIMATE, DND_TASK_RECURRING_PARENT, priorityLevel, setSlimDragImage } from './calendarUtils';
+import { flag, PRIORITY, QIcon } from '../../../components/qx';
+import '../../../styles/screens/rail.css';
+import '../../../styles/screens/calendar.css';
+import { DND_TASK_ID, DND_TASK_ESTIMATE, DND_TASK_RECURRING_PARENT, setSlimDragImage } from './calendarUtils';
 
 type Filter = 'unscheduled' | 'all';
-
-function priLabel(p: Task['priority']): string | null {
-  if (p === 'emergency') return 'Emergency';
-  if (p === 'urgent') return 'Urgent';
-  if (p === 'high') return 'High';
-  return null;
-}
 
 function fmtShort(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -57,58 +53,33 @@ export default function CalendarTaskPalette({
     });
   }, [tasks, filter, scheduledIds]);
 
-  const unscheduledCount = useMemo(() => tasks.filter((t) => !scheduledIds.has(t.id)).length, [tasks, scheduledIds]);
-
   return (
-    <div className="cal-palette">
-      <div className="cal-palette-head">
-        <div>
-          <h2>Tasks</h2>
-          <div className="sub">{visible.length} {visible.length === 1 ? 'task' : 'tasks'} · drag onto a day</div>
+    <div className="qx qx-rail qx-cal side-list">
+      <nav className="zs" aria-label="Tasks to place">
+        <div className="zsh"><h2>Tasks{visible.length > 0 && <i>{visible.length}</i>}</h2></div>
+        <div className="sg w" role="tablist" aria-label="Which tasks">
+          <button type="button" role="tab" aria-selected={filter === 'unscheduled'} data-on={flag(filter === 'unscheduled')} onClick={() => setFilter('unscheduled')}>To schedule</button>
+          <button type="button" role="tab" aria-selected={filter === 'all'} data-on={flag(filter === 'all')} onClick={() => setFilter('all')}>All</button>
         </div>
-        <div className="cal-seg" role="tablist" aria-label="Task filter">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filter === 'all'}
-            data-active={filter === 'all'}
-            onClick={() => setFilter('all')}
-          >
-            All
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filter === 'unscheduled'}
-            data-active={filter === 'unscheduled'}
-            onClick={() => setFilter('unscheduled')}
-          >
-            To schedule{unscheduledCount > 0 ? ` · ${unscheduledCount}` : ''}
-          </button>
-        </div>
-      </div>
-
-      {isLoading && visible.length === 0 ? (
-        <div className="cal-empty">Loading…</div>
-      ) : visible.length === 0 ? (
-        <div className="cal-empty">
-          {filter === 'unscheduled'
-            ? 'Everything is scheduled. Switch to All to see your tasks.'
-            : 'Nothing here yet. Star a task or set a date to surface it.'}
-        </div>
-      ) : (
-        <div className="cal-palette-list">
+        <div className="zsb">
+          {visible.length === 0 && (
+            <div className="zn" style={{ padding: '40px 10px' }}>
+              {isLoading ? 'Loading…' : filter === 'unscheduled'
+                ? <><b>Everything is scheduled</b>Switch to All to see every task.</>
+                : <><b>Nothing here yet</b>Star a task or give it a date and it shows up here.</>}
+            </div>
+          )}
           {visible.map((t) => {
-            const pri = priLabel(t.priority);
-            const isFocused = !!t.focused_at;
-            const isScheduled = scheduledIds.has(t.id);
-            const overdue = !!t.due_date && planDateKey(new Date(t.due_date)) < todayStr;
+            const color = PRIORITY[t.priority || 'none']?.color;
+            const focused = !!t.focused_at;
+            const late = !!t.due_date && planDateKey(new Date(t.due_date)) < todayStr;
+            const star = focused ? 'Remove from Focus' : 'Mark as Focus';
             return (
               <div
-                key={t.id}
-                className="cal-prow"
-                draggable
-                data-scheduled={isScheduled ? 'true' : undefined}
+                key={t.id} className="pc" role="button" tabIndex={0} draggable
+                title="Click to open, drag onto a day"
+                onClick={() => setActiveTask(t.id)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) setActiveTask(t.id); }}
                 onDragStart={(e) => {
                   e.dataTransfer.setData(DND_TASK_ID, t.id);
                   e.dataTransfer.setData(DND_TASK_ESTIMATE, String(t.time_estimate ?? 30));
@@ -116,48 +87,27 @@ export default function CalendarTaskPalette({
                   e.dataTransfer.effectAllowed = 'copyMove';
                   setSlimDragImage(e, t.title);
                 }}
-                onClick={() => setActiveTask(t.id)}
-                title="Click to open · drag onto a day to schedule"
               >
+                <b>{t.title}</b>
+                <TaskLocation task={t} />
+                {(color || t.due_date || t.work_date) && (
+                  <p>
+                    {color && <u style={{ background: color }} title={PRIORITY[t.priority || 'none']?.label} />}
+                    {t.due_date ? <span data-l={flag(late)}>Due {fmtShort(t.due_date)}</span> : !t.work_date && <span>{PRIORITY[t.priority || 'none']?.label}</span>}
+                    {t.work_date && <i>Work {fmtShort(t.work_date)}</i>}
+                  </p>
+                )}
                 <button
-                  type="button"
-                  className="cal-prow-star"
-                  data-on={isFocused}
-                  onClick={(e) => { e.stopPropagation(); focusTask.mutate({ id: t.id, focused: !isFocused }); }}
-                  title={isFocused ? 'Remove from Focus' : 'Mark as Focus'}
-                  aria-label={isFocused ? 'Remove from Focus' : 'Mark as Focus'}
+                  type="button" className="ic xs" title={star} aria-label={star} aria-pressed={focused}
+                  onClick={(e) => { e.stopPropagation(); focusTask.mutate({ id: t.id, focused: !focused }); }}
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill={isFocused ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={1.6} strokeLinejoin="round">
-                    <path d="M12 2.5l2.97 6.02 6.65.97-4.81 4.69 1.13 6.62L12 17.7l-5.94 3.12 1.13-6.62L2.38 9.49l6.65-.97L12 2.5z" />
-                  </svg>
+                  <QIcon n="star" s={14} />
                 </button>
-                <span className="cal-prow-pri" data-level={priorityLevel(t.priority)} aria-hidden="true" />
-                <div className="cal-prow-body">
-                  <div className="cal-prow-title">{t.title}</div>
-                  <TaskLocation task={t} />
-                  <div className="cal-prow-meta">
-                    {pri && <span className="cal-prow-prilabel" data-level={priorityLevel(t.priority)}>{pri}</span>}
-                    {t.work_date && (
-                      <span className="cal-prow-when">Work {fmtShort(t.work_date)}</span>
-                    )}
-                    {!t.work_date && isScheduled && (
-                      <span className="cal-prow-when">Scheduled</span>
-                    )}
-                    {t.due_date && (
-                      <span className="cal-prow-when" data-overdue={overdue || undefined}>Due {fmtShort(t.due_date)}</span>
-                    )}
-                  </div>
-                </div>
-                <svg className="cal-prow-grip" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <circle cx="9" cy="6" r="1.4" /><circle cx="15" cy="6" r="1.4" />
-                  <circle cx="9" cy="12" r="1.4" /><circle cx="15" cy="12" r="1.4" />
-                  <circle cx="9" cy="18" r="1.4" /><circle cx="15" cy="18" r="1.4" />
-                </svg>
               </div>
             );
           })}
         </div>
-      )}
+      </nav>
     </div>
   );
 }

@@ -6,6 +6,8 @@ import MessageComposer, { type MessageComposerHandle } from '../chat/MessageComp
 import { usePanelFileDrop } from '../pm/usePanelFileDrop';
 import ImageLightbox from '../chat/ImageLightbox';
 import TypingIndicator, { useTypingUsers } from '../chat/TypingIndicator';
+import { flag, QAvatar, QIcon } from '../../../components/qx';
+import { useAuthStore } from '../../../stores/authStore';
 import type { Notification, ChatJump } from '../InboxView';
 
 function initials(name?: string | null) {
@@ -108,12 +110,40 @@ function MessageRowView({ m, dim, animateIn }: { m: MessageRow; dim?: boolean; a
   );
 }
 
+/** Your own name after an @ becomes a chip, so you can see where you were asked for. */
+function withMention(text: string, me?: string | null) {
+  if (!me) return text;
+  const names = [me, me.split(' ')[0]].map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return text.split(new RegExp(`(@(?:${names.join('|')})(?!\\w))`, 'gi')).map((part, i) =>
+    i % 2 ? <span key={i} className="mn2">{part}</span> : part);
+}
+
+function ThreadMessage({ m, focused, live }: { m: MessageRow; focused: boolean; live: boolean }) {
+  const me = useAuthStore((s) => s.user?.display_name);
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (focused) row.current?.scrollIntoView({ block: 'nearest' }); }, [focused]);
+  return (
+    <div ref={row} className={`mg${focused ? ' fk' : ''}${live ? ' is-live-arrival' : ''}`} data-focus={flag(focused)}>
+      <QAvatar name={m.sender?.display_name} seed={m.sender?.id} url={m.sender?.avatar_url} />
+      <div style={{ minWidth: 0 }}>
+        <b>{m.sender?.display_name || 'Unknown'}</b><time dateTime={m.created_at}>{formatTime(m.created_at)}</time>
+        {m.content && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{withMention(m.content, me)}</p>}
+        {m.file_url && m.type === 'image' && <ImageAttachment src={m.file_url} alt="attachment" />}
+        {m.file_url && m.type === 'audio' && <audio controls src={m.file_url} style={{ marginTop: 6 }} />}
+      </div>
+    </div>
+  );
+}
+
 export default function InboxMessageDetail({
   messageId,
+  heading,
   onOpen,
   onStay,
 }: {
   messageId: string;
+  /** Desktop inbox: the header shown above the thread. Omitted on phones. */
+  heading?: { title: string; sub: string };
   onOpen: (jump?: ChatJump) => void;
   onStay?: () => void;
 }) {
@@ -242,6 +272,9 @@ export default function InboxMessageDetail({
     }
   };
 
+  if (heading && (isLoading || !data?.root || !convId)) {
+    return <div className="no" style={{ margin: 'auto' }}>{isLoading ? 'Loading message…' : 'Message not found.'}</div>;
+  }
   if (isLoading) {
     return <div className="th-pane"><div className="th-scroll" style={{ fontSize: 13, color: 'var(--sh-ink-3)' }}>Loading message…</div></div>;
   }
@@ -265,6 +298,36 @@ export default function InboxMessageDetail({
       onOpen({ messageId: root.id, parentId: null });
     }
   };
+
+  if (heading) {
+    return (
+      <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} {...panelHandlers}>
+        {dragActive && (
+          <div aria-hidden className="sqc-drop-overlay">
+            <div className="sqc-drop-overlay__label">Drop a file to attach</div>
+          </div>
+        )}
+        <header className="dh">
+          <div><h2>{heading.title}</h2><p>{heading.sub}</p></div>
+          <button type="button" className="pi k" onClick={openInChat}>Open in chat<QIcon n="open" s={14} w={2.2} /></button>
+        </header>
+        <div className="db sc">
+          {[root, ...replies].map((m) => (
+            <ThreadMessage key={m.id} m={m} focused={replies.length > 0 && m.id === focusedMessage.id} live={arrivingReplyIds.has(m.id)} />
+          ))}
+        </div>
+        <TypingIndicator users={typingUsers} />
+        <div className="cw">
+          <div className="th-compose--chat">
+            <MessageComposer
+              ref={composerRef} channelId={convId} kind={kind} parentMessageId={root.id}
+              placeholder="Reply…" onSend={handleSent}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="th-pane" style={{ position: 'relative' }} {...panelHandlers}>

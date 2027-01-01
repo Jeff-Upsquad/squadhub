@@ -1,5 +1,5 @@
 import { useReminderAlerts } from '../components/ReminderAlerts';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
 
@@ -61,6 +61,7 @@ import ActiveTimerTiles from '../components/ActiveTimer';
 import TimerConflictDialog from '../components/TimerConflictDialog';
 import TimerLimitWatcher from '../components/TimerLimitWatcher';
 import TimerModeDialog from '../components/TimerModeDialog';
+import { TimeOverviewPage } from '../components/time-activity/TimeActivityPanel';
 import TimeSheetPanel from '../components/TimeSheetPanel';
 import ClientDashboard from '../views/app/client/ClientDashboard';
 import PartnerCashBook from '../views/app/partner/PartnerCashBook';
@@ -91,6 +92,7 @@ import LearningShell from '../views/app/learning/LearningShell';
 import LearningSidebar from '../views/app/learning/LearningSidebar';
 import ClipsView from '../views/app/clips/ClipsView';
 import AppsSidebar from '../views/app/apps/AppsSidebar';
+import AppsHome from '../views/app/apps/AppsHome';
 import NotesSidebar from '../views/app/notes/NotesSidebar';
 import CalendarOuterPalette from '../views/app/calendar/CalendarOuterPalette';
 import CalendarRailPreview from '../views/app/calendar/CalendarRailPreview';
@@ -117,7 +119,7 @@ import { canonicalKey, buildHomeSnapshot, type TabSnapshot } from '../lib/tabSna
 
 // ---- Types ----
 export type ActiveSection = 'home' | 'cal' | 'docs' | 'teams' | 'apps' | 'learning' | 'more';
-export type HomeView = 'search' | 'hub' | 'chat' | 'tasks' | 'inbox' | 'my-tasks' | 'goals' | 'checkin' | 'checkin-partners' | 'check-ins' | 'candidates' | 'time-management' | 'sales-leads' | 'leads' | 'support-admin' | 'cashbook' | 'opportunities' | 'subscription-cards' | 'job-cards' | 'day-planner' | 'routines' | 'clips' | 'meetings' | 'partner-payments' | 'teamchat-crm' | 'teamchat-shcrm';
+export type HomeView = 'search' | 'hub' | 'chat' | 'tasks' | 'inbox' | 'my-tasks' | 'goals' | 'checkin' | 'checkin-partners' | 'check-ins' | 'candidates' | 'time-management' | 'sales-leads' | 'leads' | 'support-admin' | 'cashbook' | 'opportunities' | 'subscription-cards' | 'job-cards' | 'day-planner' | 'routines' | 'time-overview' | 'clips' | 'meetings' | 'partner-payments' | 'teamchat-crm' | 'teamchat-shcrm';
 type RailPreviewKey = 'home' | 'inbox' | 'tasks' | 'docs' | 'cal' | 'apps' | 'learning' | 'more';
 
 const RAIL_PREVIEW_TARGETS: Record<RailPreviewKey, { section: ActiveSection; homeView?: HomeView }> = {
@@ -257,7 +259,7 @@ function RailBtn({
   /** Stable key so a Feature Tip coachmark can anchor to this rail button. */
   anchorKey?: string;
   onClick: () => void;
-  onPreviewEnter?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPreviewEnter?: () => void;
   onPreviewLeave?: () => void;
   previewing?: boolean;
 }) {
@@ -420,7 +422,6 @@ export default function MainLayout() {
   useWorkBlockNotifier();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [railPreview, setRailPreview] = useState<RailPreviewKey | null>(null);
-  const [railPreviewAnchorY, setRailPreviewAnchorY] = useState(42);
   const railPreviewOpenTimer = useRef<number | null>(null);
   const railPreviewCloseTimer = useRef<number | null>(null);
 
@@ -431,13 +432,10 @@ export default function MainLayout() {
     railPreviewCloseTimer.current = null;
   }, []);
 
-  const openRailPreviewSoon = useCallback((key: RailPreviewKey, event: ReactPointerEvent<HTMLButtonElement>) => {
+  const openRailPreviewSoon = useCallback((key: RailPreviewKey) => {
     if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const anchorY = rect.top + rect.height / 2 - 8;
     cancelRailPreviewTimers();
     railPreviewOpenTimer.current = window.setTimeout(() => {
-      setRailPreviewAnchorY(anchorY);
       setRailPreview(key);
       railPreviewOpenTimer.current = null;
     }, 130);
@@ -504,8 +502,7 @@ export default function MainLayout() {
     window.localStorage.setItem(SIDEBAR_W_KEY, String(SIDEBAR_W_DEFAULT));
   };
   const isMobile = useIsMobile();
-  const learningActiveItemId = useLearningStore((s) => s.activeItemId);
-  const setLearningActiveItem = useLearningStore((s) => s.setActiveItem);
+  const learningEditing = useLearningStore((s) => s.editing);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [showCreateChannel, setShowCreateChannel] = useState(false);
   // Mobile shell's "New message" row — the desktop sidebar opens this modal
@@ -528,7 +525,6 @@ export default function MainLayout() {
     return () => window.removeEventListener('sh:open-create-task', open);
   }, []);
   const [timesheetOpen, setTimesheetOpen] = useState(false);
-  const [timesheetAnchor, setTimesheetAnchor] = useState<DOMRect | null>(null);
   const [inboxSliderOpen, setInboxSliderOpen] = useState(false);
   // Both quick-views are hover-only (click navigates to the section), so no
   // pin state. They share one screen slot and are mutually exclusive.
@@ -1473,13 +1469,7 @@ export default function MainLayout() {
       if (hv === 'meetings') return <MeetingsView />;
       if (hv === 'cashbook' && isPartner) return <PartnerCashBook />;
       if (hv === 'cashbook' && (userType === 'client' || userType === 'client_staff')) return <ClientCashBook />;
-      return (
-        <div className="sh-view flex flex-1 flex-col items-center justify-center">
-          <div className="mb-4 opacity-20 text-[var(--sh-ink-3)]">{ICON.apps}</div>
-          <h3 className="sh-section-title text-[var(--sh-ink)]">Apps</h3>
-          <p className="mt-1 text-[12.5px] text-[var(--sh-ink-3)]">Select an app from the list to open it here</p>
-        </div>
-      );
+      return <AppsHome onOpenApp={handleOpenAppInModule} />;
     }
     if (section !== 'home') {
       // teams / more — placeholder sections.
@@ -1500,6 +1490,8 @@ export default function MainLayout() {
     if (hv === 'goals') return <GoalsView />;
     if (hv === 'day-planner') return <DayPlannerView />;
     if (hv === 'routines') return <RoutinesView />;
+    // The same timer context as the day clock on Home.
+    if (hv === 'time-overview' && currentWorkspace) return <TimeOverviewPage workspaceId={currentWorkspace.id} context={isPartner ? 'partners' : 'teammates'} />;
     if (hv === 'chat') {
       if (snap.channelId && snap.channelId === supportChannelId) {
         return <SupportChannelView workspaceId={currentWorkspace?.id ?? null} />;
@@ -1541,6 +1533,7 @@ export default function MainLayout() {
         <AppsSidebar
           activeView={sidebarView}
           onOpenApp={handleOpenAppInModule}
+          onShowAll={() => setHomeView('hub')}
           canGoBack={nav.canGoBack}
           canGoForward={nav.canGoForward}
           onNavBack={nav.goBack}
@@ -1550,7 +1543,7 @@ export default function MainLayout() {
       );
     }
     if (section === 'learning') {
-      return <LearningSidebar activeItemId={learningActiveItemId} onSelectItem={(id) => setLearningActiveItem(id, null, null)} />;
+      return <LearningSidebar />;
     }
     if (section === 'docs') return <NotesSidebar />;
     if (section === 'cal') return <CalendarOuterPalette />;
@@ -1747,7 +1740,7 @@ export default function MainLayout() {
             anchorKey="rail.home"
             active={activeSection === 'home' && homeView === 'hub' && !externalUrl}
             previewing={railPreview === 'home'}
-            onPreviewEnter={(event) => openRailPreviewSoon('home', event)}
+            onPreviewEnter={() => openRailPreviewSoon('home')}
             onPreviewLeave={closeRailPreviewSoon}
             onClick={() => { closeRailPreviewNow(); setExternalUrl(null); setExternalTitle(null); setActiveSection('home'); setHomeView('hub'); }}
           />
@@ -1781,7 +1774,7 @@ export default function MainLayout() {
               anchorKey="rail.docs"
               active={activeSection === 'docs'}
               previewing={railPreview === 'docs'}
-              onPreviewEnter={(event) => openRailPreviewSoon('docs', event)}
+              onPreviewEnter={() => openRailPreviewSoon('docs')}
               onPreviewLeave={closeRailPreviewSoon}
               onClick={() => { closeRailPreviewNow(); setActiveSection('docs'); }}
             />
@@ -1802,9 +1795,14 @@ export default function MainLayout() {
             anchorKey="rail.apps"
             active={activeSection === 'apps'}
             previewing={railPreview === 'apps'}
-            onPreviewEnter={(event) => openRailPreviewSoon('apps', event)}
+            onPreviewEnter={() => openRailPreviewSoon('apps')}
             onPreviewLeave={closeRailPreviewSoon}
-            onClick={() => { closeRailPreviewNow(); setActiveSection('apps'); }}
+            onClick={() => {
+              closeRailPreviewNow();
+              // A second click on the rail goes back from an open app to all apps.
+              if (activeSection === 'apps') setHomeView('hub');
+              setActiveSection('apps');
+            }}
           />
           <RailBtn
             icon={ICON.learning}
@@ -1813,18 +1811,16 @@ export default function MainLayout() {
             badge={openSopTaskCount || undefined}
             active={activeSection === 'learning'}
             previewing={railPreview === 'learning'}
-            onPreviewEnter={(event) => openRailPreviewSoon('learning', event)}
+            onPreviewEnter={() => openRailPreviewSoon('learning')}
             onPreviewLeave={closeRailPreviewSoon}
             onClick={() => { closeRailPreviewNow(); setActiveSection('learning'); }}
           />
           <button
-            onClick={(e) => {
-              setTimesheetAnchor((e.currentTarget as HTMLElement).getBoundingClientRect());
-              setTimesheetOpen((v) => !v);
-            }}
+            onClick={() => setTimesheetOpen((v) => !v)}
             title="Time"
             data-tip-anchor="rail.timesheet"
-            data-active={timesheetOpen}
+            data-active={timesheetOpen || (activeSection === 'home' && homeView === 'time-overview')}
+            data-previewing={timesheetOpen || undefined}
             className="sh-rail-item"
           >
             <span className="sh-rail-ic">{ICON.timesheet}</span>
@@ -1843,7 +1839,7 @@ export default function MainLayout() {
             anchorKey="rail.more"
             active={activeSection === 'more'}
             previewing={railPreview === 'more'}
-            onPreviewEnter={(event) => openRailPreviewSoon('more', event)}
+            onPreviewEnter={() => openRailPreviewSoon('more')}
             onPreviewLeave={closeRailPreviewSoon}
             onClick={() => { closeRailPreviewNow(); setActiveSection('more'); }}
           />
@@ -1959,16 +1955,14 @@ export default function MainLayout() {
           style={{
             left: 82,
             width: sidebarWidth,
-            '--sh-preview-y': `${railPreviewAnchorY}px`,
-          } as CSSProperties}
+          }}
           onPointerEnter={keepRailPreviewOpen}
           onPointerLeave={closeRailPreviewSoon}
           onClickCapture={commitRailPreview}
           role="navigation"
           aria-label={`${SECTION_TITLES[railPreviewTarget.section]} preview`}
         >
-          <span className="sh-rail-preview-pointer" aria-hidden="true" />
-          <div className="sh-mod-side sh-rail-preview-surface h-full w-full overflow-hidden rounded-[12px]">
+          <div className="sh-mod-side sh-rail-preview-surface h-full w-full overflow-hidden rounded-[22px]">
             {renderModuleSidebar(railPreviewTarget.section, railPreviewTarget.homeView ?? homeView)}
           </div>
         </div>
@@ -1976,9 +1970,9 @@ export default function MainLayout() {
 
       {/* Module sidebar — shared outer container for all sections so the side
           menu keeps the same width/height when switching (e.g. Home ↔
-          Resources ↔ Calendar). An open Resource item hides the catalog sidebar
-          to let its own chapter/page nav take over. */}
-      {currentWorkspace && !(activeSection === 'learning' && learningActiveItemId) && (
+          Resources ↔ Calendar). Only the resource editor hides it: that brings
+          its own page tree. */}
+      {currentWorkspace && !(activeSection === 'learning' && learningEditing) && (
         <div
           className={`sh-mod-side sh-mod-side-animated flex shrink-0 flex-col overflow-hidden relative z-[2] my-3 rounded-[22px] ${
             resizingSidebar ? 'sh-mod-side-resizing' : ''
@@ -2069,7 +2063,6 @@ export default function MainLayout() {
           onClose={closeInboxFully}
           onHoverEnter={keepInboxHoverOpen}
           onHoverLeave={scheduleInboxHoverClose}
-          pinned={false}
         />
       )}
 
@@ -2080,7 +2073,6 @@ export default function MainLayout() {
           onHoverEnter={keepTasksHoverOpen}
           onHoverLeave={scheduleTasksHoverClose}
           onOpenSection={goToMyTasksSection}
-          pinned={false}
         />
       )}
 
@@ -2092,7 +2084,6 @@ export default function MainLayout() {
           onHoverLeave={scheduleCalHoverClose}
           onOpenSection={goToCalSection}
           onOpenPlanner={goToPlannerSection}
-          pinned={false}
         />
       )}
 
@@ -2116,12 +2107,9 @@ export default function MainLayout() {
           breaks below 768px. */}
       {!isMobile && <GlobalTaskPeekPanel />}
 
-      {/* Time sheet panel — anchored to the rail button */}
+      {/* Time sheet card — floats next to the rail like the hover cards */}
       {timesheetOpen && (
-        <TimeSheetPanel
-          anchorRect={timesheetAnchor}
-          onClose={() => setTimesheetOpen(false)}
-        />
+        <TimeSheetPanel onClose={() => setTimesheetOpen(false)} />
       )}
 
       {/* Create channel modal */}

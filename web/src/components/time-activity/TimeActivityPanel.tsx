@@ -9,11 +9,24 @@ import { useDayPlansRange } from '../../hooks/useDayPlanner';
 import TimeActivityCalendar from './TimeActivityCalendar';
 import { attendanceActivities, dayPlanActivities, taskActivities } from './activityModel';
 
-export default function TimeActivityPanel({ workspaceId, context, closing, onClose }: { workspaceId: string; context: string; closing?: boolean; onClose: () => void }) {
-  return <TimeActivityCalendar closing={closing} onClose={onClose} renderData={(from, to, now, days) => <CalendarData workspaceId={workspaceId} context={context} from={from} to={to} now={now} days={days} onClose={onClose} />} />;
+type Scope = { workspaceId: string; context: string };
+
+/** The side panel opened from the day clock on Home. */
+export default function TimeActivityPanel({ closing, onClose, onOpenInTab, ...scope }: Scope & { closing?: boolean; onClose: () => void; onOpenInTab?: () => void }) {
+  return (
+    <TimeActivityCalendar
+      closing={closing} onClose={onClose} onOpenInTab={onOpenInTab}
+      renderData={(from, to, now, days) => <CalendarData {...scope} from={from} to={to} now={now} days={days} onClose={onClose} />}
+    />
+  );
 }
 
-function CalendarData({ workspaceId, context, from, to, now, days = [], onClose }: { onClose: () => void; workspaceId: string; context: string; from: number; to: number; now: number; days?: string[] }) {
+/** The same overview filling a tab. */
+export function TimeOverviewPage({ workspaceId, context }: Scope) {
+  return <TimeActivityCalendar renderData={(from, to, now, days) => <CalendarData workspaceId={workspaceId} context={context} from={from} to={to} now={now} days={days} />} />;
+}
+
+function CalendarData({ workspaceId, context, from, to, now, days = [], onClose }: { onClose?: () => void; workspaceId: string; context: string; from: number; to: number; now: number; days?: string[] }) {
   const scope = { workspaceId, context };
   const stats = useTimeStats(scope);
   const params = { workspace_id: workspaceId, context, from: new Date(from).toISOString(), to: new Date(to).toISOString() };
@@ -54,8 +67,7 @@ function CalendarData({ workspaceId, context, from, to, now, days = [], onClose 
     entries={entries.data || []}
     canEdit={stats.data?.data?.time_log_edit?.can_edit === true}
     editWindowHours={stats.data?.data?.time_log_edit?.window_hours ?? 0}
-    workspaceId={workspaceId} context={context}
-    onOpenTask={id => { usePMStore.getState().setActiveTask(id); onClose(); }}
+    onOpenTask={id => { usePMStore.getState().setActiveTask(id); onClose?.(); }}
     loading={sessions.isPending || entries.isPending || stats.isPending || activeBlock.isPending}
     error={sessions.isError || entries.isError || stats.isError || activeBlock.isError}
     onRetry={() => { void sessions.refetch(); void entries.refetch(); void stats.refetch(); void activeBlock.refetch(); }} />;

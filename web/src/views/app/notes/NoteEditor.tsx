@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useEditor, EditorContent } from '@tiptap/react';
 import type { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
@@ -43,6 +44,8 @@ interface Props {
   editable: boolean;
   workspaceId: string | undefined;
   save: (patch: NotePatch) => void;
+  /** Shows the headings here, beside the page, instead of above it. */
+  outlineSlot?: HTMLElement | null;
 }
 
 function acceptFor(action: SlashAction): string {
@@ -52,7 +55,7 @@ function acceptFor(action: SlashAction): string {
   return '';
 }
 
-export default function NoteEditor({ noteId, initialContent, editable, workspaceId, save }: Props) {
+export default function NoteEditor({ noteId, initialContent, editable, workspaceId, save, outlineSlot }: Props) {
   const editorRef = useRef<Editor | null>(null);
   const runRef = useRef<SlashRun>(() => {});
   const pasteRef = useRef<(view: EditorView, event: ClipboardEvent) => boolean>(() => false);
@@ -222,7 +225,9 @@ export default function NoteEditor({ noteId, initialContent, editable, workspace
 
   return (
     <>
-      {editor && <EditorOutline editor={editor} />}
+      {editor && (outlineSlot === undefined
+        ? <EditorOutline editor={editor} />
+        : outlineSlot && createPortal(<EditorOutline editor={editor} aside />, outlineSlot))}
       {editor && editable && <TableToolbar editor={editor} />}
       <EditorContent editor={editor} />
       {editor && editable && <BubbleToolbar editor={editor} />}

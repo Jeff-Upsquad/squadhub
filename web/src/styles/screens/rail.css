@@ -1,0 +1,50 @@
+/* Shared by the cards that open from the rail and the side lists that share their look.
+   Root class: .qx-rail, next to .qx. */
+.qx-rail .zc { position:absolute; left:84px; top:12px; z-index:40; display:flex; flex-direction:column; width:520px; max-height:calc(100% - 24px); border-radius:22px; overflow:hidden; background:var(--pan); color:var(--ink); box-shadow:0 0 0 1px var(--ln),0 24px 70px rgba(0,0,0,.45); animation:zin .2s cubic-bezier(.22,1,.36,1); }
+@keyframes zin{from{opacity:0;transform:translateX(-8px)}}
+.qx-rail .zc :is(h2,h3,h4), .qx-rail .zs :is(h2,h3,h4) { color:inherit; }
+.qx-rail .zc :is(button,input,a):focus-visible, .qx-rail .zs :is(button,input):focus-visible { outline:2px solid var(--ink); outline-offset:1px; }
+.qx-rail .zc input:focus { outline:none; }
+.qx-rail .zh { flex:none; display:flex; align-items:center; gap:4px; height:76px; padding:6px 14px 0 24px; }
+.qx-rail .zh h2 { flex:1; font:700 26px/34px var(--hd); letter-spacing:-.045em; }
+.qx-rail .zh h2 i { margin-left:8px; font-style:normal; font-weight:500; color:var(--dim); }
+.qx-rail .zt { flex:none; display:flex; align-items:center; gap:8px; height:48px; padding:0 16px 8px 16px; }
+.qx-rail .zt .lk1 { margin-left:auto; }
+.qx-rail .lk1 { height:36px; padding:0 12px; border-radius:99px; font-size:13.5px; font-weight:600; color:var(--dim); white-space:nowrap; display:inline-flex; align-items:center; gap:6px; text-decoration:none; }
+.qx-rail .lk1:hover { background:var(--tile); color:var(--ink); }
+.qx-rail .zb { flex:1; min-height:0; padding:0 10px 12px; }
+.qx-rail .zw { border-radius:18px; background:var(--sol); color:var(--on); --ink:var(--on); --ink2:var(--on); --dim:var(--ond); --tile:#E3E3E3; --ln:#DFDFDF; --card:#fff; }
+html:not(.dark) .qx-rail .zw { --tile:#2A2A2A; --ln:#2C2C2C; --card:#363636; --red:#FF7A6B; }
+.dark .qx-rail .zw { --dim:#5E5E5E; --red:#C2312A; }
+.qx-rail .zw .pi.k { background:var(--on); color:var(--sol); }
+.dark .qx-rail .zw .pi.k, html:not(.dark) .qx-rail .zw .pi.k { background:var(--on); color:var(--sol); }
+.qx-rail .zw .pi { background:var(--card); }
+.qx-rail .zn { padding:56px 20px; text-align:center; color:var(--dim); font-size:14px; }
+.qx-rail .zn b { display:block; margin-bottom:3px; font:700 18px/26px var(--hd); letter-spacing:-.03em; color:var(--ink); }
+.qx-rail .zs .zsh { flex:none; display:flex; align-items:center; gap:2px; height:62px; padding:4px 10px 0 18px; }
+.qx-rail .zs h2 { flex:1; font:700 20px/28px var(--hd); letter-spacing:-.04em; }
+.qx-rail .zs h2 i { margin-left:6px; font-style:normal; font-weight:500; color:var(--dim); }
+.qx-rail .zsb { flex:1; min-height:0; padding:0 8px 12px; overflow-y:auto; scrollbar-width:none; }
+.qx-rail .zs .zg { display:flex; align-items:center; gap:6px; width:100%; padding:14px 10px 5px; font-size:12.5px; font-weight:600; color:var(--dim); }
+.qx-rail .zs .zg svg { transition:transform .15s; }
+.qx-rail .zs .zg[aria-expanded="false"] svg { transform:rotate(-90deg); }
+.qx-rail .zm { position:absolute; inset:0; z-index:70; display:grid; place-items:center; background:rgba(0,0,0,.55); }
+.qx-rail .zd { width:480px; max-width:92%; padding:22px; border-radius:24px; background:var(--pop); color:var(--ink); box-shadow:0 30px 80px rgba(0,0,0,.4); }
+.qx-rail .zd>header { display:flex; align-items:center; margin-bottom:14px; }
+.qx-rail .zd h2 { flex:1; font:700 21px/28px var(--hd); letter-spacing:-.04em; color:inherit; }
+.qx-rail .pn :is(h1,h2,h3,h1 input), .qx-rail .zc :is(h2,h3,header,blockquote), .qx-rail .zs :is(h2,.big) { word-spacing:.12em; }
+@media (prefers-reduced-motion:reduce) {
+  .qx-rail .zc { animation:none; }
+}
+/* The layer spans the window height so the card can size against it, and lets the page behind stay clickable. */
+.qx-rail.rail-layer { position:fixed; left:0; top:0; bottom:0; z-index:50; width:616px; pointer-events:none; }
+.qx-rail.rail-layer .zc { pointer-events:auto; }
+/* Side lists fill the module sidebar. */
+.qx-rail.side-list { height:100%; background:var(--pan); color:var(--ink); }
+.dark .qx-rail.side-list { background:#141414; }
+.qx-rail .zs { display:flex; flex-direction:column; height:100%; }
+/* Dialogs cover the window, so they are mounted on <body>. */
+.qx-rail.dialog-layer { position:fixed; inset:0; z-index:80; color:var(--ink); }
+.qx-rail.dialog-layer .zd { max-height:calc(100% - 48px); }
+.qx-rail .zd input:focus { outline:none; }
+.qx-rail .zd input::placeholder { color:var(--dim); }

@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMyTasks, useUpdateTask } from '../../../hooks/useTasks';
 import { usePMStore } from '../../../stores/pmStore';
 import { planDateKey } from '../../../hooks/useDayPlanner';
+import { useIsMobile } from '../../../hooks/useIsMobile';
+import { flag, QIcon, QMenu, QMenuItem } from '../../../components/qx';
+import '../../../styles/screens/calendar.css';
+import '../../../styles/screens/planner-grid.css';
 import MonthGrid from './MonthGrid';
 import MultiDayCalendar from './MultiDayCalendar';
 import {
@@ -19,8 +23,8 @@ type Mode = 'month' | 'week' | '5day' | '4day' | 'day';
 const MODES: { key: Mode; label: string }[] = [
   { key: 'month', label: 'Month' },
   { key: 'week', label: 'Week' },
-  { key: '5day', label: '5 Day' },
-  { key: '4day', label: '4 Day' },
+  { key: '5day', label: '5 days' },
+  { key: '4day', label: '4 days' },
   { key: 'day', label: 'Day' },
 ];
 
@@ -33,6 +37,7 @@ function fromKey(key: string): Date {
 }
 
 export default function CalendarView() {
+  const isMobile = useIsMobile();
   const { data } = useMyTasks();
   const updateTask = useUpdateTask(null);
   const setActiveTask = usePMStore((s) => s.setActiveTask);
@@ -131,6 +136,58 @@ export default function CalendarView() {
 
   const scheduledCount = useMemo(() => allTasks.filter((t) => t.work_date).length, [allTasks]);
 
+  const grid = mode === 'month' ? (
+    <MonthGrid
+      monthAnchor={anchor}
+      todayKey={todayKey}
+      tasks={allTasks}
+      weekStartsOn={weekStartsOn}
+      onDropTask={scheduleOnDay}
+      onOpenTask={openTask}
+      onOpenDay={openDay}
+    />
+  ) : (
+    <MultiDayCalendar
+      days={dayKeys}
+      todayKey={todayKey}
+      onOpenTask={openTask}
+      onOpenDay={openDayKey}
+    />
+  );
+
+  if (!isMobile) {
+    return (
+      <div className="qx qx-pane qx-cal">
+        <div className="pn sh-view">
+          <header className="cph">
+            <h1 className="qh">{title}<small>{scheduledCount} scheduled</small></h1>
+            <div className="sg" role="tablist" aria-label="Calendar view">
+              {MODES.map((m) => (
+                <button key={m.key} type="button" role="tab" aria-selected={mode === m.key} data-on={flag(mode === m.key)} onClick={() => changeMode(m.key)}>{m.label}</button>
+              ))}
+            </div>
+            <div className="nv1">
+              <button type="button" className="ic" title="Previous" aria-label="Previous" onClick={() => step(-1)}><QIcon n="left" s={16} w={2} /></button>
+              <button type="button" onClick={() => setAnchorKey(todayKey)}>Today</button>
+              <button type="button" className="ic" title="Next" aria-label="Next" onClick={() => step(1)}><QIcon n="right" s={16} w={2} /></button>
+            </div>
+            <QMenu trigger={(props) => <button type="button" className="ic" title="Calendar settings" aria-label="Calendar settings" {...props}><QIcon n="dots" s={17} /></button>}>
+              {(close) => (
+                <>
+                  <div className="mt">Start week on</div>
+                  {WEEKDAY_FULL.map((name, i) => (
+                    <QMenuItem key={name} selected={weekStartsOn === i} onClick={() => { setWeekStartsOn(i); close(); }}>{name}</QMenuItem>
+                  ))}
+                </>
+              )}
+            </QMenu>
+          </header>
+          {grid}
+        </div>
+      </div>
+    );
+  }
+
   // Palette lives in MainLayout's shared outer sidebar (same 240px resizable
   // container as Home/Resources) so the side menu doesn't jump in width or
   // height when switching to Calendar.
@@ -204,26 +261,7 @@ export default function CalendarView() {
           </div>
         </div>
 
-        <div className="cal-body">
-          {mode === 'month' ? (
-            <MonthGrid
-              monthAnchor={anchor}
-              todayKey={todayKey}
-              tasks={allTasks}
-              weekStartsOn={weekStartsOn}
-              onDropTask={scheduleOnDay}
-              onOpenTask={openTask}
-              onOpenDay={openDay}
-            />
-          ) : (
-            <MultiDayCalendar
-              days={dayKeys}
-              todayKey={todayKey}
-              onOpenTask={openTask}
-              onOpenDay={openDayKey}
-            />
-          )}
-        </div>
+        <div className="cal-body">{grid}</div>
       </div>
     </div>
   );

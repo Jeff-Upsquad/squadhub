@@ -4,6 +4,11 @@ import TodayList from './day-planner/TodayList';
 import DayCalendar from './day-planner/DayCalendar';
 import PlannerRangeCalendar, { PlannerModeSwitch, PLANNER_MODES, type PlannerMode } from './day-planner/PlannerRangeCalendar';
 import { planDateKey } from '../../hooks/useDayPlanner';
+import { useIsMobile } from '../../hooks/useIsMobile';
+import DayTray from './day-planner/DayTray';
+import PlannerHead from './day-planner/PlannerHead';
+import '../../styles/screens/day.css';
+import '../../styles/screens/planner-grid.css';
 import { usePMStore } from '../../stores/pmStore';
 
 // The chosen view (Day / 3 Day / Weekdays / Week / Month) is remembered per browser.
@@ -18,6 +23,7 @@ function loadMode(): PlannerMode {
 }
 
 export default function DayPlannerView() {
+  const isMobile = useIsMobile();
   const today = useMemo(() => planDateKey(), []);
   const [viewDate, setViewDate] = useState<string>(today);
   const [mode, setModeState] = useState<PlannerMode>(loadMode);
@@ -44,6 +50,22 @@ export default function DayPlannerView() {
     }
     prevActiveTask.current = activeTaskId;
   }, [activeTaskId, qc]);
+
+  if (!isMobile) {
+    return (
+      <div className="qx qx-pane qx-day">
+        <div className="pn">
+          <DayTray />
+          <section className="cal sh-view" aria-label="Calendar">
+            <PlannerHead mode={mode} date={viewDate} today={today} onMode={setMode} onDate={setViewDate} />
+            {mode === 'day'
+              ? <DayCalendar date={viewDate} today={today} onDateChange={setViewDate} keyboard hideHead />
+              : <PlannerRangeCalendar mode={mode} date={viewDate} today={today} onDateChange={setViewDate} onOpenDay={openDay} hideHead />}
+          </section>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="sh-view day-planner-view">

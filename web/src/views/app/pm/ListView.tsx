@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useTaskSnoozes } from '../../../hooks/useTaskSnoozes';
 import type { SpaceStatus, Task, ListViewRow, ListViewColumnId } from '@squadhub/shared';
 import type { ColumnControls } from '../../../lib/columns';
@@ -38,6 +38,7 @@ export default function ListView({
   columnControls,
   stageMode = false,
   overviewTile = 'all',
+  lead,
 }: {
   listId: string;
   statuses: SpaceStatus[];
@@ -59,6 +60,8 @@ export default function ListView({
    *  sort, order every group priority → overdue → due date. */
   stageMode?: boolean;
   overviewTile?: OverviewTile;
+  /** Shown above the groups, scrolling with them. */
+  lead?: ReactNode;
 }) {
   // Include subtasks as flat rows, then nest them under their parents so each
   // parent row gets the expandable subtask dropdown (TaskRow's chevron) instead
@@ -251,6 +254,7 @@ export default function ListView({
   return (
     <div className="lv-canvas relative flex flex-1 flex-col overflow-auto">
       <div className="lv-card-canvas" style={{ flex: 1 }}>
+        {lead}
         {focusGroup && (
           <TaskGroupCard
             groupKey="focus_today"

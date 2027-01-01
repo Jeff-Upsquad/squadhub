@@ -14,6 +14,11 @@ import { useGoal, useGoalActions, type GoalActions } from './goalsApi';
 import { goalTabUrl, useGoalsUI } from './goalsStore';
 import { daysBetween, formatDay, isGoalOverdue, relativeDay, todayKey, toDayKey } from './goalUtils';
 import { useGoalDialogFocus } from './useGoalDialogFocus';
+import { flag, QIcon, QSegments } from '../../../components/qx';
+import { useIsMobile } from '../../../hooks/useIsMobile';
+import { Segments } from './GoalsDesktop';
+import '../../../styles/screens/goals.css';
+import '../../../styles/screens/goals-panel.css';
 
 /** Hands Escape to whatever is on top (popovers, dialogs, the task panel) first. */
 function somethingAbove() {
@@ -29,6 +34,7 @@ export default function GoalDetail({ goalId, page }: { goalId: string; page: boo
   const { goal, project, isLoading, data } = useGoal(goalId, { live: true });
   const [closing, setClosing] = useState(false);
   const dialog = useRef<HTMLDivElement>(null);
+  const look = useIsMobile() ? '' : 'qx qx-gl ';
   useGoalDialogFocus(dialog);
 
   const close = () => {
@@ -74,9 +80,9 @@ export default function GoalDetail({ goalId, page }: { goalId: string; page: boo
     </div>
   );
 
-  if (page) return <div ref={dialog} tabIndex={-1} className="gl-root gl-detail-page" aria-label={goal?.name || 'Goal'}>{body}</div>;
+  if (page) return <div ref={dialog} tabIndex={-1} className={`${look}gl-root gl-detail-page`} aria-label={goal?.name || 'Goal'}>{body}</div>;
   return createPortal(
-    <div className="gl-root gl-detail-overlay" data-closing={closing || undefined}
+    <div className={`${look}gl-root gl-detail-overlay`} data-closing={closing || undefined}
       onMouseDown={(e) => { if (e.target === e.currentTarget && !somethingAbove()) close(); }}>
       <div ref={dialog} tabIndex={-1} className="gl-detail" role="dialog" aria-modal="true" aria-label={goal?.name || 'Goal'}>{body}</div>
     </div>,
@@ -107,11 +113,47 @@ function GoalSurface({ goal, project, page, onClose, allLabels }: {
   const lateTasks = goal.tasks.filter((t) => !t.completed && ((toDayKey(t.due_date) || '9999') < today)).length;
   const daysLeft = goal.due_date ? daysBetween(today, goal.due_date) : null;
 
+  const isMobile = useIsMobile();
+  const [toolbar, setToolbar] = useState<HTMLElement | null>(null);
+
   const openTask = (t: GoalTask) => usePMStore.getState().setActiveTask(t.id);
 
   return (
     <div className="gl-surface" style={{ '--gc': color } as CSSProperties} data-achieved={goal.status === 'achieved' || undefined}>
-      <header className="gl-hero">
+      {!isMobile && (
+        <>
+          <div className="cr">
+            <button type="button" onClick={onClose}>Goals</button>
+            <QIcon n="right" s={14} w={2.2} /><u style={{ background: color }} /><b>{project.name}</b>
+            <span />
+            <small>{fetching > 0 ? 'Syncing…' : 'Up to date'}</small>
+            <button type="button" className="ic" title="Details" aria-label="Details" aria-pressed={details} data-on={flag(details)} onClick={() => setDetails(!details)}><QIcon n="side" s={18} /></button>
+            {!page && <button type="button" className="ic" title="Open in a new tab" aria-label="Open in a new tab" onClick={() => window.open(goalTabUrl(goal.id), '_blank', 'noopener')}><QIcon n="open" s={18} /></button>}
+            <button type="button" className="ic" onClick={onClose} aria-label={page ? 'Back to Goals' : 'Close goal'} title={page ? 'Back to Goals' : 'Close (Esc)'}><QIcon n="close" s={18} /></button>
+          </div>
+          <div className="gh1">
+            <strong>{goal.progress}<i>%</i></strong>
+            <div>
+              <InlineTitle value={goal.name} onSave={(name) => actions.updateGoal(goal.id, { name }).catch(() => undefined)} />
+              <InlineDescription value={goal.description} onSave={(description) => actions.updateGoal(goal.id, { description }).catch(() => undefined)} />
+            </div>
+            <div className="gst">
+              <div><b>{openCount}</b><span>Open</span></div>
+              <div><b data-l={flag(lateTasks)}>{lateTasks}</b><span>Overdue</span></div>
+              <div><b data-l={flag(overdue)}>{daysLeft == null ? '–' : Math.abs(daysLeft)}</b><span>{daysLeft != null && daysLeft < 0 ? 'Days late' : 'Days left'}</span></div>
+            </div>
+          </div>
+          <Segments done={goal.completed_count} total={goal.task_count} max={24} />
+          <nav className="gtb">
+            <QSegments label="Goal view" value={tab} onChange={setTab}
+              options={[{ key: 'timeline', label: 'Timeline' }, { key: 'tasks', label: 'Tasks', count: goal.tasks.length }]} />
+            <span />
+            <div ref={setToolbar} className="gtl" />
+            <button type="button" className="pi k i" onClick={() => setLinking(true)}><QIcon n="link" s={16} />Link tasks</button>
+          </nav>
+        </>
+      )}
+      {isMobile && <header className="gl-hero">
         <div className="gl-hero-bar">
           <button type="button" className="gl-crumb" onClick={onClose}>
             <WavingFlag size={15} color={color} still />Goals
@@ -179,13 +221,13 @@ function GoalSurface({ goal, project, page, onClose, allLabels }: {
             <GoalIcon name="link" size={14} />Link tasks
           </button>
         </nav>
-      </header>
+      </header>}
 
       <div className="gl-detail-body" data-details={details || undefined}>
         <main className="gl-detail-main">
           {tab === 'timeline' ? (
             <GoalTimeline goal={goal} color={color} members={members} actions={actions} onOpenTask={openTask}
-              onLinkTasks={() => setLinking(true)} onAddSource={() => setSources(true)} />
+              onLinkTasks={() => setLinking(true)} onAddSource={() => setSources(true)} toolbar={toolbar} />
           ) : (
             <GoalTaskList goal={goal} members={members} actions={actions} onOpenTask={openTask} onLinkTasks={() => setLinking(true)} />
           )}
@@ -263,6 +305,7 @@ function GoalDetailsPanel({ goal, project, members, actions, allLabels, onAddSou
 }) {
   const { data } = useGoal(goal.id);
   const projectMenu = useAnchor();
+  const isMobile = useIsMobile();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const creator = members.find((m) => m.id === goal.created_by);
   const suggestions = useMemo(() => [...new Set(allLabels)].sort(), [allLabels]);
@@ -281,7 +324,7 @@ function GoalDetailsPanel({ goal, project, members, actions, allLabels, onAddSou
             <StatusSelect value={goal.stored_status} achieved={goal.status === 'achieved'} onChange={(status) => update({ status })} />
           </div>
           <div className="gl-prop"><span>Priority</span><PrioritySelect value={goal.priority} title={goal.name} onChange={(priority) => update({ priority })} /></div>
-          <div className="gl-prop"><span>Assignees</span><MemberSelect members={members} value={goal.assignee_ids} onChange={(assignee_ids) => update({ assignee_ids })} /></div>
+          <div className="gl-prop"><span>{isMobile ? 'Assignees' : 'People'}</span><MemberSelect members={members} value={goal.assignee_ids} onChange={(assignee_ids) => update({ assignee_ids })} /></div>
           <div className="gl-prop"><span>Labels</span><LabelInput value={goal.labels} suggestions={suggestions} onChange={(labels) => update({ labels })} /></div>
           <div className="gl-prop"><span>Project</span>
             <button type="button" className="gl-field-btn" onClick={projectMenu.open}>
@@ -293,11 +336,11 @@ function GoalDetailsPanel({ goal, project, members, actions, allLabels, onAddSou
 
         <section className="gl-details-section">
           <h4>Dates</h4>
-          <div className="gl-prop gl-prop-stack"><span><i className="gl-key-work" />Work dates</span>
+          <div className="gl-prop gl-prop-stack"><span><i className="gl-key-work" />{isMobile ? 'Work dates' : 'Work'}</span>
             <DateRangeField kind="work" start={goal.work_start_date} end={goal.work_end_date} startLabel="Work start" endLabel="Work end"
               onChange={(work_start_date, work_end_date) => update({ work_start_date, work_end_date })} />
           </div>
-          <div className="gl-prop gl-prop-stack"><span><i className="gl-key-plan" />Start &amp; due</span>
+          <div className="gl-prop gl-prop-stack"><span><i className="gl-key-plan" />{isMobile ? 'Start & due' : 'Start, due'}</span>
             <DateRangeField kind="plan" start={goal.start_date} end={goal.due_date} startLabel="Start" endLabel="Due"
               onChange={(start_date, due_date) => update({ start_date, due_date })} />
           </div>
@@ -320,7 +363,7 @@ function GoalDetailsPanel({ goal, project, members, actions, allLabels, onAddSou
         </section>
 
         <section className="gl-details-section">
-          <h4>Dependencies <span className="gl-count">{goal.dependencies.length}</span></h4>
+          <h4>{isMobile ? 'Dependencies' : 'Waits for'} <span className="gl-count">{goal.dependencies.length}</span></h4>
           {goal.dependencies.map((d) => (
             <div key={d.id} className="gl-mini-row gl-dep-row">
               <span><b>{taskTitle(d.from_task_id)}</b><small>{d.from_endpoint === 'end' ? 'finishes' : 'starts'}, then <b>{taskTitle(d.to_task_id)}</b> {d.to_endpoint === 'start' ? 'starts' : 'finishes'}</small></span>

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { LmsAccessLevel, LmsAssignment, LmsItem, LmsLesson } from '@squadhub/shared';
+import type { LmsAccessLevel } from '@squadhub/shared';
 import { useLmsItem, useStartAssignment, useCompleteLesson, useOpenSopTasks, useOpenKnowledgeTasks, type OpenSopTask } from '../../../hooks/useLms';
 import { useUpdateTask } from '../../../hooks/useTasks';
 import { useStartEditDraft } from '../../../hooks/useLmsCollab';
@@ -9,37 +9,17 @@ import DocumentChanges from './DocumentChanges';
 import LmsEditor from './LmsEditor';
 import LmsCommentsPanel from './LmsCommentsPanel';
 import SopEnforcementEditor from '../../../components/sop/SopEnforcementEditor';
+import { useIsMobile } from '../../../hooks/useIsMobile';
+import { useLearningStore } from '../../../stores/learningStore';
+import ResourcePage from './ResourcePage';
+import { childrenOf, firstLesson, parentsOf, type AssignmentFull, type ItemFull, type Lesson } from './lessonTree';
 
 const RANK: Record<LmsAccessLevel, number> = { viewer: 1, commenter: 2, contributor: 3, admin: 4 };
 const can = (a: LmsAccessLevel | undefined, min: LmsAccessLevel) => !!a && RANK[a] >= RANK[min];
 
-// Full-screen reader for a Resources item (Notion / help-center style):
-//   • left   — item-specific nav: a course's chapters, or an SOP's nested page
-//              tree (with a "search in this SOP" box).
-//   • middle — the active lesson / page body.
-//   • right  — sub-pages of the open SOP page + an on-this-page outline.
-
-type Lesson = LmsLesson & { blocks?: any[] };
-type ItemFull = LmsItem & { lessons: Lesson[]; category?: { name: string; color: string } | null };
-type AssignmentFull = (LmsAssignment & { completed_lesson_ids: string[] }) | null;
-
-// Plain text out of a Tiptap doc (for scoped SOP search + snippets).
-function tiptapText(node: any): string {
-  if (!node) return '';
-  if (typeof node === 'string') return node;
-  let out = node.text ? node.text + ' ' : '';
-  if (Array.isArray(node.content)) for (const k of node.content) out += tiptapText(k);
-  return out;
-}
-function lessonText(l: Lesson): string {
-  return (l.blocks || []).filter((b) => b.type === 'text').map((b) => tiptapText(b.text_content)).join(' ');
-}
-function snippetAround(text: string, q: string): string {
-  const i = text.toLowerCase().indexOf(q);
-  if (i < 0) return '';
-  const s = Math.max(0, i - 36);
-  return (s > 0 ? '…' : '') + text.slice(s, i + q.length + 66).trim() + '…';
-}
+// Reader for an open Resources item. This component owns what is open, the edit
+// handover and the deep links; ResourcePage draws it on a wide screen, and the
+// markup below draws it on a phone.
 
 export default function LearningItemView({
   itemId,
@@ -60,6 +40,9 @@ export default function LearningItemView({
   const { data: openSopTasks } = useOpenSopTasks();
   const { data: openKnowledgeTasks } = useOpenKnowledgeTasks();
   const startEdit = useStartEditDraft();
+  const isMobile = useIsMobile();
+  const setStoreLesson = useLearningStore((s) => s.setActiveLesson);
+  const setStoreEditing = useLearningStore((s) => s.setEditing);
   const [activeLessonId, setActiveLessonId] = useState<string | null>(initialLessonId ?? null);
   const [editing, setEditing] = useState<{ draftItemId: string; isClone: boolean; lessonId?: string | null } | null>(null);
   const [showComments, setShowComments] = useState(false);
@@ -111,13 +94,8 @@ export default function LearningItemView({
   // Default selection: course → first incomplete; SOP → first top-level page.
   useEffect(() => {
     if (lessons.some((lesson) => lesson.id === activeLessonId) || !lessons.length) return;
-    if (isCourse) {
-      const firstIncomplete = lessons.find((l) => !completedSet.has(l.id));
-      setActiveLessonId((firstIncomplete || lessons[0]).id);
-    } else if (hasPageTree) {
-      const firstTop = lessons.find((l) => !l.parent_lesson_id) || lessons[0];
-      setActiveLessonId(firstTop.id);
-    }
+    const first = item && (isCourse || hasPageTree) ? firstLesson(item, completedSet) : undefined;
+    if (first) setActiveLessonId(first.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isCourse, hasPageTree, lessons, activeLessonId]);
 
@@ -142,6 +120,16 @@ export default function LearningItemView({
     tryJump();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeLessonId]);
+
+  // The side list highlights the open page, and steps aside for the editor.
+  useEffect(() => {
+    if (activeLessonId) setStoreLesson(activeLessonId);
+  }, [activeLessonId, setStoreLesson]);
+  const isEditing = !!editing;
+  useEffect(() => {
+    setStoreEditing(isEditing);
+    return () => setStoreEditing(false);
+  }, [isEditing, setStoreEditing]);
 
   const access = item?.my_access;
 
@@ -177,6 +165,27 @@ export default function LearningItemView({
   }
 
   const activeLesson = lessons.find((l) => l.id === activeLessonId) || null;
+
+  if (!isMobile) {
+    return (
+      <ResourcePage
+        item={item}
+        assignment={assignment}
+        lesson={activeLesson}
+        completed={completedSet}
+        tasks={activeTasks}
+        completing={completeTask.isPending}
+        submitted={submittedNote}
+        opening={startEdit.isPending}
+        contentRef={contentRef}
+        onPick={setActiveLessonId}
+        onBack={onBack}
+        onEdit={() => void onEdit()}
+        onCompleteTask={(taskId) => completeTask.mutate({ id: taskId, status: 'done' })}
+        onDismissSubmitted={() => setSubmittedNote(false)}
+      />
+    );
+  }
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -240,7 +249,6 @@ export default function LearningItemView({
         />
       )}
 
-      {/* left nav | content | right rail */}
       {hasPageTree && lessons.length > 0 && (
         <div className="flex items-center gap-2 border-b border-[var(--sh-hair)] bg-[var(--sidebar)] px-3 py-2 md:hidden">
           <label className="sr-only" htmlFor="mobile-sop-page">Page</label>
@@ -258,42 +266,18 @@ export default function LearningItemView({
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[264px_minmax(0,1fr)]">
-        {/* Left — item-specific nav */}
-        <aside className="hidden min-h-0 overflow-y-auto border-r border-[var(--sh-hair)] bg-[var(--sidebar)] md:block">
-          {hasPageTree ? (
-            <SopTreePane lessons={lessons} activeId={activeLessonId} onPick={setActiveLessonId} taskCountByLesson={taskCountByLesson} />
-          ) : isCourse ? (
-            <LessonRail lessons={lessons} completedSet={completedSet} activeLessonId={activeLessonId} onPick={setActiveLessonId} />
-          ) : (
-            <div className="px-4 py-4 text-[12px] text-[var(--sh-ink-3)]">Post</div>
-          )}
-        </aside>
-
-        {/* Middle + right */}
-        <div className="grid min-h-0 min-w-0 grid-cols-1 xl:grid-cols-[minmax(0,1fr)_264px]">
-          <main ref={contentRef} className="min-h-0 min-w-0 overflow-y-auto bg-[var(--surface)] scroll-smooth">
-            {hasPageTree ? (
-              <SopBody item={item} lessons={lessons} activeLesson={activeLesson} onPick={setActiveLessonId} />
-            ) : isCourse ? (
-              <CourseBody item={item} assignment={assignment} lessons={lessons} completedSet={completedSet} activeLessonId={activeLessonId} setActiveLessonId={setActiveLessonId} />
-            ) : (
-              <PostBody item={item} assignment={assignment} />
-            )}
-            {access === 'admin' && activeLesson && <div className="mx-auto max-w-4xl px-6 pb-10">
-              <DocumentChanges key={item.id} itemId={item.id} lessonId={activeLesson.id} revision={item} />
-            </div>}
-          </main>
-
-          <aside className="hidden min-h-0 overflow-y-auto border-l border-[var(--sh-hair)] bg-[var(--sidebar)] xl:block">
-            {hasPageTree && activeLesson ? (
-              <SopRightRail lessons={lessons} activeLesson={activeLesson} onPick={setActiveLessonId} containerRef={contentRef} scanKey={activeLesson.id} />
-            ) : (
-              <OnThisPage containerRef={contentRef} scanKey={activeLesson?.id || item.id} />
-            )}
-          </aside>
-        </div>
-      </div>
+      <main ref={contentRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--surface)] scroll-smooth">
+        {hasPageTree ? (
+          <SopBody item={item} lessons={lessons} activeLesson={activeLesson} onPick={setActiveLessonId} />
+        ) : isCourse ? (
+          <CourseBody item={item} assignment={assignment} lessons={lessons} completedSet={completedSet} activeLessonId={activeLessonId} setActiveLessonId={setActiveLessonId} />
+        ) : (
+          <PostBody item={item} assignment={assignment} />
+        )}
+        {access === 'admin' && activeLesson && <div className="mx-auto max-w-4xl px-6 pb-10">
+          <DocumentChanges key={item.id} itemId={item.id} lessonId={activeLesson.id} revision={item} />
+        </div>}
+      </main>
 
       {showComments && can(access, 'commenter') && (
         <div className="fixed inset-0 z-40 flex justify-end" onClick={() => setShowComments(false)}>
@@ -362,165 +346,6 @@ function TaskCountBadge({ count }: { count: number }) {
   );
 }
 
-/* ================================================================== */
-/* SOP — nested page tree (left)                                       */
-/* ================================================================== */
-
-interface TreeNode { lesson: Lesson; children: TreeNode[]; }
-
-function buildTree(lessons: Lesson[]): TreeNode[] {
-  const byId = new Map<string, TreeNode>();
-  for (const l of lessons) byId.set(l.id, { lesson: l, children: [] });
-  const roots: TreeNode[] = [];
-  for (const l of lessons) {
-    const node = byId.get(l.id)!;
-    const parent = l.parent_lesson_id ? byId.get(l.parent_lesson_id) : null;
-    if (parent) parent.children.push(node);
-    else roots.push(node);
-  }
-  const sortRec = (nodes: TreeNode[]) => {
-    nodes.sort((a, b) => a.lesson.position - b.lesson.position);
-    nodes.forEach((n) => sortRec(n.children));
-  };
-  sortRec(roots);
-  return roots;
-}
-function ancestorsOf(lessons: Lesson[], id: string | null): Set<string> {
-  const byId = new Map(lessons.map((l) => [l.id, l]));
-  const out = new Set<string>();
-  let cur = id ? byId.get(id) : undefined;
-  const guard = new Set<string>();
-  while (cur?.parent_lesson_id && !guard.has(cur.parent_lesson_id)) {
-    guard.add(cur.parent_lesson_id);
-    out.add(cur.parent_lesson_id);
-    cur = byId.get(cur.parent_lesson_id);
-  }
-  return out;
-}
-
-function SopTreePane({ lessons, activeId, onPick, taskCountByLesson }: { lessons: Lesson[]; activeId: string | null; onPick: (id: string) => void; taskCountByLesson: Map<string, number> }) {
-  const [q, setQ] = useState('');
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const tree = useMemo(() => buildTree(lessons), [lessons]);
-
-  // Keep the active page's ancestors expanded.
-  useEffect(() => {
-    const anc = ancestorsOf(lessons, activeId);
-    if (anc.size) setExpanded((prev) => new Set([...prev, ...anc]));
-  }, [lessons, activeId]);
-
-  const query = q.trim().toLowerCase();
-  const results = useMemo(() => {
-    if (query.length < 1) return null;
-    const byId = new Map(lessons.map((l) => [l.id, l]));
-    const path = (l: Lesson): string[] => {
-      const trail: string[] = [];
-      let cur: Lesson | undefined = l;
-      const guard = new Set<string>();
-      while (cur?.parent_lesson_id && !guard.has(cur.parent_lesson_id)) {
-        guard.add(cur.parent_lesson_id);
-        const p = byId.get(cur.parent_lesson_id);
-        if (!p) break;
-        trail.unshift(p.title);
-        cur = p;
-      }
-      return trail;
-    };
-    const hits: { lesson: Lesson; kind: 'page' | 'text'; snippet?: string; path: string[] }[] = [];
-    for (const l of lessons) {
-      if (l.title.toLowerCase().includes(query)) hits.push({ lesson: l, kind: 'page', path: path(l) });
-      else {
-        const body = lessonText(l);
-        if (body.toLowerCase().includes(query)) hits.push({ lesson: l, kind: 'text', snippet: snippetAround(body, query), path: path(l) });
-      }
-    }
-    return hits;
-  }, [lessons, query]);
-
-  return (
-    <div className="flex h-full flex-col">
-      <div className="p-3">
-        <div className="relative">
-          <svg className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--sh-ink-3)]" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4-4" /></svg>
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search in this document…"
-            className="w-full rounded-[8px] border border-[var(--sh-hair)] bg-[var(--surface)] py-[7px] pl-8 pr-7 text-[12.5px] text-[var(--sh-ink)] placeholder:text-[var(--sh-ink-3)] focus:border-[var(--sh-ink)] focus:outline-none"
-          />
-          {q && <button onClick={() => setQ('')} className="absolute right-1.5 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded text-[var(--sh-ink-3)] hover:bg-[var(--sh-hair-3)]">×</button>}
-        </div>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-6">
-        {results ? (
-          results.length === 0 ? (
-            <p className="px-3 py-6 text-center text-[12px] text-[var(--sh-ink-3)]">No matches in this document.</p>
-          ) : (
-            <ul>
-              {results.map((r) => (
-                <li key={r.lesson.id}>
-                  <button onClick={() => { onPick(r.lesson.id); setQ(''); }} className="w-full rounded-md px-2.5 py-2 text-left hover:bg-[var(--sh-hair-3)]">
-                    <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--sh-ink)]">
-                      <span>{r.lesson.icon || (r.kind === 'text' ? '¶' : '📄')}</span>
-                      <span className="truncate">{r.lesson.title}</span>
-                      {(taskCountByLesson.get(r.lesson.id) || 0) > 0 && <TaskCountBadge count={taskCountByLesson.get(r.lesson.id) || 0} />}
-                    </span>
-                    {r.path.length > 0 && <span className="mt-0.5 block truncate text-[10.5px] text-[var(--sh-ink-3)]">{r.path.join(' › ')}</span>}
-                    {r.snippet && <span className="mt-0.5 block text-[11px] leading-snug text-[var(--sh-ink-3)]">{r.snippet}</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )
-        ) : (
-          <TreeList nodes={tree} depth={0} activeId={activeId} expanded={expanded} onToggle={(id) => setExpanded((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; })} onPick={onPick} taskCountByLesson={taskCountByLesson} />
-        )}
-      </div>
-    </div>
-  );
-}
-
-function TreeList({ nodes, depth, activeId, expanded, onToggle, onPick, taskCountByLesson }: {
-  nodes: TreeNode[]; depth: number; activeId: string | null; expanded: Set<string>;
-  onToggle: (id: string) => void; onPick: (id: string) => void;
-  taskCountByLesson: Map<string, number>;
-}) {
-  return (
-    <ul>
-      {nodes.map((n) => {
-        const hasChildren = n.children.length > 0;
-        const open = expanded.has(n.lesson.id);
-        const active = activeId === n.lesson.id;
-        return (
-          <li key={n.lesson.id}>
-            <div
-              className={`group flex items-center gap-1 rounded-md pr-1.5 ${active ? 'bg-[var(--sh-hair-3)]' : 'hover:bg-[var(--sh-hair-3)]'}`}
-              style={{ paddingLeft: `${depth * 14 + 4}px` }}
-            >
-              <button
-                onClick={() => hasChildren && onToggle(n.lesson.id)}
-                className={`grid h-5 w-5 shrink-0 place-items-center text-[var(--sh-ink-3)] ${hasChildren ? '' : 'invisible'}`}
-                aria-label="Toggle"
-              >
-                <svg className={`h-3 w-3 transition-transform ${open ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" strokeWidth={2.4} viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></svg>
-              </button>
-              <button onClick={() => onPick(n.lesson.id)} className="flex min-w-0 flex-1 items-center gap-1.5 py-[6px] text-left">
-                <span className="text-[13px] leading-none">{n.lesson.icon || '📄'}</span>
-                <span className={`truncate text-[12.5px] leading-snug ${active ? 'font-medium text-[var(--sh-ink)]' : 'text-[var(--sh-ink-2)]'}`}>{n.lesson.title}</span>
-                {(taskCountByLesson.get(n.lesson.id) || 0) > 0 && <TaskCountBadge count={taskCountByLesson.get(n.lesson.id) || 0} />}
-              </button>
-            </div>
-            {hasChildren && open && (
-              <TreeList nodes={n.children} depth={depth + 1} activeId={activeId} expanded={expanded} onToggle={onToggle} onPick={onPick} taskCountByLesson={taskCountByLesson} />
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 /* SOP — page body (middle) */
 function SopBody({ item, lessons, activeLesson, onPick }: {
   item: ItemFull; lessons: Lesson[]; activeLesson: Lesson | null; onPick: (id: string) => void;
@@ -528,18 +353,8 @@ function SopBody({ item, lessons, activeLesson, onPick }: {
   if (!activeLesson) {
     return <div className="flex h-full items-center justify-center text-sm text-[var(--sh-ink-3)]">This document has no published pages yet.</div>;
   }
-  const byId = new Map(lessons.map((l) => [l.id, l]));
-  const crumbs: Lesson[] = [];
-  let cur: Lesson | undefined = activeLesson;
-  const guard = new Set<string>();
-  while (cur?.parent_lesson_id && !guard.has(cur.parent_lesson_id)) {
-    guard.add(cur.parent_lesson_id);
-    const p = byId.get(cur.parent_lesson_id);
-    if (!p) break;
-    crumbs.unshift(p);
-    cur = p;
-  }
-  const children = lessons.filter((l) => l.parent_lesson_id === activeLesson.id).sort((a, b) => a.position - b.position);
+  const crumbs = parentsOf(lessons, activeLesson.id);
+  const children = childrenOf(lessons, activeLesson.id);
 
   return (
     <article className="mx-auto w-full max-w-[880px] px-5 py-8 sm:px-8 md:py-10 xl:px-10">
@@ -593,33 +408,6 @@ function SopBody({ item, lessons, activeLesson, onPick }: {
         </div>
       )}
     </article>
-  );
-}
-
-/* SOP — right rail: sub-pages + on-this-page */
-function SopRightRail({ lessons, activeLesson, onPick, containerRef, scanKey }: {
-  lessons: Lesson[]; activeLesson: Lesson; onPick: (id: string) => void;
-  containerRef: React.RefObject<HTMLElement | null>; scanKey: string;
-}) {
-  const children = lessons.filter((l) => l.parent_lesson_id === activeLesson.id).sort((a, b) => a.position - b.position);
-  return (
-    <div className="px-4 py-6">
-      {children.length > 0 && (
-        <div className="mb-4">
-          <div className="px-1.5 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--sh-ink-3)]">Sub-pages</div>
-          <ul>
-            {children.map((c) => (
-              <li key={c.id}>
-                <button onClick={() => onPick(c.id)} className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[12px] text-[var(--sh-ink-2)] hover:bg-[var(--sh-hair-3)]">
-                  <span>{c.icon || '📄'}</span><span className="truncate">{c.title}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <OnThisPage containerRef={containerRef} scanKey={scanKey} />
-    </div>
   );
 }
 
@@ -758,134 +546,5 @@ function PostBody({ item, assignment }: { item: ItemFull; assignment: Assignment
         </div>
       )}
     </article>
-  );
-}
-
-/* ================================================================== */
-/* Course left rail — chapters                                         */
-/* ================================================================== */
-
-function LessonRail({ lessons, completedSet, activeLessonId, onPick }: {
-  lessons: Lesson[]; completedSet: Set<string>; activeLessonId: string | null; onPick: (id: string) => void;
-}) {
-  const doneCount = lessons.filter((l) => completedSet.has(l.id)).length;
-  const pct = lessons.length ? Math.round((doneCount / lessons.length) * 100) : 0;
-  return (
-    <div className="px-3 py-4">
-      <div className="flex items-center justify-between px-1.5 pb-2">
-        <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--sh-ink-3)]">Chapters</span>
-        <span className="text-[10.5px] tabular-nums text-[var(--sh-ink-3)]">{doneCount}/{lessons.length}</span>
-      </div>
-      <div className="mx-1.5 mb-2 h-1 overflow-hidden rounded-full bg-[var(--sh-hair)]">
-        <div className="h-full rounded-full bg-[var(--sh-ink)]" style={{ width: `${pct}%` }} />
-      </div>
-      <ul>
-        {lessons.map((lesson, i) => {
-          const done = completedSet.has(lesson.id);
-          const active = activeLessonId === lesson.id;
-          return (
-            <li key={lesson.id}>
-              <button onClick={() => onPick(lesson.id)}
-                className={`flex w-full items-start gap-2 rounded-md px-2 py-2 text-left transition ${active ? 'bg-[var(--sh-hair-3)] text-[var(--sh-ink)]' : 'text-[var(--sh-ink-2)] hover:bg-[var(--sh-hair-3)]'}`}>
-                <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-semibold ${done ? 'bg-emerald-500 text-white' : active ? 'bg-[var(--sh-ink)] text-[var(--sidebar)]' : 'bg-[var(--sh-hair)] text-[var(--sh-ink-3)]'}`}>
-                  {done ? '✓' : i + 1}
-                </span>
-                <span className="flex-1 text-[12.5px] leading-snug">{lesson.title}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-}
-
-/* ================================================================== */
-/* Right rail — on-this-page heading outline                           */
-/* ================================================================== */
-
-interface Heading { id: string; text: string; level: number; }
-
-function slugifyHeading(text: string, i: number) {
-  const base = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 48);
-  return `sec-${i}-${base || 'section'}`;
-}
-
-function OnThisPage({ containerRef, scanKey }: { containerRef: React.RefObject<HTMLElement | null>; scanKey: string }) {
-  const [headings, setHeadings] = useState<Heading[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-
-  useEffect(() => {
-    const root = containerRef.current;
-    if (!root) return;
-    let raf = 0;
-    const scan = () => {
-      // Historical headings belong only to the Changes view, never the live outline.
-      const nodes = Array.from(root.querySelectorAll<HTMLElement>('h1, h2, h3'))
-        .filter((node) => !node.closest('[data-document-history]'));
-      const next: Heading[] = nodes
-        .map((n, i) => {
-          const text = (n.textContent || '').trim();
-          if (!n.id) n.id = slugifyHeading(text, i);
-          return { id: n.id, text, level: Number(n.tagName[1]) };
-        })
-        .filter((h) => h.text);
-      setHeadings((prev) => (prev.length === next.length && prev.every((p, i) => p.id === next[i].id && p.text === next[i].text) ? prev : next));
-    };
-    scan();
-    const mo = new MutationObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(scan); });
-    mo.observe(root, { childList: true, subtree: true, characterData: true });
-    return () => { mo.disconnect(); cancelAnimationFrame(raf); };
-  }, [containerRef, scanKey]);
-
-  useEffect(() => {
-    const root = containerRef.current;
-    if (!root || headings.length === 0) return;
-    const onScroll = () => {
-      const rootTop = root.getBoundingClientRect().top;
-      let current = headings[0].id;
-      for (const h of headings) {
-        const el = document.getElementById(h.id);
-        if (!el) continue;
-        if (el.getBoundingClientRect().top - rootTop <= 88) current = h.id;
-        else break;
-      }
-      setActiveId(current);
-    };
-    onScroll();
-    root.addEventListener('scroll', onScroll, { passive: true });
-    return () => root.removeEventListener('scroll', onScroll);
-  }, [containerRef, headings]);
-
-  function jumpTo(id: string) {
-    const root = containerRef.current;
-    const el = document.getElementById(id);
-    if (!root || !el) return;
-    const top = el.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop - 16;
-    root.scrollTo({ top, behavior: 'smooth' });
-    setActiveId(id);
-  }
-
-  return (
-    <div className="px-3 py-4">
-      <div className="px-1.5 pb-2 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--sh-ink-3)]">On this page</div>
-      {headings.length === 0 ? (
-        <p className="px-1.5 py-2 text-[11.5px] leading-snug text-[var(--sh-ink-3)]">No sections on this page.</p>
-      ) : (
-        <ul className="border-l border-[var(--sh-hair)]">
-          {headings.map((h) => {
-            const active = activeId === h.id;
-            return (
-              <li key={h.id}>
-                <button onClick={() => jumpTo(h.id)} style={{ paddingLeft: `${(h.level - 1) * 12 + 12}px` }}
-                  className={`-ml-px block w-full border-l py-2 pr-2 text-left text-[12px] leading-snug transition ${active ? 'border-[var(--sh-ink)] font-semibold text-[var(--sh-ink)]' : 'border-transparent text-[var(--sh-ink-3)] hover:border-[var(--sh-hair)] hover:text-[var(--sh-ink)]'}`}>
-                  {h.text}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
   );
 }

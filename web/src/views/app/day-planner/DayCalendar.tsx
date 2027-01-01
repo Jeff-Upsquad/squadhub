@@ -58,6 +58,8 @@ interface Props {
   // Hover-opened hosts (e.g. the rail calendar peek) use it to suppress their
   // hover-close timer so the panel isn't yanked away mid-drag.
   onInteractChange?: (active: boolean) => void;
+  /** The desktop planner draws its own header above the grid. */
+  hideHead?: boolean;
 }
 
 function addDays(dateStr: string, n: number): string {
@@ -172,7 +174,7 @@ function groupAllDayPlans(plans: any[]): Array<{ key: string; label: string; ite
   return [...map.values()].sort((a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label));
 }
 
-export default function DayCalendar({ date, today, onDateChange, keyboard = false, toolbar, onInteractChange }: Props) {
+export default function DayCalendar({ date, today, onDateChange, keyboard = false, toolbar, onInteractChange, hideHead = false }: Props) {
   const { data: plans = [], isLoading } = useDayPlans(date);
   const schedule = useScheduleTaskOnDay();
   const unschedule = useUnscheduleTask();
@@ -690,6 +692,7 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
   return (
     <div className="dp-calendar" ref={calRef}>
       {/* Top bar — day title + segmented prev / Today / next */}
+      {!hideHead && (
       <div className="dp-cal-head">
         <div className="dp-cal-title">
           <h2>
@@ -765,12 +768,13 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
           </div>
         </div>
       </div>
+      )}
 
       {/* All-day strip — sticky under the header so date-only tasks stay
           visible while the hour grid scrolls. Timezone sits in the gutter. */}
       <div className="dp-col-head">
         <div className="dp-allday-label">
-          <span>All-day</span>
+          <span>All day</span>
           <span className="dp-gmt" title={tzLabel()}>{tzLabel('short')}</span>
         </div>
         <div
@@ -972,7 +976,8 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
           const isGroup = p.kind === 'group_block';
           const groupName = p.container?.name ?? 'Group';
           // Compact (single-line) layout for blocks too short to stack title + time.
-          const size = renderDur < 30 ? 'xs' : renderDur < 45 ? 'sm' : undefined;
+          const size = renderDur < 30 ? 'xs' : renderDur < 45 ? 'sm' : renderDur < 75 ? 'md' : undefined;
+          const isNow = isToday && nowMinute >= renderStart && nowMinute < renderStart + renderDur;
           const blockTitle = isGroup ? `Grouped tasks under ${groupName}` : p.task?.title ?? 'Task';
           return (
             <div
@@ -985,11 +990,12 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
               data-priority={!isGroup && !isWorkBlock ? p.task?.priority ?? undefined : undefined}
               data-virtual={isVirtual ? 'true' : undefined}
               data-size={size}
+              data-now={isNow || undefined}
               style={{
                 top,
                 height,
-                left: `calc(64px + ${p.col} * (100% - 80px) / ${p.cols})`,
-                width: `calc((100% - 80px) / ${p.cols} - 4px)`,
+                left: `calc(var(--dp-lane, 64px) + ${p.col} * (100% - var(--dp-inset, 80px)) / ${p.cols})`,
+                width: `calc((100% - var(--dp-inset, 80px)) / ${p.cols} - 4px)`,
                 right: 'auto',
                 ...(isWorkBlock ? ({ '--dp-accent': wbColor } as React.CSSProperties) : {}),
               }}
@@ -1145,8 +1151,8 @@ export default function DayCalendar({ date, today, onDateChange, keyboard = fals
               style={{
                 top,
                 height,
-                left: `calc(64px + ${p.col} * (100% - 80px) / ${p.cols})`,
-                width: `calc((100% - 80px) / ${p.cols} - 4px)`,
+                left: `calc(var(--dp-lane, 64px) + ${p.col} * (100% - var(--dp-inset, 80px)) / ${p.cols})`,
+                width: `calc((100% - var(--dp-inset, 80px)) / ${p.cols} - 4px)`,
                 right: 'auto',
                 ...(isWorkBlock ? ({ '--dp-accent': wbColor } as React.CSSProperties) : {}),
               }}

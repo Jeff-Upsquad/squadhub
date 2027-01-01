@@ -20,14 +20,15 @@ export interface Activity {
   plannerTasks?: Activity[];
 }
 export const KINDS: { kind: ActivityKind; label: string; color: string }[] = [
-  { kind: 'work', label: 'Work', color: '#4bc88d' },
-  { kind: 'break', label: 'Break', color: '#eeb85a' },
-  { kind: 'overtime', label: 'Overtime', color: '#ef8b70' },
-  { kind: 'day_plan', label: 'Day planner', color: '#38bdf8' },
-  { kind: 'block', label: 'Time blocks', color: '#ad92ed' },
-  { kind: 'task', label: 'Tasks', color: '#71a7ee' },
-  { kind: 'no_work', label: 'No work', color: '#9b9fab' },
+  { kind: 'work', label: 'Work', color: '#3FBF7F' },
+  { kind: 'break', label: 'Break', color: '#E9B44C' },
+  { kind: 'overtime', label: 'Overtime', color: '#F0795B' },
+  { kind: 'block', label: 'Time blocks', color: '#A48BF0' },
+  { kind: 'task', label: 'Tasks', color: '#6E9DF2' },
+  { kind: 'day_plan', label: 'Planned', color: '#5AB4E8' },
+  { kind: 'no_work', label: 'No work', color: '#8A8A8A' },
 ];
+export const kindOf = (kind: ActivityKind) => KINDS.find(k => k.kind === kind)!;
 // Attendance dates and office timing are defined in IST throughout SquadHub.
 export const TIME_ZONE = 'Asia/Kolkata';
 const IST_MS = 330 * 60000;
@@ -44,6 +45,24 @@ export function dateLabel(stamp: number, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat('en-US', { ...options, timeZone: TIME_ZONE }).format(stamp);
 }
 export function clock(stamp: number) { return dateLabel(stamp, { hour: 'numeric', minute: '2-digit' }); }
+/** "9:20", for places where the time of day is already clear. */
+export function clockShort(stamp: number) { return clock(stamp).replace(/\s?[AP]M$/, ''); }
+/** "9:20 – 10:45 AM"; the first AM/PM is left out when both are the same. */
+export function timeRange(start: number, end: number, live = false) {
+  if (live) return `${clockShort(start)} – now`;
+  const same = clock(start).slice(-2) === clock(end).slice(-2);
+  return `${same ? clockShort(start) : clock(start)} – ${clock(end)}`;
+}
+/** "Friday, 1 January", with the year when it is not this one. */
+export function dayTitle(key: string, now: number) {
+  const at = dayStart(key), year = key.slice(0, 4);
+  return `${dateLabel(at, { weekday: 'long' })}, ${Number(key.slice(8))} ${dateLabel(at, { month: 'long' })}${year === dayKey(now).slice(0, 4) ? '' : ` ${year}`}`;
+}
+/** "28 Dec – 3 Jan 2027" */
+export function weekTitle(first: string, last: string) {
+  const short = (key: string) => `${Number(key.slice(8))} ${dateLabel(dayStart(key), { month: 'short' })}`;
+  return `${short(first)} – ${short(last)} ${last.slice(0, 4)}`;
+}
 export function duration(seconds: number) {
   const mins = Math.floor(Math.max(0, seconds) / 60);
   return mins >= 60 ? `${Math.floor(mins / 60)}h${mins % 60 ? ` ${mins % 60}m` : ''}` : mins ? `${mins}m` : seconds > 0 ? '<1m' : '0m';
@@ -82,7 +101,7 @@ export function taskActivities(entries: TaskTimeEntry[]): Activity[] {
   return entries.filter(e => e.duration_seconds > 0).map(e => ({
     id: `entry:${e.id}`, entryId: e.id, kind: e.source === 'work_block' ? 'block' : 'task',
     title: e.task?.title || 'Archived task', start: Date.parse(e.started_at), end: Date.parse(e.stopped_at),
-    seconds: e.duration_seconds, taskId: e.task_id, project: [e.task?.space?.name, e.task?.list?.name].filter(Boolean).join(' / '),
+    seconds: e.duration_seconds, taskId: e.task_id, project: [e.task?.space?.name, e.task?.list?.name].filter(Boolean).join(' › '),
     note: e.note, source: e.source === 'manual' ? 'Manually logged' : e.source === 'work_block' ? 'Time block timer' : 'Task timer',
     isManual: e.source === 'manual', children: e.children,
   }));
@@ -230,4 +249,39 @@ export function layoutActivities(events: Activity[], minimumDuration = 0) {
   }
   flush();
   return positioned;
+}
+
+export const HOUR_PX = 64;
+const FOLD_PX = 46;
+export type DayScale = ReturnType<typeof dayScale>;
+/** Vertical positions for a day where runs of two or more empty hours fold into one row. */
+export function dayScale(openHours: Set<number>) {
+  const parts: { from: number; to: number; folded: boolean; top: number }[] = [];
+  let height = 8;
+  for (let hour = 0; hour < 24;) {
+    const open = openHours.has(hour);
+    let to = hour + 1;
+    while (to < 24 && openHours.has(to) === open) to++;
+    const folded = !open && to - hour >= 2;
+    parts.push({ from: hour, to, folded, top: height });
+    height += folded ? FOLD_PX : (to - hour) * HOUR_PX;
+    hour = to;
+  }
+  const size = (part: typeof parts[number]) => (part.folded ? FOLD_PX : (part.to - part.from) * HOUR_PX);
+  /** Pixels from the top for a minute of the day. */
+  const y = (minute: number) => {
+    const part = parts.find(p => minute <= p.to * 60) ?? parts[parts.length - 1];
+    return part.top + (minute - part.from * 60) / ((part.to - part.from) * 60) * size(part);
+  };
+  /** The reverse of `y`. */
+  const minuteAt = (top: number) => {
+    const part = [...parts].reverse().find(p => top >= p.top) ?? parts[0];
+    const minute = part.from * 60 + (top - part.top) / size(part) * (part.to - part.from) * 60;
+    return Math.max(0, Math.min(1440, minute));
+  };
+  return {
+    height: height + 8, y, minuteAt,
+    hours: parts.filter(p => !p.folded).flatMap(p => Array.from({ length: p.to - p.from }, (_, i) => ({ hour: p.from + i, top: p.top + i * HOUR_PX }))),
+    folds: parts.filter(p => p.folded),
+  };
 }

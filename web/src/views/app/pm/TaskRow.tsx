@@ -8,13 +8,13 @@ import { useAuthStore } from '../../../stores/authStore';
 import { useUpdateTask } from '../../../hooks/useTasks';
 import { useFocusTask } from '../../../hooks/useDayPlanner';
 import { useTaskTypes } from '../../../hooks/useTaskTypes';
-import { useActiveWorkBlockRun, useStopWorkBlockRun, useRecordWorkBlockCompletion } from '../../../hooks/useWorkBlocks';
-import { useParallelTimers } from '../../../hooks/useParallelTimers';
+import { useActiveWorkBlockRun, useRecordWorkBlockCompletion } from '../../../hooks/useWorkBlocks';
+import { TaskTimerButton, useTaskTimer } from './useTaskTimer';
 import { useActiveGroupRun, useRecordGroupRunCompletion } from '../../../hooks/useGroupRuns';
 import { isTaskFocused, isTaskCompleted } from '../../../lib/taskGrouping';
 import { hasFutureWorkDate, overviewDay } from '../../../lib/taskOverviewTiles';
 import { formatTracked } from '../../../lib/formatDuration';
-import { avatarColor, initialOf, formatWhen, nextQuickDate, statusIsComplete } from './taskHelpers';
+import { avatarColor, initialOf, formatWhen, nextQuickDate, shortWhen, statusIsComplete } from './taskHelpers';
 import AssigneePicker from './AssigneePicker';
 import NoAssigneeCompleteDialog from './NoAssigneeCompleteDialog';
 import IncompleteItemsDialog from './IncompleteItemsDialog';
@@ -35,7 +35,9 @@ import FocusStarButton from '../../../components/pm/FocusStarButton';
 import TaskRelationshipsButton from '../../../components/pm/TaskRelationshipsButton';
 import { TaskSnoozeButton } from './TaskSnooze';
 import { getTaskStatusDef, type ListViewColumnId } from '@squadhub/shared';
-import { DEFAULT_VISIBLE_IDS, gridTemplateFor } from '../../../lib/columns';
+import { DEFAULT_VISIBLE_IDS, gridTemplateFor, sheetTemplateFor, sheetTimerIndex } from '../../../lib/columns';
+import { QIcon } from '../../../components/qx';
+import { useSheetLook } from './listLook';
 import { isPlaceholderStatus } from '../../../lib/stageWorkflow';
 
 const DEFAULT_VISIBLE_COLUMNS: ListViewColumnId[] = DEFAULT_VISIBLE_IDS;
@@ -71,67 +73,30 @@ export default function TaskRow({
 }) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const futureWork = task.work_date && hasFutureWorkDate(task, timeZone, overviewDay(new Date().toISOString(), timeZone)!);
-  const { activeTaskId, setActiveTask, selectedTasks, toggleTaskSelection, fadingTaskIds, markFading, unmarkFading, timers } = usePMStore();
+  const { activeTaskId, setActiveTask, selectedTasks, toggleTaskSelection, fadingTaskIds, markFading, unmarkFading } = usePMStore();
   const focusTask = useFocusTask();
+  const sheet = useSheetLook();
   const { data: activeWB } = useActiveWorkBlockRun();
-  const stopWBRun = useStopWorkBlockRun();
-  const { requestStartTimer, stopTimer } = useParallelTimers();
-  // Per-row timer indicator: live ticking elapsed for whichever timer this row
-  // owns (a running parallel per-task timer OR a work-block run on this task).
-  // Updates once per second only when a relevant timer is active.
-  const rowTimer = timers.find((t) => t.taskId === task.id) || null;
-  const isPerTaskTimer = !!rowTimer;
   const isWorkBlockRun = activeWB?.task.id === task.id && !activeWB?.run.ended_at;
-  const isTiming = isPerTaskTimer || isWorkBlockRun;
-  const [tickElapsed, setTickElapsed] = useState(0);
-  useEffect(() => {
-    if (!isTiming) { setTickElapsed(0); return; }
-    const startMs = isPerTaskTimer
-      ? (rowTimer?.startedAt ?? Date.now())
-      : new Date(activeWB!.run.started_at).getTime();
-    const tick = () => setTickElapsed(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [isTiming, isPerTaskTimer, rowTimer?.startedAt, activeWB?.run.started_at]);
   const isFocused = isTaskFocused(task);
   const effectiveListId = listId || (task as any).list_id || task.list?.id || null;
   const updateTask = useUpdateTask(effectiveListId);
+  const timer = useTaskTimer(task, effectiveListId);
+  const { isTiming, elapsed: tickElapsed, taskType: resolvedTaskType } = timer;
   const currentTypeId = task?.task_type_id || undefined;
   const { data: taskTypesList } = useTaskTypes({
     listId: effectiveListId || undefined,
     includeIds: currentTypeId ? [currentTypeId] : undefined,
   });
-  const resolvedTaskType = (task as any).task_type
-    || taskTypesList?.find((t) => t.id === task.task_type_id)
-    || null;
   const isWorkBlock = resolvedTaskType?.key === 'work_block';
   const [expanded, setExpanded] = useState(false);
 
   const loggedSeconds = task.time_tracked || 0;
   const trackedText = loggedSeconds > 0 ? (formatTracked(loggedSeconds) || '<1m') : isTiming ? '0m' : null;
 
-  const onTimerClick = async (e: React.MouseEvent) => {
+  const onTimerClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (isWorkBlockRun && activeWB) {
-      try {
-        await stopWBRun.mutateAsync({ run_id: activeWB.run.id, task_id: task.id });
-      } catch (err) {
-        console.error('Failed to stop work-block run:', err);
-      }
-      return;
-    }
-    if (isPerTaskTimer) {
-      await stopTimer(task.id);
-      return;
-    }
-    await requestStartTimer({
-      taskId: task.id,
-      taskTitle: task.title,
-      listId: effectiveListId || '',
-      baseTracked: task.time_tracked || 0,
-      isWorkBlock,
-    });
+    void (isTiming ? timer.stop() : timer.start());
   };
 
   // Track in-flight quick-date values so rapid clicks read the most recent sent
@@ -179,6 +144,8 @@ export default function TaskRow({
   const priorityMeta = PRIORITY_META[priority];
   const workWhen = formatWhen(task.work_date);
   const dueWhen = formatWhen(task.due_date);
+  // The roomy look has narrow date columns: the day only, colour marks overdue.
+  const whenText = (text: string) => (sheet ? shortWhen(text) : text);
   const assignees = task.assignees || [];
   const tags = ((task as any).tags || []) as { id: string; name: string; color?: string | null }[];
   const visibleTags = tags.slice(0, 2);
@@ -298,7 +265,7 @@ export default function TaskRow({
 
   const visibleColumns: ListViewColumnId[] = columns ?? DEFAULT_VISIBLE_COLUMNS;
   const rowGridStyle: CSSProperties = {
-    gridTemplateColumns: gridTemplateFor(visibleColumns),
+    gridTemplateColumns: sheet ? sheetTemplateFor(visibleColumns) : gridTemplateFor(visibleColumns),
     ...(depth > 0 ? { paddingLeft: 20 + depth * 22 } : null),
   };
 
@@ -360,7 +327,7 @@ export default function TaskRow({
       title={canEdit ? 'Set work date' : undefined}
     >
       <span className="lv-cell-value lv-date-text">
-        {task.work_date ? workWhen.text : '—'}
+        {task.work_date ? whenText(workWhen.text) : '—'}
       </span>
       {canEdit && (
         <button
@@ -396,7 +363,7 @@ export default function TaskRow({
       title={canEdit ? 'Set due date' : undefined}
     >
       <span className={`${dueValueClass} lv-date-text`}>
-        {task.due_date ? dueWhen.text : '—'}
+        {task.due_date ? whenText(dueWhen.text) : '—'}
       </span>
       {canEdit && (
         <button
@@ -448,26 +415,6 @@ export default function TaskRow({
   const currentStatus: SpaceStatus | null =
     statuses.find((s) => s.name === statusCategory || s.id === (task as any).status_id) ?? null;
   const startWhen = formatWhen(task.start_date);
-
-  const startRowTimer = () =>
-    requestStartTimer({
-      taskId: task.id,
-      taskTitle: task.title,
-      listId: effectiveListId || '',
-      baseTracked: task.time_tracked || 0,
-      isWorkBlock,
-    });
-  const stopRowTimer = async () => {
-    if (isWorkBlockRun && activeWB) {
-      try {
-        await stopWBRun.mutateAsync({ run_id: activeWB.run.id, task_id: task.id });
-      } catch (err) {
-        console.error('Failed to stop work-block run:', err);
-      }
-      return;
-    }
-    await stopTimer(task.id);
-  };
 
   const renderStatusCell = () => {
     const catalogDef = !currentStatus ? getTaskStatusDef(statusCategory) : null;
@@ -619,7 +566,7 @@ export default function TaskRow({
     >
       <span className="lv-cell-value lv-tracked-value">
         <span title="Time logged">{trackedText ?? '—'}</span>
-        {isTiming && <span title="Timer running">+{fmtClock(tickElapsed)}</span>}
+        {isTiming && !sheet && <span title="Timer running">+{fmtClock(tickElapsed)}</span>}
       </span>
     </div>
   );
@@ -724,6 +671,12 @@ export default function TaskRow({
     );
   };
 
+  const timerCell = (
+    <span className="pw1">
+      {canEdit && <TaskTimerButton timer={timer} />}
+    </span>
+  );
+
   return (
     <>
       <div
@@ -747,7 +700,7 @@ export default function TaskRow({
           setActiveTask(task.id);
         }}
         onTransitionEnd={handleRowTransitionEnd}
-        className={`lv-row${hasLocation ? ' lv-row--loc' : ''}`}
+        className={`lv-row${hasLocation && !sheet ? ' lv-row--loc' : ''}`}
         data-active={isActive}
         data-selected={isSelected}
         data-done={displayDone}
@@ -787,7 +740,7 @@ export default function TaskRow({
             </button>
           )}
           <div className="flex items-center gap-1.5 min-w-0">
-            {hasSubtasks && (
+            {hasSubtasks && !sheet && (
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); setExpanded(v => !v); }}
@@ -841,7 +794,15 @@ export default function TaskRow({
               />
             )}
             <span className="lv-title">{task.title}</span>
-            {hasSubtasks && (
+            {hasSubtasks && sheet && (
+              <button
+                type="button" className="su" title={expanded ? 'Hide subtasks' : 'Show subtasks'} aria-expanded={expanded}
+                onClick={(e) => { e.stopPropagation(); setExpanded((v) => !v); }}
+              >
+                <QIcon n="right" s={12} w={2.6} />{task.subtasks!.filter(isTaskCompleted).length}/{task.subtasks!.length}
+              </button>
+            )}
+            {hasSubtasks && !sheet && (
               <span
                 onClick={(e) => { e.stopPropagation(); setExpanded(v => !v); }}
                 className="shrink-0 text-[10.5px] font-semibold tabular-nums text-[color:var(--sh-ink-4)] hover:text-[color:var(--sh-ink)] cursor-pointer rounded-full px-1.5 py-0.5 bg-[var(--sh-hair-3)] hover:bg-[var(--sh-hair-2)] transition"
@@ -870,7 +831,7 @@ export default function TaskRow({
                 <path d="M21 13v1a4 4 0 0 1-4 4H3" />
               </svg>
             )}
-            {isTiming && (
+            {isTiming && !sheet && (
               <span
                 className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums shrink-0"
                 style={{
@@ -894,7 +855,7 @@ export default function TaskRow({
                 {fmtClock(tickElapsed)}
               </span>
             )}
-            {trackedText && (
+            {trackedText && !(sheet && visibleColumns.includes('tracked')) && (
               <span
                 className="lv-tracked"
                 title={`Time logged: ${trackedText}`}
@@ -912,7 +873,7 @@ export default function TaskRow({
             <GoalTaskFlag taskId={task.id} />
             <TaskRelationshipsButton task={task} canEdit={canEdit} />
             {canEdit && !isDone && <TaskSnoozeButton task={task} className="lv-timer-btn task-snooze-row-button" />}
-            {canEdit && (
+            {canEdit && !sheet && (
               <button
                 type="button"
                 className="lv-timer-btn"
@@ -935,7 +896,8 @@ export default function TaskRow({
                 )}
               </button>
             )}
-            {visibleTags.map((t) => (
+            {sheet && visibleTags.map((t) => <span key={t.id} className="lb el" title={t.name}>{t.name}</span>)}
+            {!sheet && visibleTags.map((t) => (
               <span
                 key={t.id}
                 className="inline-flex max-w-[110px] shrink-0 items-center gap-1 truncate rounded-full px-1.5 py-px text-[10px] font-medium leading-4"
@@ -963,16 +925,20 @@ export default function TaskRow({
               </span>
             )}
           </div>
-          <TaskLocation task={task} />
+          {!sheet && <TaskLocation task={task} />}
         </div>
 
         {/* Field columns — order + visibility controlled per view (Fields menu) */}
-        {visibleColumns.map((id) => (
-          <span key={id} style={{ display: 'contents' }}>{renderColumnCell(id)}</span>
+        {visibleColumns.map((id, i) => (
+          <span key={id} style={{ display: 'contents' }}>
+            {sheet && i === sheetTimerIndex(visibleColumns) && timerCell}
+            {renderColumnCell(id)}
+          </span>
         ))}
+        {sheet && sheetTimerIndex(visibleColumns) === visibleColumns.length && timerCell}
 
         {/* More button (6th column) */}
-        <div className="lv-cell--more relative">
+        <div className={sheet ? 'lv-cell--more' : 'lv-cell--more relative'} data-last={sheet && visibleColumns[visibleColumns.length - 1] !== 'assignee' ? 'timer' : undefined}>
           <button
             type="button"
             className="lv-more-btn"
@@ -1160,8 +1126,8 @@ export default function TaskRow({
           canLog={canEdit}
           isRunning={isTiming}
           runningSeconds={tickElapsed}
-          onStartTimer={canEdit ? () => void startRowTimer() : undefined}
-          onStopTimer={canEdit ? () => void stopRowTimer() : undefined}
+          onStartTimer={canEdit ? () => void timer.start() : undefined}
+          onStopTimer={canEdit ? () => void timer.stop() : undefined}
           onClose={() => setLogTimeAnchor(null)}
         />
       )}
