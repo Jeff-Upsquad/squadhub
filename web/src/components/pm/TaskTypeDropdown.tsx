@@ -448,6 +448,8 @@ export interface TaskTypeDropdownProps {
   onChange: (type: TaskType) => void;
   className?: string;
   trigger?: React.ReactNode;
+  /** Wraps the open list, so a redesigned window can give it its own look. */
+  layerClassName?: string;
   placeholder?: string;
   filterKeys?: string[];
   align?: 'left' | 'right';
@@ -466,6 +468,7 @@ export default function TaskTypeDropdown({
   onChange,
   className = '',
   trigger,
+  layerClassName,
   placeholder = 'Select type',
   filterKeys,
   align = 'left',
@@ -679,7 +682,7 @@ export default function TaskTypeDropdown({
       )}
 
       {open && typeof document !== 'undefined' && createPortal(
-        <>
+        <div className={layerClassName}>
           <div
             className="fixed inset-0"
             style={{ zIndex: 9998 }}
@@ -688,7 +691,7 @@ export default function TaskTypeDropdown({
 
           <div
             ref={popRef}
-            className="flex flex-col rounded-xl border overflow-hidden animate-in fade-in-0 zoom-in-95 duration-100"
+            className="gw-skin flex flex-col rounded-xl border overflow-hidden animate-in fade-in-0 zoom-in-95 duration-100"
             style={popStyle}
             onKeyDown={handleKeyDown}
           >
@@ -871,7 +874,7 @@ export default function TaskTypeDropdown({
               <span className="text-[9.5px]">Use ↑↓ to navigate, ↵ to pick</span>
             </div>
           </div>
-        </>,
+        </div>,
         document.body
       )}
     </>

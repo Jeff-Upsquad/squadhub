@@ -138,8 +138,17 @@ export default function ListPickerCombobox({
     const onMouseDown = (e: MouseEvent) => {
       if (!containerRef.current?.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setOpen(false);
+    };
     window.addEventListener('mousedown', onMouseDown);
-    return () => window.removeEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKey, true);
+    };
   }, [open]);
 
   // Focus search when opened
@@ -213,7 +222,7 @@ export default function ListPickerCombobox({
       {open && (
         <div
           ref={popupRef}
-          className={`${anchorRect ? 'fixed flex flex-col' : 'absolute left-0 top-full mt-1 w-[340px]'} z-[100] overflow-hidden rounded-xl border shadow-xl`}
+          className={`${anchorRect ? 'fixed flex flex-col' : 'absolute left-0 top-full mt-1 w-[340px]'} lp-pop z-[100] overflow-hidden rounded-xl border shadow-xl`}
           style={{ borderColor: 'var(--sh-hair)', background: 'var(--surface)', ...(anchorRect ? placement : {}) }}
           onMouseDown={(e) => e.stopPropagation()}
         >

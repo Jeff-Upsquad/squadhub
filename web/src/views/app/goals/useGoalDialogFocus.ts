@@ -13,9 +13,9 @@ export function useGoalDialogFocus(ref: RefObject<HTMLDivElement | null>) {
     if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
     const key = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
-      const dialogs = document.querySelectorAll('.gl-modal-panel, .gl-detail[role="dialog"], .gl-detail-page');
+      const dialogs = document.querySelectorAll('.gw-win, .gl-detail[role="dialog"], .gl-detail-page');
       if (dialogs[dialogs.length - 1] !== panel) return;
-      if (!panel.classList.contains('gl-modal-panel') && (usePMStore.getState().activeTaskId || usePMStore.getState().peekTaskId)) return;
+      if (!panel.classList.contains('gw-win') && (usePMStore.getState().activeTaskId || usePMStore.getState().peekTaskId)) return;
       // Date pickers and property menus are portaled beside their dialog.
       const surfaces = [panel, ...document.querySelectorAll('.gl-pop, .dp-panel, .nt-menu')];
       const controls = surfaces.flatMap((surface) => Array.from(surface.querySelectorAll<HTMLElement>(FOCUSABLE)))

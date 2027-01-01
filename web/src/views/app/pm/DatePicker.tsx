@@ -72,6 +72,7 @@ export default function DatePicker({
   quickOptions,
   footer,
   dialogLabel = 'Pick a date',
+  range,
 }: {
   anchorRect: DOMRect | null;
   value: string | null;
@@ -82,6 +83,8 @@ export default function DatePicker({
   quickOptions?: (select: (date: Date, withTime: boolean) => void) => ReactNode;
   footer?: ReactNode;
   dialogLabel?: string;
+  /** Shades the days between these two YYYY-MM-DD dates. */
+  range?: [string | null, string | null];
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const hasQuickOptions = !!quickOptions;
@@ -332,6 +335,9 @@ export default function DatePicker({
           const inMonth = d.getMonth() === viewMonth;
           const isToday = sameDay(d, today);
           const isSelected = selected != null && sameDay(d, selected);
+          const key = range ? serializeDate(d) : '';
+          const isEdge = !!range && (key === range[0] || key === range[1]);
+          const inRange = !!range?.[0] && !!range[1] && key > range[0] && key < range[1];
           return (
             <button
               type="button"
@@ -339,7 +345,8 @@ export default function DatePicker({
               className="dp-day"
               data-in-month={inMonth}
               data-today={isToday}
-              data-selected={isSelected}
+              data-selected={isSelected || isEdge}
+              data-range={inRange || undefined}
               onClick={() => pickDay(d)}
             >
               {d.getDate()}

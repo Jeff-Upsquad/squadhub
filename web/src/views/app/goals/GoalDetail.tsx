@@ -24,7 +24,7 @@ import '../../../styles/screens/goals-panel.css';
 function somethingAbove() {
   const st = usePMStore.getState();
   if (st.activeTaskId || st.peekTaskId) return true;
-  if (document.querySelector('.gl-pop, .gl-modal, .dp-panel, .nt-menu')) return true;
+  if (document.querySelector('.gl-pop, .qx-win, .dp-panel, .nt-menu')) return true;
   const el = document.activeElement as HTMLElement | null;
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 }

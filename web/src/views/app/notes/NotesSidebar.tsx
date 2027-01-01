@@ -16,6 +16,7 @@ import type { NoteTreeItem } from './types';
 import ShareModal from './ShareModal';
 import '../../../styles/screens/rail.css';
 import '../../../styles/screens/docs.css';
+import { askConfirm } from '../../../components/qx/ask';
 
 /** Share, rename and delete, opened under the page's own row. */
 function RowMenu({ onShare, onRename, onDelete }: {
@@ -137,9 +138,9 @@ function NoteRow({
         <RowMenu
           onShare={() => { setMenuOpen(false); setShareOpen(true); }}
           onRename={() => { setMenuOpen(false); setRenaming(true); }}
-          onDelete={() => {
+          onDelete={async () => {
             setMenuOpen(false);
-            if (window.confirm(`Delete "${note.title}" and its sub-pages? You can restore it from Trash.`)) {
+            if (await askConfirm({ title: `Delete “${note.title || 'Untitled'}” and its sub-pages?`, body: 'You can restore it from Trash.' })) {
               del.mutate(note.id);
               if (isActive) setActiveNote(null);
             }

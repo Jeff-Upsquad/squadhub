@@ -28,6 +28,7 @@ import ConvertToTaskModal from '../views/app/pm/ConvertToTaskModal';
 import { DEEP_LINK_EVENT, useDeepLinkStore } from '../lib/deepLinks';
 import type { SavedDraft } from '../stores/draftTaskStore';
 import ToastContainer from '../components/Toast';
+import { AskHost } from '../components/qx/ask';
 import { useWorkBlockNotifier } from '../hooks/useWorkBlockNotifier';
 import DraftTasksWidget from '../components/DraftTasksWidget';
 import GlobalQuickCreateFab from '../components/GlobalQuickCreateFab';
@@ -1340,6 +1341,7 @@ export default function MainLayout() {
           supportUnread={supportUnread}
           onLogout={logout}
         />
+        <AskHost />
         <ToastContainer />
       </>
     );
@@ -1613,6 +1615,7 @@ export default function MainLayout() {
         <GroupRunDetailPanel />
         <GlobalMeetingPanel />
       <HuddleDock />
+        <AskHost />
         <ToastContainer />
         {/* No <FeatureTipOverlay /> here on purpose: the admin-authored tips are
             anchored to desktop chrome (rail, sidebar, tab strip) that doesn't
@@ -1651,6 +1654,7 @@ export default function MainLayout() {
           supportUnread={supportUnread}
           onLogout={logout}
         />
+        <AskHost />
         <ToastContainer />
       </>
     );
@@ -2155,6 +2159,7 @@ export default function MainLayout() {
       <GlobalQuickCreateFab onNewTask={() => setShowCreateTaskModal(true)} />
 
       {/* Toast notifications */}
+      <AskHost />
       <ToastContainer />
 
       {/* Admin-triggered Feature Tips (coachmarks / "what's new" cards) */}

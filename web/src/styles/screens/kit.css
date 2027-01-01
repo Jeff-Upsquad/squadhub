@@ -44,7 +44,7 @@
 .qx .mt { padding:9px 12px 5px; font-size:12px; line-height:16px; font-weight:600; color:var(--dim); }
 .qx .mi { display:flex; align-items:center; gap:11px; width:100%; min-height:36px; padding:6px 12px; border-radius:12px; font-size:13.5px; font-weight:500; }
 .qx .mi:hover { background:var(--tile); }
-.qx .mi>span:first-child { flex:1; }
+.qx .mi>span:first-child:not(.av) { flex:1; }
 .qx .mi>svg:first-child { color:var(--dim); }
 .qx .mi.r { color:var(--red); }
 .qx .mi.r svg { color:inherit!important; }

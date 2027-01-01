@@ -12,6 +12,7 @@ import { noteColor } from './noteColor';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import DocPage from './DocPage';
 import { useAuthStore } from '../../../stores/authStore';
+import { askValue } from '../../../components/qx/ask';
 
 function useBreadcrumbs(noteId: string): NoteTreeItem[] {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace?.id);
@@ -203,9 +204,9 @@ function PageInner({ note, desk = false, focus = false, onToggleFocus = () => {}
     apply({ title: v }, { tree: true });
   };
 
-  const onIcon = () => {
+  const onIcon = async () => {
     if (!editable) return;
-    const next = window.prompt('Page icon (emoji)', note.icon || '📄');
+    const next = await askValue({ title: 'Page icon', value: note.icon || '📄', placeholder: 'An emoji', allowEmpty: true });
     if (next === null) return;
     apply({ icon: next.trim() || null }, { tree: true });
   };

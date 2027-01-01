@@ -4,11 +4,28 @@ import { getTaskStatusCategory, type Goal, type GoalTask, type Task } from '@squ
 import api from '../../../services/api';
 import { useWorkspaceStore } from '../../../stores/workspaceStore';
 import { useMyTasks, useTask } from '../../../hooks/useTasks';
-import GoalIcon, { ProgressRing, WavingFlag } from './GoalIcons';
-import { GoalModal } from './GoalCreateDialog';
+import { flag, QIcon } from '../../../components/qx';
+import QWindow, { QWindowHead } from '../../../components/qx/QWindow';
 import { useGoalActions, useGoalsData } from './goalsApi';
 import { useGoalsUI } from './goalsStore';
 import { STATUS_META, taskPath } from './goalUtils';
+
+type LinkState = 'add' | 'on' | 'auto';
+/** The Link / Linked / Auto-included pill, shared by every picker here. */
+const stateProps = (k: LinkState) => ({ className: 'gw-st', 'data-k': k });
+function StateText({ k, add, on, busy }: { k: LinkState; add: string; on: string; busy?: string | false }) {
+  if (busy) return <>{busy}</>;
+  if (k === 'auto') return <>Auto-included</>;
+  return k === 'on' ? <><QIcon n="check" s={14} w={2.6} />{on}</> : <><QIcon n="plus" s={14} w={2.3} />{add}</>;
+}
+
+function FindField({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+  return (
+    <label className="gw-in"><QIcon n="search" s={16} w={2} />
+      <input type="text" autoFocus placeholder={placeholder} aria-label={placeholder.replace('…', '')} value={value} onChange={(e) => onChange(e.target.value)} />
+    </label>
+  );
+}
 
 interface SearchHit {
   id: string;
@@ -158,82 +175,51 @@ export function LinkTasksDialog({ goal, onClose }: { goal: Goal; onClose: () => 
   }
 
   return (
-    <GoalModal onClose={onClose} className="gl-palette" labelledBy="gl-link-title">
-      <h2 id="gl-link-title" className="gl-sr">Link tasks to {goal.name}</h2>
-      <label className="gl-palette-search">
-        <GoalIcon name="search" size={18} />
+    <QWindow label={`Link tasks to ${goal.name}`} width={640} className="gw-l" onClose={onClose}>
+      <div className="gw-q">
+        <QIcon n="search" s={18} w={2} />
         <input
-          autoFocus
+          type="text" autoFocus aria-label="Search tasks" placeholder="Search tasks across your workspace…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search tasks across your workspace…"
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(results.length - 1, a + 1)); }
             if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(0, a - 1)); }
             if (e.key === 'Enter' && results[active]) { e.preventDefault(); void toggle(results[active]); }
           }}
         />
-        {search.isFetching && <span className="gl-spinner" aria-label="Searching" />}
-        <kbd className="gl-kbd">esc</kbd>
-      </label>
-      <div className="gl-palette-meta">
-        <span>{query ? 'Results' : 'Your open tasks'}</span>
-        <span className="gl-palette-count"><WavingFlag size={13} still color="var(--gc)" />{goal.task_count} linked to this goal</span>
+        {search.isFetching && <span className="gw-sp" role="status" aria-label="Searching" />}
+        <button type="button" className="gw-k" title="Close" onClick={onClose}>esc</button>
       </div>
-      <div className="gl-palette-list" ref={listRef}>
+      <div className="gw-m"><b>{query ? 'Results' : 'Your open tasks'}</b><span>{goal.task_count} linked to this goal</span></div>
+      <div className="gw-ls" data-n={flag(!results.length)} ref={listRef}>
         {results.map((t, i) => {
           const link = linked.get(t.id);
-          const viaSource = link && !link.direct;
+          const k: LinkState = !link ? 'add' : link.direct ? 'on' : 'auto';
           return (
             <button
-              key={t.id}
-              type="button"
-              data-index={i}
-              className="gl-palette-row"
-              data-active={i === active || undefined}
-              data-linked={!!link || undefined}
-              onMouseMove={() => setActive(i)}
-              onClick={() => void toggle(t)}
-              disabled={viaSource}
+              key={t.id} type="button" data-index={i} className="gw-r"
+              data-a={flag(i === active)} data-d={flag(t.completed)}
+              title={k === 'auto' ? 'Counted through a folder or list' : undefined}
+              onMouseMove={() => setActive(i)} onClick={() => void toggle(t)} disabled={k === 'auto'}
             >
-              <span className="gl-task-dot" data-done={t.completed || undefined} />
-              <span className="gl-palette-text">
-                <strong>{t.title}</strong>
-                <small>{taskPath(t)}{t.parent_task_id ? ' · subtask' : ''}</small>
-              </span>
-              {viaSource ? (
-                <span className="gl-palette-state">Auto-included</span>
-              ) : busy.has(t.id) ? (
-                <span className="gl-spinner" />
-              ) : link ? (
-                <span className="gl-palette-state gl-palette-on"><GoalIcon name="check" size={13} strokeWidth={2.4} />Linked</span>
-              ) : (
-                <span className="gl-palette-state gl-palette-add"><GoalIcon name="plus" size={13} strokeWidth={2.2} />Link</span>
-              )}
+              <span><b className="el">{t.title}</b><small className="el">{taskPath(t)}{t.parent_task_id ? ' · subtask' : ''}</small></span>
+              {busy.has(t.id) ? <span className="gw-sp" /> : <span {...stateProps(k)}><StateText k={k} add="Link" on="Linked" /></span>}
             </button>
           );
         })}
         {query && !search.isFetching && search.data && !results.length && (
-          <div className="gl-palette-empty">
-            <GoalIcon name="search" size={22} />
-            <strong>No tasks match “{query}”</strong>
-            <span>Only tasks you and the goal’s creator can open are searchable.</span>
-          </div>
+          <div className="gw-em"><b>No tasks match “{query}”</b>Only tasks you and the goal’s creator can open are searchable.</div>
         )}
         {!query && !results.length && (
-          <div className="gl-palette-empty">
-            <GoalIcon name="sparkle" size={22} />
-            <strong>Find the work that moves this goal</strong>
-            <span>Type to search every task you have access to — including subtasks.</span>
-          </div>
+          <div className="gw-em"><b>Find the work that moves this goal</b>Type to search every task you have access to, including subtasks.</div>
         )}
       </div>
-      <footer className="gl-palette-foot">
-        <span><kbd className="gl-kbd">↑</kbd><kbd className="gl-kbd">↓</kbd> move</span>
-        <span><kbd className="gl-kbd">↵</kbd> link / unlink</span>
-        <button type="button" className="gl-btn gl-btn-primary gl-btn-sm" onClick={onClose}>Done</button>
+      <footer className="gw-f">
+        <span><i className="gw-k">↑</i><i className="gw-k">↓</i>move<i className="sp" /><i className="gw-k">↵</i>link / unlink</span>
+        <button type="button" className="pi k" onClick={onClose}>Done</button>
       </footer>
-    </GoalModal>
+    </QWindow>
   );
 }
 
@@ -267,54 +253,35 @@ export function PickGoalDialog({ taskId, onClose }: { taskId: string; onClose: (
   }
 
   return (
-    <GoalModal onClose={onClose} className="gl-pick" labelledBy="gl-pick-title">
-      <header className="gl-pick-head">
-        <span className="gl-flag-tile"><WavingFlag size={22} /></span>
-        <div>
-          <h2 id="gl-pick-title">Add to a goal</h2>
-          <p>{task?.title || 'Loading task…'}</p>
-        </div>
-        <button type="button" className="gl-icon-btn" onClick={onClose} aria-label="Close"><GoalIcon name="close" size={18} /></button>
-      </header>
-      <label className="gl-pop-search gl-pick-search">
-        <GoalIcon name="search" size={15} />
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a goal…" />
-      </label>
-      <div className="gl-pick-list">
+    <QWindow label="Add to a goal" width={560} onClose={onClose}>
+      <QWindowHead title="Add to a goal" onClose={onClose}
+        sub={<p className="gw-sub r"><QIcon n="task" s={16} /><span className="el">{task?.title || 'Loading task…'}</span></p>} />
+      <FindField value={q} onChange={setQ} placeholder="Find a goal…" />
+      <div className="gw-li">
         {goals.map((g) => {
           const project = data.projects.find((p) => p.id === g.project_id);
           const link = g.tasks.find((t) => t.id === taskId);
+          const k: LinkState = !link ? 'add' : link.direct ? 'on' : 'auto';
           return (
-            <div key={g.id} className="gl-pick-row" style={{ '--gc': project?.color } as React.CSSProperties} data-linked={!!link || undefined}>
-              <ProgressRing progress={g.progress} size={34} stroke={3.5} color="var(--gc)" done={g.status === 'achieved'}>
-                {g.status === 'achieved' ? <GoalIcon name="check" size={13} strokeWidth={2.6} /> : <small>{g.progress}</small>}
-              </ProgressRing>
-              <button type="button" className="gl-pick-text" onClick={() => { onClose(); openGoal(g.id); }}>
-                <strong>{g.name}</strong>
-                <small><i style={{ background: project?.color }} />{project?.name} · {STATUS_META[g.status].label}</small>
+            <div key={g.id} className="gw-i">
+              <strong>{g.progress}%</strong>
+              <button type="button" className="gw-go" title="Open goal" onClick={() => { onClose(); openGoal(g.id); }}>
+                <b className="el">{g.name}</b>
+                <small><u style={{ background: project?.color }} />{project?.name} · {STATUS_META[g.status].label}</small>
               </button>
-              <button type="button" className={`gl-btn gl-btn-sm ${link ? 'gl-btn-linked' : ''}`}
-                disabled={busy === g.id || (!!link && !link.direct) || (!link && !task)} onClick={() => void toggle(g)}>
-                {link && !link.direct ? 'Auto-included' : link ? <><GoalIcon name="check" size={13} strokeWidth={2.4} />Added</> : busy === g.id ? 'Adding…' : <><GoalIcon name="plus" size={13} />Add</>}
+              <button type="button" {...stateProps(k)} disabled={busy === g.id || k === 'auto' || (!link && !task)} onClick={() => void toggle(g)}>
+                <StateText k={k} add="Add" on="Added" busy={busy === g.id && !link && 'Adding…'} />
               </button>
             </div>
           );
         })}
-        {!goals.length && (
-          <div className="gl-palette-empty">
-            <WavingFlag size={26} />
-            <strong>{q ? 'No goals match' : 'No goals yet'}</strong>
-            <span>Create one and this task will be linked to it.</span>
-          </div>
-        )}
+        {!goals.length && <div className="gw-n"><b>{q ? 'No goals match' : 'No goals yet'}</b>Create one and this task will be linked to it.</div>}
       </div>
-      <footer className="gl-pick-foot">
-        <button type="button" className="gl-btn gl-btn-ghost" onClick={() => { onClose(); startCreate({ taskIds: [taskId] }); }}>
-          <GoalIcon name="plus" size={14} />New goal with this task
-        </button>
-        <button type="button" className="gl-btn gl-btn-primary gl-btn-sm" onClick={onClose}>Done</button>
+      <footer className="gw-f" style={{ marginTop: 14 }}>
+        <span><button type="button" className="gw-tx" onClick={() => { onClose(); startCreate({ taskIds: [taskId] }); }}><QIcon n="plus" s={16} w={2} />New goal with this task</button></span>
+        <button type="button" className="pi k" onClick={onClose}>Done</button>
       </footer>
-    </GoalModal>
+    </QWindow>
   );
 }
 
@@ -343,73 +310,57 @@ export function SourceDialog({ goal, onClose, preselect }: {
   if (goal) {
     const items = (containers.data || []).filter((c) => !needle || `${c.name} ${c.path}`.toLowerCase().includes(needle));
     return (
-      <GoalModal onClose={onClose} className="gl-pick" labelledBy="gl-src-title">
-        <header className="gl-pick-head">
-          <span className="gl-flag-tile"><GoalIcon name="folder" size={20} /></span>
-          <div>
-            <h2 id="gl-src-title">Auto-include a folder or list</h2>
-            <p>Every task inside counts toward this goal — including tasks added later.</p>
-          </div>
-          <button type="button" className="gl-icon-btn" onClick={onClose} aria-label="Close"><GoalIcon name="close" size={18} /></button>
-        </header>
-        <label className="gl-pop-search gl-pick-search">
-          <GoalIcon name="search" size={15} />
-          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a folder or list…" />
-        </label>
-        <div className="gl-pick-list">
-          {containers.isLoading && <div className="gl-pick-loading"><span className="gl-spinner" /></div>}
+      <QWindow label="Auto-include a folder or list" width={560} onClose={onClose}>
+        <QWindowHead title="Auto-include a folder or list" onClose={onClose}
+          sub={<p className="gw-sub">Every task inside counts toward this goal — including tasks added later.</p>} />
+        <FindField value={q} onChange={setQ} placeholder="Find a folder or list…" />
+        <div className="gw-li">
+          {containers.isLoading && <div className="gw-n"><span className="gw-sp" role="status" aria-label="Loading" /></div>}
           {items.map((c) => {
             const on = goal.sources.some((s) => s.resource_type === c.type && s.resource_id === c.id);
             return (
-              <div key={c.type + c.id} className="gl-pick-row">
-                <span className="gl-src-icon"><GoalIcon name={c.type === 'folder' ? 'folder' : 'list'} size={16} /></span>
-                <span className="gl-pick-text"><strong>{c.name}</strong><small>{c.path} · {c.type}</small></span>
-                <button type="button" className={`gl-btn gl-btn-sm ${on ? 'gl-btn-linked' : ''}`} disabled={on || busy === c.id}
+              <div key={c.type + c.id} className="gw-i">
+                <span className="gw-g"><QIcon n={c.type === 'folder' ? 'folder' : 'list'} s={17} /></span>
+                <div><b className="el">{c.name}</b><small>{c.path} · {c.type}</small></div>
+                <button type="button" {...stateProps(on ? 'on' : 'add')} disabled={on || busy === c.id}
                   onClick={async () => { setBusy(c.id); try { await actions.addSource(goal.id, { resource_type: c.type, resource_id: c.id }); } catch { /* toasted */ } finally { setBusy(null); } }}>
-                  {on ? <><GoalIcon name="check" size={13} strokeWidth={2.4} />Included</> : busy === c.id ? 'Adding…' : 'Include'}
+                  <StateText k={on ? 'on' : 'add'} add="Include" on="Included" busy={busy === c.id && !on && 'Adding…'} />
                 </button>
               </div>
             );
           })}
-          {!containers.isLoading && !items.length && <div className="gl-palette-empty"><strong>Nothing matches</strong></div>}
+          {!containers.isLoading && !items.length && <div className="gw-n"><b>Nothing matches</b></div>}
         </div>
-      </GoalModal>
+      </QWindow>
     );
   }
 
   // …or choosing a goal for a container (from folder/list settings).
   const goals = data.goals.filter((g) => !needle || g.name.toLowerCase().includes(needle));
   return (
-    <GoalModal onClose={onClose} className="gl-pick" labelledBy="gl-src-title">
-      <header className="gl-pick-head">
-        <span className="gl-flag-tile"><WavingFlag size={22} /></span>
-        <div>
-          <h2 id="gl-src-title">Count “{preselect?.name}” toward a goal</h2>
-          <p>All of its tasks — now and later — will be part of the goal you pick.</p>
-        </div>
-        <button type="button" className="gl-icon-btn" onClick={onClose} aria-label="Close"><GoalIcon name="close" size={18} /></button>
-      </header>
-      <label className="gl-pop-search gl-pick-search">
-        <GoalIcon name="search" size={15} />
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a goal…" />
-      </label>
-      <div className="gl-pick-list">
+    <QWindow label={`Count “${preselect?.name}” toward a goal`} width={560} onClose={onClose}>
+      <QWindowHead title={`Count “${preselect?.name}” toward a goal`} onClose={onClose}
+        sub={<p className="gw-sub">All of its tasks — now and later — will be part of the goal you pick.</p>} />
+      <FindField value={q} onChange={setQ} placeholder="Find a goal…" />
+      <div className="gw-li">
         {goals.map((g) => {
           const project = data.projects.find((p) => p.id === g.project_id);
           const on = g.sources.some((s) => s.resource_type === preselect?.type && s.resource_id === preselect?.id);
           return (
-            <div key={g.id} className="gl-pick-row" style={{ '--gc': project?.color } as React.CSSProperties}>
-              <ProgressRing progress={g.progress} size={34} stroke={3.5} color="var(--gc)"><small>{g.progress}</small></ProgressRing>
-              <span className="gl-pick-text"><strong>{g.name}</strong><small><i style={{ background: project?.color }} />{project?.name}</small></span>
-              <button type="button" className={`gl-btn gl-btn-sm ${on ? 'gl-btn-linked' : ''}`} disabled={on || busy === g.id}
+            <div key={g.id} className="gw-i">
+              <strong>{g.progress}%</strong>
+              <div><b className="el">{g.name}</b><small><u style={{ background: project?.color }} />{project?.name}</small></div>
+              <button type="button" {...stateProps(on ? 'on' : 'add')} disabled={on || busy === g.id}
                 onClick={async () => { if (!preselect) return; setBusy(g.id); try { await actions.addSource(g.id, { resource_type: preselect.type, resource_id: preselect.id }); } catch { /* toasted */ } finally { setBusy(null); } }}>
-                {on ? <><GoalIcon name="check" size={13} strokeWidth={2.4} />Included</> : busy === g.id ? 'Adding…' : 'Include'}
+                <StateText k={on ? 'on' : 'add'} add="Include" on="Included" busy={busy === g.id && !on && 'Adding…'} />
               </button>
             </div>
           );
         })}
-        {!goals.length && <div className="gl-palette-empty"><strong>No goals yet</strong><span>Create a goal in Goals first.</span></div>}
+        {!goals.length && (q
+          ? <div className="gw-n"><b>No goals match</b></div>
+          : <div className="gw-n"><b>No goals yet</b>Create a goal in Goals first.</div>)}
       </div>
-    </GoalModal>
+    </QWindow>
   );
 }

@@ -4,7 +4,10 @@ import { useWorkspaceStore } from '../../../stores/workspaceStore';
 import { useWorkspaceMembers } from '../../../hooks/useWorkspaceMembers';
 import GoalIcon, { AvatarStack, ProgressRing, SegmentBar, WavingFlag, type MemberLike } from './GoalIcons';
 import { Popover, PriorityBadge, StatusPill, useAnchor } from './GoalFields';
-import { ColorSwatches, GoalModal } from './GoalCreateDialog';
+import { QIcon } from '../../../components/qx';
+import QWindow, { QWindowHead } from '../../../components/qx/QWindow';
+import { askConfirm } from '../../../components/qx/ask';
+import { ProjectBox } from './GoalCreateDialog';
 import GoalsDesktop from './GoalsDesktop';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { useGoalActions, useGoalsData } from './goalsApi';
@@ -153,7 +156,8 @@ export default function GoalsView() {
           onNewProject={() => setEditProject('new')} onEditProject={setEditProject}
           notice={isLoading ? <div className="no">Loading goals…</div> : error ? (
             <div className="no"><b>Goals couldn’t load</b>Check your connection and try again.<button type="button" className="pi" onClick={() => void refetch()}>Try again</button></div>
-          ) : empty ? <div className="gl-root"><EmptyHero onCreate={() => startCreate({})} /></div> : null}
+          ) : null}
+          onFirstGoal={empty ? () => startCreate({}) : undefined}
         />
         {projectDialog}
       </>
@@ -231,7 +235,7 @@ export default function GoalsView() {
             <button type="button" className="gl-btn" onClick={() => void refetch()}>Try again</button>
           </div>
         ) : empty ? (
-          <EmptyHero onCreate={() => startCreate({})} />
+          <div className="qx"><EmptyHero onCreate={() => startCreate({})} /></div>
         ) : (
           <>
             {groups.map((group, gi) => {
@@ -377,7 +381,7 @@ function GoalCard({ goal: g, project, memberById, index, onOpen }: {
             <button type="button" className="gl-pop-item" onClick={() => { menu.close(); window.open(goalTabUrl(g.id), '_blank', 'noopener'); }}><GoalIcon name="external" size={14} />Open in new tab</button>
             <button type="button" className="gl-pop-item gl-danger" onClick={() => {
               menu.close();
-              if (window.confirm(`Delete “${g.name}”? Linked tasks stay where they are.`)) void actions.deleteGoal(g.id).catch(() => undefined);
+              void askConfirm({ title: `Delete “${g.name}”?`, body: 'Linked tasks stay where they are.' }).then(async (ok) => { if (ok) await actions.deleteGoal(g.id); }).catch(() => undefined);
             }}><GoalIcon name="trash" size={14} />Delete goal</button>
           </div>
         </Popover>
@@ -432,61 +436,43 @@ function ProjectDialog({ project, count, onClose }: { project: GoalProject | nul
     } catch { /* toasted */ } finally { setBusy(false); }
   };
   return (
-    <GoalModal onClose={onClose} className="gl-project-dialog" labelledBy="gl-project-title">
-      <form onSubmit={save} style={{ '--gc': color } as CSSProperties}>
-        <header className="gl-create-head">
-          <span className="gl-flag-tile"><GoalIcon name="folder" size={22} /></span>
-          <div>
-            <h2 id="gl-project-title">{project ? 'Edit project' : 'New project'}</h2>
-            <p>Projects group related goals together.</p>
-          </div>
-          <button type="button" className="gl-icon-btn" onClick={onClose} aria-label="Close"><GoalIcon name="close" size={18} /></button>
-        </header>
-        <div className="gl-newproject">
-          <div className="gl-newproject-row">
-            <span className="gl-dot gl-dot-lg" style={{ background: color }} />
-            <input autoFocus value={name} maxLength={160} placeholder="Project name" onChange={(e) => setName(e.target.value)} />
-          </div>
-          <ColorSwatches value={color} onChange={setColor} />
-        </div>
-        <footer className="gl-create-foot">
-          {project && (confirm ? (
-            <span className="gl-hint gl-danger-text">
-              Delete it and its {count} goal{count === 1 ? '' : 's'}?
-              <button type="button" className="gl-btn gl-btn-sm gl-btn-danger" onClick={() => { onClose(); void actions.deleteProject(project.id).catch(() => undefined); }}>Delete</button>
-            </span>
-          ) : (
-            <button type="button" className="gl-text-btn gl-danger" onClick={() => setConfirm(true)}><GoalIcon name="trash" size={13} />Delete project</button>
-          ))}
-          <span className="gl-grow" />
-          <button type="button" className="gl-btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="gl-btn gl-btn-primary" disabled={busy || !name.trim()}>{project ? 'Save' : 'Create & add a goal'}</button>
-        </footer>
+    <QWindow label={project ? 'Edit project' : 'New project'} width={520} onClose={onClose}>
+      <form onSubmit={save}>
+        <QWindowHead title={project ? 'Edit project' : 'New project'} gap={12} onClose={onClose}
+          sub={<p className="gw-sub">Projects group related goals together.</p>} />
+        <ProjectBox flush name={name} color={color} placeholder="Project name" onName={setName} onColor={setColor} />
+        {project && confirm ? (
+          <footer className="gw-f">
+            <span className="gw-q1">Delete it and its {count} goal{count === 1 ? '' : 's'}?</span>
+            <button type="button" className="pi" onClick={() => setConfirm(false)}>Cancel</button>
+            <button type="button" className="pi gw-rd" onClick={() => { onClose(); void actions.deleteProject(project.id).catch(() => undefined); }}>Delete</button>
+          </footer>
+        ) : (
+          <footer className="gw-f">
+            <span>{project && <button type="button" className="gw-tx r" onClick={() => setConfirm(true)}><QIcon n="trash" s={16} />Delete project</button>}</span>
+            <button type="button" className="pi" onClick={onClose}>Cancel</button>
+            <button type="submit" className="pi k" disabled={busy || !name.trim()}>{project ? 'Save' : 'Create & add a goal'}</button>
+          </footer>
+        )}
       </form>
-    </GoalModal>
+    </QWindow>
   );
 }
 
-function EmptyHero({ onCreate }: { onCreate: () => void }) {
+/** The first visit: what goals are for, and how to start. */
+export function EmptyHero({ onCreate }: { onCreate: () => void }) {
   return (
-    <div className="gl-hero-empty">
-      <svg className="gl-hero-empty-art" viewBox="0 0 360 170" aria-hidden="true">
-        <path d="M0 160 L92 70 L140 112 L206 34 L290 128 L330 96 L360 124 L360 170 L0 170Z" fill="var(--gl-mtn-back)" />
-        <path d="M0 170 L70 118 L118 146 L196 82 L262 140 L320 120 L360 150 L360 170Z" fill="var(--gl-mtn-front)" />
-        <path d="M206 34 L206 4" stroke="var(--sh-ink-3)" strokeWidth="2.4" strokeLinecap="round" />
-        <path d="M207 5c8-4 15 3 24-1v14c-9 4-16-3-24 1z" fill="#ff6b4a">
-          <animate attributeName="d" dur="2.4s" repeatCount="indefinite" values="M207 5c8-4 15 3 24-1v14c-9 4-16-3 -24 1z;M207 5c8 3 15-4 24 1v14c-9-4-16 3 -24-1z;M207 5c8-4 15 3 24-1v14c-9 4-16-3 -24 1z" />
-        </path>
-        <path d="M60 150 C120 140 150 120 200 40" fill="none" stroke="var(--sh-ink-4)" strokeWidth="1.6" strokeDasharray="3 6" strokeLinecap="round" />
-      </svg>
-      <h2>Every big win starts as a goal</h2>
-      <p>Create a goal, link tasks from any list, and lay them out on a timeline. Progress fills in as the work gets done — and the goal is achieved when the last task is.</p>
-      <div className="gl-hero-empty-steps">
-        <span><b>1</b>Create a project &amp; goal</span>
-        <span><b>2</b>Link tasks from anywhere</span>
-        <span><b>3</b>Plan them on the timeline</span>
+    <>
+      <section className="em2">
+        <h2>Every big win starts as a goal</h2>
+        <p>Create a goal, link tasks from any list, and lay them out on a timeline. Progress fills in as the work gets done, and the goal is achieved when the last task is.</p>
+        <button type="button" className="pi" onClick={onCreate}><QIcon n="plus" s={18} w={2} />Create your first goal</button>
+      </section>
+      <div className="em3">
+        <div><b>1</b><span>Create a project and goal</span></div>
+        <div><b>2</b><span>Link tasks from anywhere</span></div>
+        <div><b>3</b><span>Plan them on the timeline</span></div>
       </div>
-      <button type="button" className="gl-btn gl-btn-primary gl-btn-lg" onClick={onCreate}><GoalIcon name="plus" size={16} />Create your first goal</button>
-    </div>
+    </>
   );
 }

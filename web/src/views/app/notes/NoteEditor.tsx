@@ -35,6 +35,7 @@ import { SlashCommand } from './extensions/SlashCommand';
 import type { SlashAction, SlashRun } from './components/slashItems';
 import BubbleToolbar from './components/BubbleToolbar';
 import UrlPasteChooser, { type UrlPasteKind } from './components/UrlPasteChooser';
+import { askValue } from '../../../components/qx/ask';
 
 const lowlight = createLowlight(common);
 
@@ -137,10 +138,11 @@ export default function NoteEditor({ noteId, initialContent, editable, workspace
       return;
     }
     if (action === 'embed' || action === 'bookmark') {
-      const url = window.prompt(action === 'embed' ? 'Embed URL (YouTube, Vimeo, SquadClips…)' : 'Bookmark URL');
-      if (!url) return;
-      if (action === 'embed') ed.chain().focus().setEmbed({ url }).run();
-      else ed.chain().focus().setBookmark({ url }).run();
+      void askValue({ title: action === 'embed' ? 'Embed URL' : 'Bookmark URL', placeholder: action === 'embed' ? 'YouTube, Vimeo, SquadClips…' : 'https://' }).then((url) => {
+        if (!url || ed.isDestroyed) return;
+        if (action === 'embed') ed.chain().focus().setEmbed({ url }).run();
+        else ed.chain().focus().setBookmark({ url }).run();
+      });
       return;
     }
     // image / video / audio / file → open the file picker
