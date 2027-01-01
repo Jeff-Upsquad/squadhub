@@ -47,9 +47,25 @@ function noteSnippet(content: unknown): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, 160);
 }
 
+// To-do progress for the list view. Undefined when the page has no to-dos.
+function noteTasks(content: unknown): { done: number; total: number } | undefined {
+  let done = 0;
+  let total = 0;
+  const walk = (node: any) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'taskItem') {
+      total += 1;
+      if (node.attrs?.checked) done += 1;
+    }
+    if (Array.isArray(node.content)) node.content.forEach(walk);
+  };
+  walk(content);
+  return total ? { done, total } : undefined;
+}
+
 function toTreeItem(note: any) {
   const { content, ...rest } = note;
-  return { ...rest, snippet: noteSnippet(content) };
+  return { ...rest, snippet: noteSnippet(content), tasks: noteTasks(content) };
 }
 
 // ---- helpers ---------------------------------------------------------------

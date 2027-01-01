@@ -19,7 +19,7 @@ export default function PageLinkView({ node }: NodeViewProps) {
           }
         }}
       >
-        <span className="sh-note-pagelink__icon">{icon || '📄'}</span>
+        <span className="sh-note-pagelink__icon" data-default={!icon || undefined}>{icon || '📄'}</span>
         <span className="sh-note-pagelink__title">{title || 'Untitled'}</span>
       </button>
     </NodeViewWrapper>

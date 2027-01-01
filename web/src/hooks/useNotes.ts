@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../services/api';
 import type {
   Note,
@@ -87,9 +87,11 @@ export function useUpdateNote(workspaceId: string | undefined) {
       const res = await api.patch(`/notes/${vars.id}`, vars.patch);
       return res.data.data as Note;
     },
-    onSuccess: (data) => {
+    onSuccess: (data, { id, patch }) => {
       qc.invalidateQueries({ queryKey: ['notes', 'tree', workspaceId] });
-      qc.setQueryData(['notes', 'note', data.id], data);
+      // Only what changed: the page may be open with edits the server does not have yet.
+      qc.setQueryData<Note>(['notes', 'note', id], (old) => (old
+        ? { ...old, ...patch, updated_at: data.updated_at, last_edited_by: data.last_edited_by } : old));
     },
   });
 }
@@ -203,30 +205,67 @@ export function useMoveNotesFolder(workspaceId: string) {
 
 // ---- autosave --------------------------------------------------------------
 
+export type NoteSaveStatus = 'saved' | 'saving' | 'error';
+
 // Debounced one-way autosave for the open page — mirrors useWhiteboardAutosave.
 // Call save(patch) on every edit (coalesces); flush() persists immediately and
 // runs on unmount so the last edit is never lost. Deliberately does NOT
 // invalidate the note query (that would refetch and clobber local edits).
+// Saves go out one at a time, so an older edit can never land after a newer one.
 export function useNoteAutosave(noteId: string | null) {
+  const qc = useQueryClient();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<NotePatch | null>(null);
+  const sending = useRef(false);
+  const mounted = useRef(true);
+  const edited = useRef(false);
+  const [status, setStatus] = useState<NoteSaveStatus>('saved');
 
   const flush = useCallback(() => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     const patch = pending.current;
-    if (patch && noteId) {
-      pending.current = null;
-      api.patch(`/notes/${noteId}`, patch).catch(() => {});
-    }
-  }, [noteId]);
+    if (!patch || !noteId) return;
+    // The running save picks this up when it finishes. Nothing would after unmount.
+    if (sending.current && mounted.current) return;
+    pending.current = null;
+    sending.current = true;
+    setStatus('saving');
+    api.patch(`/notes/${noteId}`, patch).then((res) => {
+      sending.current = false;
+      const { updated_at, last_edited_by } = (res.data?.data ?? {}) as Partial<Note>;
+      if (updated_at) {
+        qc.setQueryData<Note>(['notes', 'note', noteId], (old) => (old ? { ...old, updated_at, last_edited_by: last_edited_by ?? null } : old));
+        qc.setQueriesData<NoteTreeItem[]>({ queryKey: ['notes', 'tree'] }, (old) =>
+          old?.map((item) => (item.id === noteId ? { ...item, updated_at } : item)));
+      }
+      if (!mounted.current) void qc.invalidateQueries({ queryKey: ['notes', 'tree'] });
+      else if (!pending.current) setStatus('saved');
+      else if (!timer.current) flush();
+    }).catch(() => {
+      sending.current = false;
+      // Keep what was not saved, so the next edit or a retry sends it again.
+      pending.current = { ...patch, ...pending.current };
+      if (mounted.current) setStatus('error');
+    });
+  }, [noteId, qc]);
 
   const save = useCallback((patch: NotePatch) => {
+    edited.current = true;
     pending.current = { ...pending.current, ...patch };
+    setStatus('saving');
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(flush, 1200);
   }, [flush]);
 
-  useEffect(() => () => flush(), [flush]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (pending.current) flush();
+      // Previews in the page list come from the server.
+      else if (edited.current && !sending.current) void qc.invalidateQueries({ queryKey: ['notes', 'tree'] });
+    };
+  }, [flush, qc]);
 
-  return { save, flush };
+  return { save, flush, status };
 }

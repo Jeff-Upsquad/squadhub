@@ -1,186 +1,169 @@
 'use client';
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { useCreateNote, useNotesFolders, useNotesTree } from '@/hooks/useNotes';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useNotesFolders, useNotesTree } from '@/hooks/useNotes';
+import { useAuthStore } from '@/stores/authStore';
 import { useNotesStore } from '@/stores/notesStore';
-import NotesShell from '@/views/app/notes/NotesShell';
-import { readNoteLink } from '@/views/app/notes/noteLink';
-import NotesNav, { type NotesMode } from './NotesNav';
-import NotesPageList, { type NotesSort } from './NotesPageList';
-import NotesTrash from './NotesTrash';
-import './desk.css';
+import NotesFolderDialog, { type FolderAction } from './NotesFolderDialog';
+import NotesIcon from './NotesIcon';
+import { layerOpen } from './NotesLayers';
+import NotesNav, { type NotesAccount } from './NotesNav';
+import NotesNote from './NotesNote';
+import NotesPageList from './NotesPageList';
+import NotesPhone from './NotesPhone';
+import NotesShare from './NotesShare';
+import { groupNotes, indexNotes, SECTION_TITLE, type NotesMode, type NotesSection, type NotesSort } from './notesList';
+import { useNoteActions } from './useNoteActions';
 
 const compactLayout = '(max-width: 860px)';
 const narrowLayout = '(max-width: 1100px)';
 
-function subscribeToLayout(query: string, callback: () => void) {
-  const media = window.matchMedia(query);
+function subscribeToLayout(callback: () => void) {
+  const media = window.matchMedia(compactLayout);
   media.addEventListener('change', callback);
   return () => media.removeEventListener('change', callback);
 }
 
-export default function NotesDesk({
-  workspaceId,
-  workspaceName,
-  workspaces = [],
-  onSelectWorkspace,
-  hubHref = '/app',
-  onSignOut = () => {},
-}: {
-  workspaceId: string;
-  workspaceName?: string;
-  workspaces?: { id: string; name: string }[];
-  onSelectWorkspace?: (id: string) => void;
-  hubHref?: string;
-  onSignOut?: () => void;
-}) {
+export default function NotesDesk({ account }: { account: NotesAccount }) {
+  const { workspaceId } = account;
+  const userId = useAuthStore((state) => state.user?.id);
   const activeNote = useNotesStore((state) => state.activeNoteId);
-  const setActiveNote = useNotesStore((state) => state.setActiveNote);
-  const pushRecent = useNotesStore((state) => state.pushRecent);
-  const { data: pages = [], refetch } = useNotesTree(workspaceId);
-  const create = useCreateNote(workspaceId);
-  const { data: folders = [], refetch: refetchFolders } = useNotesFolders(workspaceId);
+  const tree = useNotesTree(workspaceId);
+  const folderList = useNotesFolders(workspaceId);
+  const pages = useMemo(() => tree.data ?? [], [tree.data]);
+  const index = useMemo(() => indexNotes(pages, folderList.data ?? [], userId), [pages, folderList.data, userId]);
 
-  const compact = useSyncExternalStore(
-    (callback) => subscribeToLayout(compactLayout, callback),
-    () => window.matchMedia(compactLayout).matches,
-    () => false,
-  );
-
-  const [navCollapsed, setNavCollapsed] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia(narrowLayout).matches,
-  );
+  const compact = useSyncExternalStore(subscribeToLayout, () => window.matchMedia(compactLayout).matches, () => false);
+  const [railHidden, setRailHidden] = useState(() => typeof window !== 'undefined' && window.matchMedia(narrowLayout).matches);
+  const [listHidden, setListHidden] = useState(false);
+  const [full, setFull] = useState(false);
   const [mode, setMode] = useState<NotesMode>('all');
   const [folderId, setFolderId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<NotesSort>('updated');
-  const [trashOpen, setTrashOpen] = useState(false);
-  const [focusMode, setFocusMode] = useState(false);
-  // A ?note= deep link (or a note already selected in the store) should land on
-  // that note on phones too; otherwise the list is the entry point. Reading the
-  // URL as well as the store keeps this deterministic even if the workspace
-  // resolves before the URL effect runs.
-  const [mobileList, setMobileList] = useState(() => {
-    if (typeof window === 'undefined') return true;
-    return !useNotesStore.getState().activeNoteId && !readNoteLink(window.location.search, 'note');
+  const [folderAction, setFolderAction] = useState<FolderAction | null>(null);
+  const [sharing, setSharing] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const actions = useNoteActions({
+    workspaceId, pages, notify: setMessage,
+    onShare: (note) => setSharing(note.id),
+    onMove: (note) => setFolderAction({
+      type: 'move', id: note.id, label: note.title || 'Untitled', legacy: true,
+      collectionId: index.collections.find(({ id }) => id === note.folder_id)?.id ?? null,
+    }),
   });
 
-  const showList = !focusMode && (!compact || mobileList || !activeNote);
-  const showEditor = !compact || !showList;
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(''), 4000);
+    return () => clearTimeout(timer);
+  }, [message]);
+
+  useEffect(() => { if (!activeNote) setFull(false); }, [activeNote]);
 
   useEffect(() => {
-    if (!activeNote && focusMode) setFocusMode(false);
-  }, [activeNote, focusMode]);
+    if (!full) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !layerOpen()) setFull(false); };
+    // Before the editor and its menus, so they are still on screen when this looks.
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [full]);
 
   useEffect(() => {
-    if (!focusMode) return;
+    if (compact) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      // Let an open menu or dialog consume Escape first.
-      if (document.querySelector('.sn-pagemenu, [role="dialog"]')) return;
-      setFocusMode(false);
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      setFull(false);
+      setListHidden(false);
+      // The list may only now be mounting.
+      requestAnimationFrame(() => { searchRef.current?.focus(); searchRef.current?.select(); });
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [focusMode]);
+  }, [compact]);
 
-  function open(id: string) {
-    setActiveNote(id);
-    pushRecent(id);
-    setMobileList(false);
-  }
+  const groups = useMemo(() => groupNotes({ pages, index, mode, folderId, query, sort }), [pages, index, mode, folderId, query, sort]);
+  const folder = mode === 'folder' && folderId ? index.folder(folderId) : undefined;
+  const refresh = () => void Promise.all([tree.refetch(), folderList.refetch()]);
+  const show = (next: NotesMode, id: string | null = null) => { setMode(next); setFolderId(id); setQuery(''); setListHidden(false); setFull(false); };
+  const addNote = () => actions.addNote(folder);
 
-  function addPage() {
-    const target = mode === 'folder' ? folderId : null;
-    const folder = folders.find((item) => item.id === target && item.kind === 'folder');
-    create.mutate(
-      { parent_id: folder ? null : target, folder_id: folder?.id, title: 'Untitled' },
-      { onSuccess: (note) => open(note.id) },
-    );
-  }
-
-  function selectMode(next: Exclude<NotesMode, 'folder'>) {
-    setMode(next);
-    setFolderId(null);
-    setQuery('');
-    setMobileList(true);
-  }
-
-  function selectFolder(id: string) {
-    setMode('folder');
-    setFolderId(id);
-    setQuery('');
-    setMobileList(true);
-  }
+  const showRail = railHidden && (
+    <button type="button" className="sn-ib" title="Show sidebar" aria-label="Show sidebar" onClick={() => setRailHidden(false)}><NotesIcon n="sidebar" /></button>
+  );
+  const lead = !full && listHidden && (
+    <>
+      {showRail}
+      <button type="button" className="sn-ib" title="Show notes list" aria-label="Show notes list" onClick={() => setListHidden(false)}><NotesIcon n="showList" s={16} /></button>
+    </>
+  );
 
   return (
-    <div className="sn-desk">
-      <div className="sn-window">
-        {!compact && !focusMode && (
-          <NotesNav
-            workspaceId={workspaceId}
-            workspaceName={workspaceName}
-            workspaces={workspaces}
-            onSelectWorkspace={onSelectWorkspace}
-            pages={pages}
-            mode={mode}
-            folderId={folderId}
-            collapsed={navCollapsed}
-            onToggleCollapsed={() => setNavCollapsed((value) => !value)}
-            onMode={selectMode}
-            onFolder={selectFolder}
-            onTrash={() => setTrashOpen(true)}
-            onReload={() => void Promise.all([refetch(), refetchFolders()])}
-            hubHref={hubHref}
-            onSignOut={onSignOut}
-          />
-        )}
-
-        <div className="sn-main">
-          <div
-            id="squadnotes-page-list"
-            className="sh-notes-pagelist sn-listpane"
-            data-collapsed={!showList}
-            aria-hidden={!showList}
-          >
-            <NotesPageList
-              workspaceId={workspaceId}
-              mode={mode}
-              folderId={folderId}
-              query={query}
-              onQuery={setQuery}
-              sort={sort}
-              onSort={setSort}
-              onNewPage={addPage}
-              onOpenNote={() => setMobileList(false)}
-              onMode={selectMode}
-              onFolder={selectFolder}
-              onTrash={() => setTrashOpen(true)}
+    <>
+      {compact ? (
+        <NotesPhone
+          account={account} pages={pages} index={index} loading={tree.isLoading} failed={tree.isError} actions={actions}
+          sort={sort} onSort={setSort} onRefresh={refresh} onFolderAction={setFolderAction}
+        />
+      ) : (
+        <div className="sn-desk">
+          {!railHidden && !full && (
+            <NotesNav
+              account={account} index={index} mode={mode} folderId={folderId}
+              counts={{ all: pages.length, shared: pages.filter((page) => page.visibility === 'shared').length }}
+              onSection={(section: NotesSection) => show(section)} onFolder={(id) => show('folder', id)} onNewNote={addNote}
+              onFolderAction={setFolderAction} onRefresh={refresh} onHide={() => setRailHidden(true)}
             />
-          </div>
-
-          {showEditor && (
-            <div className="sn-editorpane">
+          )}
+          <div className="sn-main">
+            {!listHidden && !full && (
+              <NotesPageList
+                workspaceId={workspaceId} mode={mode} title={mode === 'folder' ? folder?.label ?? 'Folder' : SECTION_TITLE[mode]}
+                groups={groups} loading={tree.isLoading} failed={tree.isError} query={query} onQuery={setQuery} sort={sort} onSort={setSort}
+                activeId={activeNote} actions={actions} onNewNote={addNote} onRetry={refresh} onHide={() => setListHidden(true)} searchRef={searchRef}
+                canMove={(note) => index.collections.length > 0 && !note.parent_id && actions.isMine(note)
+                  && !folderList.data?.some((item) => item.id === note.folder_id && item.kind === 'folder')}
+                lead={railHidden && (
+                  <>
+                    {showRail}
+                    <button type="button" className="sn-ib" title="New note" aria-label="New note" onClick={addNote}><NotesIcon n="plus" s={16} /></button>
+                  </>
+                )}
+              />
+            )}
+            <main className="sn-pane">
               {activeNote ? (
-                <div className="sn-editor">
-                  <NotesShell desk focus={focusMode} onToggleFocus={() => setFocusMode((value) => !value)} />
-                </div>
+                <NotesNote
+                  key={activeNote} noteId={activeNote} index={index} pages={pages} actions={actions} lead={lead}
+                  wide={listHidden || full} full={full} onToggleFull={() => setFull((value) => !value)}
+                  onPlace={(id) => (id ? show('folder', id) : show('all'))}
+                />
               ) : (
-                <div className="sn-empty">
-                  <span className="sn-empty__mark" aria-hidden="true">S</span>
-                  <h2>Pick up where you left off</h2>
-                  <p>Select a note from the list, or start something new.</p>
-                  <button type="button" className="sn-empty__btn" onClick={addPage} disabled={create.isPending}>
-                    New note
-                  </button>
+                <div className="sn-note">
+                  <div className="sn-bar">{lead}</div>
+                  <div className="sn-gate">
+                    <h2>Pick up where you left off</h2>
+                    <p>Choose a note from the list, or start a new one.</p>
+                    <button type="button" className="sn-big" onClick={addNote}>New note</button>
+                  </div>
                 </div>
               )}
-            </div>
-          )}
+            </main>
+          </div>
         </div>
-      </div>
+      )}
 
-      {trashOpen && <NotesTrash workspaceId={workspaceId} onClose={() => setTrashOpen(false)} />}
-    </div>
+      {folderAction && (
+        <NotesFolderDialog
+          workspaceId={workspaceId} action={folderAction} collections={index.collections} onClose={() => setFolderAction(null)}
+          onCreated={(created) => { if (created.kind === 'folder' && !compact) show('folder', created.id); }}
+        />
+      )}
+      {sharing && <NotesShare noteId={sharing} workspaceId={workspaceId} onClose={() => setSharing(null)} />}
+      {message && <div className="sn-toast" role="alert">{message}</div>}
+    </>
   );
 }

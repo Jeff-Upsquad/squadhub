@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useEditor, EditorContent } from '@tiptap/react';
-import type { Editor } from '@tiptap/core';
+import type { Editor, JSONContent } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { TableKit } from '@tiptap/extension-table';
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight';
@@ -47,6 +47,26 @@ interface Props {
   save: (patch: NotePatch) => void;
   /** Shows the headings here, beside the page, instead of above it. */
   outlineSlot?: HTMLElement | null;
+  /** Shown on an empty line. */
+  placeholder?: string;
+  /** Hands out the editor for controls that live outside it. Null once it is gone. */
+  onReady?: (handle: NoteEditorHandle | null) => void;
+}
+
+/**
+ * What a person wrote, without what the editor adds by itself when a page opens:
+ * block ids and an empty last line. Saving those would mark the page as edited.
+ */
+function written(doc: JSONContent): string {
+  const blocks = [...(doc.content ?? [])];
+  while (blocks.length && blocks[blocks.length - 1].type === 'paragraph' && !blocks[blocks.length - 1].content?.length) blocks.pop();
+  return JSON.stringify(blocks, (key, value) => (key === 'blockId' ? undefined : value));
+}
+
+export interface NoteEditorHandle {
+  editor: Editor;
+  /** Runs the actions that need an upload, a new page or a question. */
+  run: SlashRun;
 }
 
 function acceptFor(action: SlashAction): string {
@@ -56,7 +76,8 @@ function acceptFor(action: SlashAction): string {
   return '';
 }
 
-export default function NoteEditor({ noteId, initialContent, editable, workspaceId, save, outlineSlot }: Props) {
+export default function NoteEditor({ noteId, initialContent, editable, workspaceId, save, outlineSlot, placeholder = "Type '/' for commands…", onReady }: Props) {
+  const editedRef = useRef(false);
   const editorRef = useRef<Editor | null>(null);
   const runRef = useRef<SlashRun>(() => {});
   const pasteRef = useRef<(view: EditorView, event: ClipboardEvent) => boolean>(() => false);
@@ -82,7 +103,7 @@ export default function NoteEditor({ noteId, initialContent, editable, workspace
         Link.configure({ openOnClick: false, autolink: false, HTMLAttributes: { class: 'sh-note-link' } }),
         Placeholder.configure({
           includeChildren: true,
-          placeholder: ({ node }) => (node.type.name === 'heading' ? 'Heading' : "Type '/' for commands…"),
+          placeholder: ({ node }) => (node.type.name === 'heading' ? 'Heading' : placeholder),
         }),
         Highlight.configure({ multicolor: true }),
         Image.configure({ HTMLAttributes: { class: 'sh-note-image' } }),
@@ -116,14 +137,24 @@ export default function NoteEditor({ noteId, initialContent, editable, workspace
           },
         },
       },
-      onUpdate: ({ editor: ed }) => save({ content: ed.getJSON() }),
+      onUpdate: ({ editor: ed, transaction }) => {
+        const content = ed.getJSON();
+        if (!editedRef.current && written(content) === written(transaction.before.toJSON())) return;
+        editedRef.current = true;
+        save({ content });
+      },
     },
     [noteId, editable],
   );
 
+  useEffect(() => { editedRef.current = false; }, [noteId]);
+
   useEffect(() => {
     editorRef.current = editor;
-  }, [editor]);
+    if (!editor || !onReady) return;
+    onReady({ editor, run: (action, ed) => runRef.current(action, ed) });
+    return () => onReady(null);
+  }, [editor, onReady]);
 
   // Slash actions that need React (uploads, sub-page creation, prompts).
   runRef.current = (action, ed) => {

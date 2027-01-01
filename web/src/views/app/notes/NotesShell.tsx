@@ -7,23 +7,9 @@ import '../../../styles/screens/kit.css';
 import '../../../styles/screens/rail.css';
 import '../../../styles/screens/docs.css';
 
-export default function NotesShell({ desk = false, focus = false, onToggleFocus }: {
-  desk?: boolean;
-  focus?: boolean;
-  onToggleFocus?: () => void;
-}) {
+export default function NotesShell() {
   const activeNoteId = useNotesStore((s) => s.activeNoteId);
   const isMobile = useIsMobile();
-
-  if (desk) {
-    return (
-      <div className="sn-shell" data-note-open={activeNoteId ? 'true' : undefined}>
-        {activeNoteId && (
-          <NotePage key={activeNoteId} noteId={activeNoteId} desk focus={focus} onToggleFocus={onToggleFocus} />
-        )}
-      </div>
-    );
-  }
 
   if (!isMobile) {
     return (
