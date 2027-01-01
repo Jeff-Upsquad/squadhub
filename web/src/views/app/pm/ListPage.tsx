@@ -436,7 +436,9 @@ contentType === 'list' && (
           filterable={contentType !== 'whiteboard'}
           layout={contentType === 'list' ? {
             groupOptions: groupOptions,
-            groupBy: listGroupBy, onGroupBy: (v) => setWorkingConfig((c) => ({ ...c, groupBy: v })),
+            groupBy: listGroupBy,
+            onGroupBy: (v) => setWorkingConfig((c) => ({ ...c, groupBy: v, secondaryGroupBy: c.secondaryGroupBy === v ? 'none' : c.secondaryGroupBy })),
+            thenBy: listSecondaryGroup, onThenBy: (v) => setWorkingConfig((c) => ({ ...c, secondaryGroupBy: v })),
             descending: listGroupDir === 'desc', onDescending: (desc) => setWorkingConfig((c) => ({ ...c, groupDir: desc ? 'desc' : 'asc' })),
             sortOptions: SORT_BY_OPTIONS as { value: string; label: string }[],
             sortBy, onSortBy: (v) => setWorkingConfig((c) => ({ ...c, sortBy: v })),

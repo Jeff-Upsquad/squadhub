@@ -89,6 +89,7 @@ export interface PersonalListHeadProps {
   /** Grouping, sorting and fields. Only the list has them. */
   layout: {
     groupOptions: Option[]; groupBy: string; onGroupBy: (v: string) => void;
+    thenBy: string; onThenBy: (v: string) => void;
     descending: boolean; onDescending: (desc: boolean) => void;
     sortOptions: Option[]; sortBy: string; onSortBy: (v: string) => void;
     columns: ListViewColumnState[]; onColumns: (next: ListViewColumnState[]) => void; onArrangeFields: () => void;
@@ -129,6 +130,9 @@ export default function PersonalListHead(p: PersonalListHeadProps) {
                 {layout && (
                   <>
                     <Choices title="Group by" options={layout.groupOptions} value={layout.groupBy} onPick={layout.onGroupBy} />
+                    {layout.groupBy !== 'none' && (
+                      <Choices title="Then group by" options={[{ value: 'none', label: 'None' }, ...layout.groupOptions.filter((o) => o.value !== 'none' && o.value !== layout.groupBy)]} value={layout.thenBy} onPick={layout.onThenBy} />
+                    )}
                     {layout.groupBy !== 'none' && (
                       <Choices
                         title="Group order" options={[{ value: 'asc', label: 'First to last' }, { value: 'desc', label: 'Last to first' }]}
