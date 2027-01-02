@@ -546,6 +546,13 @@ export default function TaskDetailPanel({
   // were truncated while editing; description had a fixed rows={6}. Both now
   // use textareas that expand to fit their full content.
   const titleEditRef = useRef<HTMLTextAreaElement | null>(null);
+  const attachTitleEditor = useCallback((editor: HTMLTextAreaElement | null) => {
+    titleEditRef.current = editor;
+    if (!editor) return;
+    editor.focus();
+    const end = editor.value.length;
+    editor.setSelectionRange(end, end);
+  }, []);
   const descEditRef = useRef<HTMLTextAreaElement | null>(null);
   const autoGrow = useCallback((el: HTMLTextAreaElement | null) => {
     if (!el) return;
@@ -1694,8 +1701,7 @@ export default function TaskDetailPanel({
               <div className="tx-name">
                 {editing === 'title' ? (
                   <textarea
-                    ref={titleEditRef}
-                    autoFocus
+                    ref={attachTitleEditor}
                     rows={1}
                     className="tx-ed tx-tt"
                     aria-label="Task name"

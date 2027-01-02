@@ -9,6 +9,8 @@ import { unified } from './services/workspace';
 import { useUpdater } from './hooks/useUpdater';
 
 const DEFAULT_SHORTCUT = 'CommandOrControl+Shift+T';
+const FULLSCREEN_AT_LAUNCH = 'workspace_fullscreen_at_launch';
+const showFullscreenSetting = unified && /Macintosh/.test(navigator.userAgent);
 
 // Build a Tauri accelerator string from a keydown event. Requires at least one
 // modifier plus a non-modifier key; returns null otherwise (keep listening).
@@ -60,6 +62,9 @@ export default function Settings() {
   const updater = useUpdater(!unified);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [autoLaunch, setAutoLaunch] = useState(false);
+  const [fullscreenAtLaunch, setFullscreenAtLaunch] = useState<boolean | null>(null);
+  const [savingFullscreen, setSavingFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState('');
   const [socketStatus, setSocketStatus] = useState<'connected' | 'disconnected'>('disconnected');
   const [shortcut, setShortcut] = useState(DEFAULT_SHORTCUT);
   const [recording, setRecording] = useState(false);
@@ -79,6 +84,14 @@ export default function Settings() {
       .then((s) => s.get<string>('quick_add_shortcut'))
       .then((saved) => { if (saved) setShortcut(saved); })
       .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!showFullscreenSetting) return;
+    load('settings.json')
+      .then((store) => store.get<boolean>(FULLSCREEN_AT_LAUNCH))
+      .then((saved) => setFullscreenAtLaunch(saved === true))
+      .catch(() => setFullscreenError('Couldn’t load the full-screen setting.'));
   }, []);
 
   useEffect(() => {
@@ -117,6 +130,22 @@ export default function Settings() {
   const handleSignOut = async () => {
     disconnectSocket();
     await logout();
+  };
+
+  const toggleFullscreenAtLaunch = async () => {
+    const next = !fullscreenAtLaunch;
+    setSavingFullscreen(true);
+    setFullscreenError('');
+    try {
+      const store = await load('settings.json');
+      await store.set(FULLSCREEN_AT_LAUNCH, next);
+      await store.save();
+      setFullscreenAtLaunch(next);
+    } catch {
+      setFullscreenError('Couldn’t save the full-screen setting.');
+    } finally {
+      setSavingFullscreen(false);
+    }
   };
 
   const handleMinimize = () => {
@@ -187,6 +216,22 @@ export default function Settings() {
               aria-checked={autoLaunch}
             />
           </div>
+
+          {showFullscreenSetting && (
+            <div className="cmp-row">
+              <span className="cmp-label" id="fullscreen-at-launch-label">Launch in full screen</span>
+              <button
+                type="button"
+                role="switch"
+                className={`toggle ${fullscreenAtLaunch ? 'active' : ''}`}
+                aria-labelledby="fullscreen-at-launch-label"
+                aria-checked={fullscreenAtLaunch === true}
+                disabled={fullscreenAtLaunch === null || savingFullscreen}
+                onClick={toggleFullscreenAtLaunch}
+              />
+            </div>
+          )}
+          {fullscreenError && <p className="cmp-hint" role="status">{fullscreenError}</p>}
 
           <div className="cmp-row">
             <span className="cmp-label">

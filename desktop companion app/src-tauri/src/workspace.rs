@@ -6,6 +6,7 @@ use tauri::{
     AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
+use tauri_plugin_store::StoreExt;
 
 const LABEL: &str = "workspace";
 const ORIGIN: &str = "https://squadhub.in";
@@ -28,6 +29,14 @@ fn open_external(url: &Url) {
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     let show_at_launch = !std::env::args().any(|arg| arg == "--background");
+    let fullscreen_at_launch = cfg!(target_os = "macos")
+        && show_at_launch
+        && app
+            .store("settings.json")
+            .ok()
+            .and_then(|store| store.get("workspace_fullscreen_at_launch"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
     let window = WebviewWindowBuilder::new(
         app,
         LABEL,
@@ -38,6 +47,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     .min_inner_size(760.0, 500.0)
     .center()
     .visible(show_at_launch)
+    .fullscreen(fullscreen_at_launch)
     .background_throttling(BackgroundThrottlingPolicy::Disabled)
     // Let the webview own HTML5 drag and drop. With Tauri's native handler
     // enabled, Finder file drops are swallowed and emitted as Tauri events
