@@ -113,6 +113,7 @@ body.notch-window { -webkit-user-select: none; user-select: none; }
 .cw-rows { max-height: 312px; overflow-y: auto; list-style: none; scrollbar-width: none; }
 .cw-row { display: flex; align-items: center; gap: 12px; min-height: 56px; }
 .cw-row + .cw-row { border-top: 1px solid var(--line); }
+.cw-task > .cw-block:not(:first-child) { margin-top: 8px; border-top: 1px solid var(--line); }
 .cw-row[data-busy='true'] { opacity: 0.6; }
 .cw-row .cw-task-info > b { font-size: 13.5px; line-height: 20px; }
 .cw-row .cw-meta { font-size: 12px; line-height: 16px; }

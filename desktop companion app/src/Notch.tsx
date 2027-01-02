@@ -9,11 +9,13 @@ import { useAuthStore } from './stores/authStore';
 import {
   fetchWorkspaces,
   fetchActiveTimer,
+  fetchActiveWorkBlock,
   fetchInProgressTasks,
   fetchTimerStats,
   startTimerSession,
   stopTimerSession,
   timerContextForUserType,
+  type ActiveWorkBlock,
   type InProgressTask,
   type TimerType,
   type TimerSession,
@@ -84,6 +86,7 @@ export default function Notch() {
   const [busy, setBusy] = useState(false);
   const [synced, setSynced] = useState(false);
   const taskTimers = useCompanionTaskTimers();
+  const [activeWorkBlock, setActiveWorkBlock] = useState<ActiveWorkBlock | null>(null);
   const [inProgress, setInProgress] = useState<InProgressTask[]>([]);
   const [taskPickerOpen, setTaskPickerOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -97,6 +100,10 @@ export default function Notch() {
   const task = mainTimers[0];
   const taskSeconds = task ? task.elapsedSeconds + (task.status === 'running'
     ? Math.max(0, Math.floor((now - task.sampledAt) / 1000)) : 0) : 0;
+  const blockStartedAt = activeWorkBlock ? Date.parse(activeWorkBlock.run.started_at) : NaN;
+  const blockTask = activeWorkBlock && !activeWorkBlock.run.ended_at && Number.isFinite(blockStartedAt)
+    ? activeWorkBlock.task : null;
+  const blockSeconds = Math.max(0, Math.floor((now - blockStartedAt) / 1000));
 
   // Resolved once per run: the workspace + context whose timer we mirror.
   const scopeRef = useRef<{ workspaceId: string; context: string } | null>(null);
@@ -217,6 +224,7 @@ export default function Notch() {
     taskMarks.current.clear();
     setSession(null);
     setStats(null);
+    setActiveWorkBlock(null);
     setInProgress([]);
     setActionError(null);
     invoke('set_timer_title', { title: '' }).catch(() => {});
@@ -244,6 +252,34 @@ export default function Notch() {
   }, []);
 
   // ── polling loops ───────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!authHydrated || !isAuthenticated) return;
+    const controller = new AbortController();
+    let fetching = false;
+    const refresh = async () => {
+      if (fetching || controller.signal.aborted) return;
+      fetching = true;
+      try {
+        const block = await fetchActiveWorkBlock(controller.signal);
+        if (!controller.signal.aborted && userId === useAuthStore.getState().userId) {
+          setActiveWorkBlock(block);
+        }
+      } catch {
+        // Keep the last known timer during a connection failure and retry on the next poll.
+      } finally {
+        fetching = false;
+      }
+    };
+    void refresh();
+    const interval = window.setInterval(refresh, ACTIVE_POLL_MS);
+    const unlisten = [win.listen('notch:show', refresh), win.listen('notch:expand', refresh)];
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      for (const listener of unlisten) void listener.then(remove => remove());
+    };
+  }, [authHydrated, isAuthenticated, userId, win]);
+
   const pollActive = useCallback(async () => {
     if (!useAuthStore.getState().accessToken) return;
     const ownerId = useAuthStore.getState().userId;
@@ -583,17 +619,19 @@ export default function Notch() {
 
   // ── render: collapsed pill ──────────────────────────────────────────────────
   if (view === 'collapsed') {
+    const primaryTask = task?.status === 'running' || !blockTask ? task : null;
+    const moreTimers = mainTimers.length + Number(!!blockTask) - 1;
     return (
       <div className="cw cw-root">
         <button type="button" ref={cardRef as any} className="cw-pill" onClick={expand} title="Open timer">
           <span className="cw-wing">
-            <i className="cw-pulse" data-run={task?.status === 'running'} />
-            <b>{task ? task.taskTitle : meta ? meta.status : 'No timer'}</b>
+            <i className="cw-pulse" data-run={primaryTask?.status === 'running' || !!blockTask} />
+            <b>{primaryTask?.taskTitle ?? blockTask?.title ?? meta?.status ?? 'No timer'}</b>
           </span>
           <span className="cw-notch-gap" />
           <span className="cw-wing cw-wing-right">
-            {mainTimers.length > 1 && <em>+{mainTimers.length - 1}</em>}
-            <strong>{task ? formatClock(taskSeconds, true) : meta ? formatClock(elapsed, true) : '—'}</strong>
+            {moreTimers > 0 && <em>+{moreTimers}</em>}
+            <strong>{primaryTask ? formatClock(taskSeconds, true) : blockTask ? formatClock(blockSeconds, true) : meta ? formatClock(elapsed, true) : '—'}</strong>
           </span>
         </button>
       </div>
@@ -686,7 +724,7 @@ export default function Notch() {
                   </div>
                 )}
               </>
-            ) : (
+            ) : !blockTask && (
               <div className="cw-empty">
                 <b>{taskTimers.available ? 'No task timer running' : 'Connect your task timers'}</b>
                 <p>{taskTimers.available
@@ -698,9 +736,19 @@ export default function Notch() {
                 </button>
               </div>
             )}
+            {blockTask && (
+              <div className="cw-row cw-block" data-run="true">
+                <i className="cw-pulse" data-run="true" aria-hidden />
+                <div className="cw-task-info">
+                  <b title={blockTask.title}>{blockTask.title}</b>
+                  <span className="cw-meta">Time block</span>
+                </div>
+                <strong>{formatClock(blockSeconds, true)}</strong>
+              </div>
+            )}
           </div>
 
-          <div className="cw-modes" data-tall={several}
+          <div className="cw-modes" data-tall={several || (!!task && !!blockTask)}
             style={{ gridTemplateColumns: MODES.map((m) => (m === mode ? '138px' : 'minmax(0, 1fr)')).join(' ') }}>
             {MODES.map((m) => {
               const total = formatDuration(Math.round(totals[m] / 60));
