@@ -373,14 +373,27 @@ export default function TodayList({
     return () => clearInterval(id);
   }, [rolloverFocusBuckets, rolloverDismissedInProgress]);
 
-  // One task leads the In progress tray: the one being timed, else the one
-  // worked on most recently. The rest list beside it.
-  const leadTask = useMemo(() => {
-    const timedTask = progress.active.find((t) => isActivelyTimed(t.id));
-    if (timedTask) return timedTask;
-    const workedAt = (t: Task) => Date.parse(data?.worked_at_by_task?.[t.id] ?? '') || 0;
-    return progress.active.reduce<Task | undefined>((best, t) => (!best || workedAt(t) > workedAt(best) ? t : best), undefined);
-  }, [progress.active, isActivelyTimed, data?.worked_at_by_task]);
+  // Pick the latest tracked task before applying tray eligibility. If it leaves
+  // the active list, the card disappears and older tasks keep their rows.
+  const latestTrackedId = useMemo(() => {
+    let latestId: string | undefined;
+    let latestAt = -Infinity;
+    const consider = (id: string, trackedAt: number) => {
+      if (trackedAt > latestAt) {
+        latestId = id;
+        latestAt = trackedAt;
+      }
+    };
+    for (const [id, workedAt] of Object.entries(data?.worked_at_by_task ?? {})) {
+      consider(id, Date.parse(workedAt));
+    }
+    for (const timer of timers) consider(timer.taskId, timer.startedAt);
+    if (activeWB?.task && !activeWB.run.ended_at) {
+      consider(activeWB.task.id, Date.parse(activeWB.run.started_at));
+    }
+    return latestId;
+  }, [data?.worked_at_by_task, timers, activeWB]);
+  const leadTask = progress.active.find((t) => t.id === latestTrackedId);
   const trayTasks = useMemo(() => progress.active.filter((t) => t.id !== leadTask?.id), [progress.active, leadTask]);
 
   const rowProps = (t: Task) => ({
