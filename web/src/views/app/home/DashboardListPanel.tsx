@@ -57,13 +57,15 @@ export default function DashboardListPanel({ data, isLoading }: MyTasksSummary) 
   useEffect(() => {
     if (!openTab) return undefined;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
       const el = document.activeElement as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
       // A task opened from the slider sits on top; it closes first.
       const st = usePMStore.getState();
       if (st.peekTaskId || st.activeTaskId || st.groupRunPanel) return;
+      e.preventDefault();
+      if (e.repeat) return;
       setActiveDashboardTab(null);
     };
     window.addEventListener('keydown', onKey);

@@ -127,9 +127,10 @@ export function useDismiss(open: boolean, close: () => void) {
       if (!ref.current?.contains(e.target as Node)) closeRef.current();
     };
     const key = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+      e.preventDefault();
       e.stopPropagation();
-      closeRef.current();
+      if (!e.repeat) closeRef.current();
     };
     document.addEventListener('pointerdown', down, true);
     document.addEventListener('keydown', key, true);
