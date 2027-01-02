@@ -399,6 +399,15 @@ export function stopTimerSession(sessionId: string | undefined, workspaceId: str
   });
 }
 
+export interface ActiveWorkBlock {
+  run: { started_at: string; ended_at: string | null };
+  task: { title: string } | null;
+}
+
+export function fetchActiveWorkBlock(signal: AbortSignal): Promise<ActiveWorkBlock | null> {
+  return apiJson<ActiveWorkBlock | null>('/pm/work-blocks/active', { signal });
+}
+
 export interface InProgressTask {
   id: string;
   title: string;
