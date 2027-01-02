@@ -91,7 +91,13 @@ function PanelDialog({ closing, onClose, children }: { closing?: boolean; onClos
   return createPortal(
     <dialog
       ref={dialog} className="qx qx-tm to-dlg" data-closing={flag(closing)} aria-label="Time overview"
-      onCancel={e => { e.preventDefault(); onClose(); }}
+      onKeyDown={e => {
+        if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
+        // Cancel the keydown itself so the desktop webview keeps the window open.
+        e.preventDefault();
+        if (!closing && !e.repeat) onClose();
+      }}
+      onCancel={e => { e.preventDefault(); if (!closing) onClose(); }}
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
     >
       {children}

@@ -109,15 +109,15 @@ export function useWorkClock() {
     if (busy) return;
     const stopping = activeType === type;
     try {
+      if (stopping) {
+        await stopTimer.mutateAsync(activeSession?.id);
+        return;
+      }
       // Null when the "task timers are running" question was dismissed.
-      if (stopping) await stopTimer.mutateAsync(activeSession?.id);
-      else if (!(await startTimer.mutateAsync(type))) return;
-      // A block is work time: it ends with the work timer or when a break or
-      // off-task time starts. Starting a break already asks about task timers,
-      // which is what a routine runs on, so those are left to that answer.
+      if (!(await startTimer.mutateAsync(type))) return;
+      // Switching to break or off-task time ends the active work block.
       const { current } = plan;
-      const workEnds = stopping ? type === 'work' : type !== 'work';
-      if (current && workEnds && (current.kind === 'block' || stopping)) await plan.stop(current);
+      if (current?.kind === 'block' && type !== 'work') await plan.stop(current);
     } catch (err) {
       console.error('Timer start/stop failed:', err);
       showToast('Could not update the timer');

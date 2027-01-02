@@ -23,10 +23,10 @@ export default function TimeDetails({ event, commitment, error, movable, session
   useEffect(() => {
     // Escape closes this card first, not the panel behind it.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
       e.preventDefault();
       e.stopPropagation();
-      onClose();
+      if (!e.repeat) onClose();
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
